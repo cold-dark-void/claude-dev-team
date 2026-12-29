@@ -18,7 +18,7 @@
 
   // One element, one line: chromium serializes an appended <pre> alone.
   function el(id, text) {
-    let node = document.getElementById(id);
+    let node = cdt904Get(id);
     if (!node) {
       node = document.createElement("pre");
       node.id = id;
@@ -29,7 +29,7 @@
 
   // A harness fault, never a skip: the same channel the stream stub writes.
   function fail(text) {
-    const seen = document.getElementById("conformance-error");
+    const seen = cdt904Get("conformance-error");
     const line = seen && seen.textContent ? seen.textContent + "; " + text : text;
     el("conformance-error", line);
   }
@@ -105,11 +105,13 @@
       // The page's own shortcut: one keydown its document listener answers.
       document.dispatchEvent(new KeyboardEvent("keydown",
         { key: "k", ctrlKey: true, bubbles: true }));
-      const field = document.getElementById("rt-ticket");
+      const field = cdt904Get("rt-ticket");
       if (field) {
         // The field answers by its own input verb, so the premise line and the
         // suggestion list ride the served store read (CDT-869 AC3, AC4).
-        field.value = "CDT-847";
+        const ticketQuery = conf.fixture && conf.fixture.provenance
+          && conf.fixture.provenance.ticket_query;
+        field.value = ticketQuery || "CDT-847";
         field.dispatchEvent(new Event("input", { bubbles: true }));
       }
       // The answer states ride the page's own status verb (CDT-869 AC7).
@@ -127,13 +129,13 @@
     if (got !== st.view) {
       fail("state: body[data-view]=" + got + ", want " + st.view);
     }
-    if (st.open === "drawer" && document.getElementById("board-drawer").hidden) {
+    if (st.open === "drawer" && cdt904Get("board-drawer").hidden) {
       fail("state: the board drawer never opened for " + conf.pick);
     }
-    if (st.open === "run-page" && document.getElementById("detail").hidden) {
+    if (st.open === "run-page" && cdt904Get("detail").hidden) {
       fail("state: the run page never opened for " + conf.pick);
     }
-    if (st.open === "run-ticket" && document.getElementById("run-ticket-backdrop").hidden) {
+    if (st.open === "run-ticket" && cdt904Get("run-ticket-backdrop").hidden) {
       fail("state: the Run a ticket dialog never opened on Ctrl+K");
     }
   }
@@ -175,7 +177,7 @@
     // Both roots sit at the viewport origin, so root-relative ≡ absolute.
     // A missing reference root is a harness fault, never a skip.
     const isRef = conf.side === "ref";
-    const rootEl = isRef ? document.querySelector('[data-conf="view-root"]')
+    const rootEl = isRef ? cdt904Query('[data-conf="view-root"]')
       : document.body;
     if (isRef && !rootEl) {
       fail('root: the reference page carries no [data-conf="view-root"]');
@@ -187,7 +189,7 @@
     if (isRef && rootEl && !isActive(rootEl, rootRect)) {
       fail('root: the reference view-root is folded or zero-box');
     }
-    const nodes = document.querySelectorAll("[data-conf]");
+    const nodes = cdt904QueryAll("[data-conf]");
     nodes.forEach((node) => {
       const role = node.getAttribute("data-conf");
       const r = node.getBoundingClientRect();

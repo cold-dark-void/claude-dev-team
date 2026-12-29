@@ -32,6 +32,7 @@ set -euo pipefail
 PROG="probe-docker.sh"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IMAGE="chief-conformance:cdt-714"
+DOCKER_BIN=${DOCKER_BIN:-$(command -v docker 2>/dev/null || printf '%s' /home/devteam/bin/docker)}
 ACTION="restart Docker Desktop / wsl --shutdown, then rerun"
 
 if [ $# -gt 0 ]; then
@@ -142,7 +143,7 @@ write_card() {
 
 # ---- the probe ---------------------------------------------------------------
 RC=0
-ERR=$(docker run --rm --network=none "$IMAGE" true 2>&1) || RC=$?
+ERR=$("$DOCKER_BIN" run --rm --network=none "$IMAGE" true 2>&1) || RC=$?
 if [ "$RC" -eq 0 ]; then
   exit 0
 fi

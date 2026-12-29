@@ -6,6 +6,15 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// Browser JS cannot source bash. This screen→view map is the JS half of the
+// screen:render bridge in conformance/phone-no-mockup.sh; web_test.go pins the
+// same screens and render/view pairs across the two runtimes.
+const NO_MOCKUP_PHONE_VIEWS = {
+  "phone-runs": "runs",
+  "phone-chat": "chat",
+  "phone-today": "summary",
+};
+const NO_MOCKUP_PHONE_SCREENS = new Set(Object.keys(NO_MOCKUP_PHONE_VIEWS));
 
 async function getJSON(path) {
   const res = await fetch(path);
@@ -286,7 +295,6 @@ function showView(view) {
     else $(id).removeAttribute("aria-current");
   }
   markRunsModes();
-  dockBoardDrawer();
   // CDT-872 AC4: the rail IS the phone's navigation — one fixed bottom rail on
   // every phone page — so the aria-current mark above is the whole current-row
   // rule on both screens. The phone's floating glass menu is gone; no second
@@ -400,12 +408,19 @@ function setRunsMode(mode) {
 
 // The phone screen (CDT-715-C2): the Mobile artboard is the Summary view at
 // phone width, and the two summary scopes carry different palettes. The body
-// carries the screen the page sits on, on the sheet's own 620 px boundary, so
-// style.css can tell them apart; the view never changes the screen, so the
-// resize listener is the only other writer.
+// carries the screen the page sits on, so style.css can tell them apart; the
+// view never changes the screen, so the resize listener is the only other
+// writer.
+//
+// DRIVER-RULING-904-RENDER-1 (D1): the boundary is 640 px, not the shipped
+// 620 px. At 640 px and below the 224 px desktop rail must be gone — the nav
+// collapses into the phone's own bar, the content takes the full frame, and the
+// page never paints past the frame's right edge. The rail's collapse control is
+// the desktop's menu affordance above the boundary; below it the bar is the
+// menu (CDT-872 AC4).
 function syncScreen() {
-  document.body.dataset.screen =
-    window.matchMedia("(max-width: 620px)").matches ? "mobile" : "desktop";
+  const phone = window.matchMedia("(max-width: 640px)").matches;
+  document.body.dataset.screen = phone ? "mobile" : "desktop";
 }
 
 // gotoView is the nav's one path to a view: an open run detail closes first —
@@ -666,7 +681,7 @@ function renderStages() {
   list.replaceChildren();
   const r = runs.find((x) => x.run_id === selectedRun) || detailRun;
   const now = Date.now();
-  const phases = r
+  const phases = r && !isReleaseEpisode(r)
     ? timelinePhases(r, detailEvents, timelineStartEnd(r, detailEvents, now), now)
     : [];
   if (!phases.length) {
@@ -1079,6 +1094,8 @@ function renderNodeChip() {
 // only switch (CDT-869: the verb moved with the overlay that owned it).
 function applyTheme(dark) {
   document.body.classList.toggle("dark", dark);
+  document.documentElement.classList.toggle("dark", dark);
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
 }
 
 const THEME_KEY = "chief.theme";
@@ -1182,15 +1199,18 @@ const AGE_HOUR_S = 3600;
 const AGE_DAY_S = 86400;
 const AGE_DATE_S = 14 * AGE_DAY_S;
 
-// runAgeWords is the operator's age ladder (SPEC-045 ### CDT-789 AC2). One
-// ladder words every age the page prints about a run — the row cells, the inbox
-// rows, the notice card, and the detail facts: under an hour "42m", under a day
+// runAgeWords is the operator's age ladder (SPEC-045 ### CDT-789 AC2, the
+// sub-minute rung amended by SPEC-064 ### CDT-904 AC7). One ladder words
+// every age the page prints about a run — the row cells, the inbox rows, the
+// notice card, and the detail facts: under an hour "<1m" then "42m", under a day
 // "5h", under a fortnight "8d", and 14 days and older the date the run's own
-// time names, "Nov 25". A sub-minute age reads "0m": the seconds form retires,
-// and with it the zero-padded compound ("1h 05m") the CDT-763-C4 ladder drew.
+// time names, "Nov 25". A sub-minute age reads "<1m": the ladder never prints
+// the zero reading "0m" for a run that printed a line seconds ago — the cell
+// names the age as under a minute, and with it the zero-padded compound
+// ("1h 05m") the CDT-763-C4 ladder drew stays retired.
 // atMS is the instant the age measures from — the date rung prints its day.
 function runAgeWords(seconds, atMS) {
-  if (seconds < 60) return "0m";
+  if (seconds < 60) return "<1m";
   if (seconds < AGE_HOUR_S) return `${Math.floor(seconds / 60)}m`;
   if (seconds < AGE_DAY_S) return `${Math.floor(seconds / AGE_HOUR_S)}h`;
   if (seconds < AGE_DATE_S) return `${Math.floor(seconds / AGE_DAY_S)}d`;
@@ -1235,7 +1255,7 @@ function fmtAgeShort(ts) {
 // CDT-763-F2 QA F4) — pair() drops the fact card with it.
 const HOST_WORDS = {
   "claude-code": { full: "Claude Code", title: "Claude", mono: "claude" },
-  grok: { full: "Grok", title: "Grok", mono: "grok" },
+  grok: { full: "grok", title: "grok", mono: "grok" },
   omp: { full: "omp", title: "omp", mono: "omp" },
   native: { full: "native", title: "native", mono: "native" },
 };
@@ -1285,6 +1305,14 @@ function stallClock(ts) {
   if (Number.isNaN(d.getTime())) return "";
   return `${String(d.getUTCHours()).padStart(2, "0")}:` +
     `${String(d.getUTCMinutes()).padStart(2, "0")}Z`;
+}
+
+function heartbeatClock(ts) {
+  const d = new Date(Date.parse(ts));
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getUTCHours()).padStart(2, "0")}:` +
+    `${String(d.getUTCMinutes()).padStart(2, "0")}:` +
+    `${String(d.getUTCSeconds()).padStart(2, "0")}Z`;
 }
 
 // stalledBadgeLine is the Stalled badge's reading: the quiet since the last
@@ -1363,6 +1391,31 @@ const HALT_READINGS = Object.fromEntries(
     .map(([reason, { word, cause }]) => [reason, `${word} · ${cause}`]),
 );
 const HALT_FALLBACK_READING = "Halted · it needs your decision";
+
+// HALT_FACT_WORDS words one served halt reason for a fact cell, a Today row,
+// and a Chat chip (DRIVER-RULING-904-RENDER-1, D5/D6): the halt is named in the
+// operator's words — "Stopped by you" — and the journal's token
+// (`operator_halt`) reaches the page nowhere. The words ride HALT_CAUSES' table,
+// so the reason keeps one word source. HALT_REASON_WORDS below is the journal
+// pane's shorter word; the fact table is the sentence the operator reads.
+const HALT_FACT_WORDS = Object.fromEntries(
+  Object.entries(HALT_CAUSES).map(([reason, { word, cause }]) => [
+    reason, cause === "by you" ? `${word} ${cause}` : `${word} · ${cause}`,
+  ]),
+);
+const HALT_FACT_FALLBACK_WORD = "It needs your decision";
+
+function haltReasonWords(reason) {
+  return HALT_FACT_WORDS[reason] || HALT_FACT_FALLBACK_WORD;
+}
+
+// decidedByWords words who answered a decision card (D6): the record's token is
+// `operator` and `auto`; the row reads "by you" and "by the autopilot".
+function decidedByWords(by) {
+  if (by === "operator") return "by you";
+  if (by === "auto") return "by the autopilot";
+  return by ? `by ${by}` : "";
+}
 
 // WORKFLOW_HALT is the parked halt's reason token (SPEC-044 CDT-731 AC1),
 // and APPROVAL_WAIT is the rationale prefix the autopilot writes before it
@@ -1662,6 +1715,19 @@ function iconNode(src) {
   return svg;
 }
 
+function swapIcon(node, next) {
+  const old = node && node.querySelector("svg");
+  if (old && next) old.replaceWith(next);
+  else if (next && node) node.prepend(next);
+}
+
+function setBandWord(node, word) {
+  if (!node) return;
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === 3 && child.textContent.trim()) child.textContent = word;
+  }
+}
+
 // stateIconNode is the row's icon: the STATE_ICON source for the run's key.
 function stateIconNode(r) {
   return iconNode(STATE_ICON[stateIconKey(r)]);
@@ -1696,10 +1762,14 @@ const STAGE_WORDS = ["Scope", "Plan", "Build", "Tech Lead review", "QA", "Ship"]
 // moved is queued. The run the operator stopped rides the table's key
 // "stopped"; every other halt wears the stalled words, and the parked
 // halt's card sentence stays haltReading's.
-function stateForm(r, form) {
+function canonicalStateWord(r) {
   const key = stateRenderKey(r) || "new";
   const words = STATE_FORMS[key] || STATE_FORMS.new;
-  return words[form] || words.triage;
+  return words.triage;
+}
+
+function stateForm(r, form) {
+  return canonicalStateWord(r);
 }
 
 // isStoppedByYou names the halt the operator chose: the journal state is a
@@ -1718,13 +1788,28 @@ function isShippedStop(r) {
   return isStoppedByYou(r) && !!r && r.shipped === true;
 }
 
+// A halted attempt whose ticket has a shipped version is shipped history on
+// every surface, regardless of the served operator flag.
+function isShippedHalt(r) {
+  return !!r && stateKey(r.state) === "halted" && !!r.shipped_version;
+}
+
+// A queued release watch with no halt is an operator decision, not a plain
+// queued run. Stalled and named-halt readings keep their more specific keys.
+function isNeedsDecisionRow(r) {
+  return !!r && r.needs_operator === true && !isShippedHalt(r)
+    && !r.halt && !isStalled(r);
+}
+
 // stateRenderKey is the state key the word and the icon print: the board's
 // reading (runStateKey) with the shipped stop reading ahead of it, because a
 // run that shipped reads Shipped wherever the Chief names its state
 // (SPEC-044 CDT-812 AC3). Grouping, band membership, verbs, and actions keep
-// reading runStateKey — the run the operator stopped keeps its stop's verbs.
+// reading the underlying run state; shipped halts are history even when the
+// served operator flag is stale.
 function stateRenderKey(r) {
-  if (isShippedStop(r)) return "shipped";
+  if (isShippedStop(r) || isShippedHalt(r)) return "shipped";
+  if (isNeedsDecisionRow(r)) return "needs";
   return runStateKey(r);
 }
 
@@ -1767,6 +1852,59 @@ function spawnSlotReading(r) {
 // the source the after-reading names the waiter's place from (T5.1).
 let queueSlots = [];
 
+function slotGrantCapacity(events) {
+  for (const ev of Array.isArray(events) ? events : []) {
+    const payload = ev && ev.payload || {};
+    if (payload.effect !== "slot.grant") continue;
+    const cap = payload.intent && payload.intent.host_cap;
+    if (Number.isInteger(cap) && cap > 0) return cap;
+  }
+  return 0;
+}
+
+function heldQueueSlots() {
+  return queueSlots.filter((s) => s.state === "held");
+}
+
+function servedHostCapacity() {
+  const docs = window.__conf && window.__conf.live && window.__conf.live.docs || {};
+  const held = heldQueueSlots();
+  const ids = held.map((s) => s.run_id).filter(Boolean);
+  const read = (id) => {
+    const raw = `/v1/runs/${id}/events`;
+    const encoded = `/v1/runs/${encodeURIComponent(id)}/events`;
+    let doc = docs[raw] || docs[encoded];
+    if (!doc && window.__live && typeof window.__live.lookup === "function") {
+      doc = window.__live.lookup(raw) || window.__live.lookup(encoded);
+    }
+    return slotGrantCapacity(doc && doc.events);
+  };
+  for (const id of ids) {
+    const cap = read(id);
+    if (cap) return cap;
+  }
+  if (typeof timelineEvts !== "undefined") {
+    for (const events of timelineEvts.values()) {
+      const cap = slotGrantCapacity(events);
+      if (cap) return cap;
+    }
+  }
+  if (!ids.length) {
+    for (const [path, doc] of Object.entries(docs)) {
+      if (!path.endsWith("/events")) continue;
+      const cap = slotGrantCapacity(doc && doc.events);
+      if (cap) return cap;
+    }
+  }
+  return 0;
+}
+
+function slotUseReading() {
+  const held = heldQueueSlots().length;
+  const cap = servedHostCapacity();
+  return cap ? `${held} of ${cap} in use` : `${held} in use`;
+}
+
 // slotAfterReading words a spawn-slot waiter's order (CDT-763-F2 ruling
 // T5.1, driver item R5; T20 — the chief-linear sources are the copy
 // authority, runs.html:17 "After CDT-672"): the run the served ledger shows
@@ -1795,6 +1933,7 @@ const TERMINAL_STATES = ["completed", "failed"];
 // inbox lists the same rows by urgency.
 
 let runs = [];
+let todayDigestRows = null;
 let selectedRun = "";
 let selectedDecision = "";
 // decisionChoice is the verb the operator's card pick names (CDT-763-F3
@@ -1803,6 +1942,11 @@ let selectedDecision = "";
 // verb. The pick is scoped to the run the pane answers.
 let decisionChoice = "";
 let decisionChoiceRun = "";
+// decisionCardsPost is the gate-less pane's control law (CDT-904 recovery r3,
+// D4): true while the answer box stands down, so the action cards post their own
+// verbs and the acts row's primary leaves the paint. Set by renderAnswerGate,
+// read by renderDecisionActs and by the card click; cleared with the pane.
+let decisionCardsPost = false;
 // progressTS maps a run id to the session's last progress time, read from
 // GET /v1/checks (CDT-671). The detail's Last output fact is the one copy.
 let progressTS = new Map();
@@ -1820,12 +1964,58 @@ let helperSet = { run_id: "", subagents: [], reason: "" };
 // RUN_SORT_GROUPS is the only rank the page ships. CDT-789 AC3 words the states
 // (STATE_FORMS) and HALT_CAUSES words each halt; nothing reads a state rank.
 
+// pageRead is the per-page first-read state (SPEC-064 ### CDT-904 AC2):
+// loading, empty, and error are three distinct states, and only the second is
+// an absence the operator is told about. One entry per page read — `runs` is
+// the board read every page paints from, `digest` the Today page's own read,
+// `chat` the Chat seed. The value is "in-flight" until the first response
+// lands, "resolved" after one, and "failed" when the read itself failed.
+// Every empty-state paint asks this first, so an in-flight page never paints
+// an empty message, an empty box, or a decision form.
+const pageRead = { runs: "in-flight", digest: "in-flight", chat: "in-flight" };
+
+const READ_FLIGHT = "in-flight";
+const READ_SERVED = "resolved";
+const READ_FAILED = "failed";
+
+// READ_EMPTY words a read that failed: a named error state, never the
+// collection's empty words (AC2).
+const READ_EMPTY = {
+  inbox: "The Chief is unreachable — the runs did not read.",
+  board: "The Chief is unreachable — no run row read.",
+  digest: "The Chief is unreachable — the day did not read.",
+  chat: "The Chief is unreachable — the thread did not read.",
+};
+
+// READ_WORDS is the in-flight line each region paints: a loading placeholder
+// that keeps the page's layout (AC2).
+const READ_WORDS = {
+  inbox: "Reading the journal…",
+  board: "Reading the journal…",
+  digest: "Reading the journal…",
+  decision: "Reading the journal…",
+  chat: "Reading the journal…",
+};
+
+// todaySectionWords is one Today section's absence line (CDT-904 AC2/AC22):
+// in flight it names the read, a failed read names the failure, and only a
+// served day speaks its own empty words.
+function todaySectionWords(empty) {
+  if (pageRead.digest === READ_FLIGHT) return READ_WORDS.digest;
+  if (pageRead.digest === READ_FAILED) return READ_EMPTY.digest;
+  return empty;
+}
+
 // TODAY_DIGEST_URL is the Today page's own read: the board rows beside the
 // day's decision-card set, which the plain board read answers without
 // (chief/api.go's digest gate, SPEC-056 ### CDT-872 AC2). Only the page that
 // prints the cards asks for it, so no other view pays the ledger walk
 // (SPEC-044 ### CDT-822 AC2's cost law).
 const TODAY_DIGEST_URL = "/v1/runs?digest=today";
+
+function scheduleMockupRender() {
+  if (typeof window.__cdt904Schedule === "function") window.__cdt904Schedule();
+}
 
 // refreshTodayDigest paints the Today digest from the read that carries the
 // day's decision cards. It rides the board's cadence and the view switch — the
@@ -1838,13 +2028,23 @@ async function refreshTodayDigest() {
   try {
     doc = await getJSON(TODAY_DIGEST_URL);
   } catch (err) {
-    // A digest read that fails leaves the plain paint standing: the foot words
-    // the board's own refusal, and Today invents no card.
+    // CDT-904 AC2: a digest read that failed names itself — Today paints the
+    // named error state, never the day's empty words. The foot still words the
+    // board's own refusal.
+    pageRead.digest = READ_FAILED;
+    todayDigestRows = null;
+    renderSummary(runs);
+    scheduleMockupRender();
     return;
   }
   const rows = doc && Array.isArray(doc.runs) ? doc.runs : null;
   if (!rows || document.body.dataset.view !== "summary") return;
+  todayDigestRows = rows;
+  // CDT-904 AC2: the served reading is what lets an empty section paint its
+  // empty line at all — before this the page was in flight.
+  pageRead.digest = READ_SERVED;
   renderSummary(rows);
+  scheduleMockupRender();
 }
 
 async function refreshBoard() {
@@ -1852,6 +2052,10 @@ async function refreshBoard() {
     const [runsDoc, queueDoc, checksDoc] = await Promise.all([
       getJSON("/v1/runs"), getJSON("/v1/queue"), getJSON("/v1/checks"),
     ]);
+    // CDT-904 AC2: the served reading is what makes an absence speakable. Until
+    // this line runs the page is in flight and every empty region paints its
+    // loading placeholder; a served read paints the real empty state.
+    pageRead.runs = READ_SERVED;
     runs = runsDoc.runs || [];
     queueSlots = queueDoc.slots || [];
     const checks = checksDoc.checks || [];
@@ -1871,7 +2075,7 @@ async function refreshBoard() {
     renderNodeChip();
     // CDT-890 AC4: the status line is the rail's footer block, painted on every
     // page from the same served rows the Runs modes draw.
-    renderRailStatus(runs);
+    renderRailStatus();
     if (document.body.dataset.view === "chat") {
       renderChatContext(boardRows(runs));
     }
@@ -1895,10 +2099,22 @@ async function refreshBoard() {
     // CDT-763-F2 (driver item R2): the foot words the node — the served
     // hostname over the runner word — never the bare connection word. The
     // dot keeps the live/down colour.
-    $("conn-text").textContent = nodeLineText();
+    // CDT-904 AC6: the live reading paints no connection word at all — the
+    // green dot is the one connection state, and `connecting…` belongs to the
+    // unread page alone. A live read never words "connecting…".
+    $("conn-text").textContent = "";
   } catch (err) {
+    // CDT-904 AC2: the read failed. Every page names the failure instead of
+    // painting an empty collection, and the foot's one connection word returns.
+    pageRead.runs = READ_FAILED;
+    pageRead.digest = READ_FAILED;
     $("conn").dataset.state = "down";
     $("conn-text").textContent = "the Chief is unreachable: " + err.message;
+    renderInbox(runs);
+    renderDecision(runs);
+    renderRailStatus();
+    paintRunsModes(runs);
+    renderSummary(runs);
   }
 }
 
@@ -1947,7 +2163,7 @@ function inboxRows(rows) {
 // copy of that rule. This reverses CDT-763-F2 ruling L2.2/T5.6: the run you
 // stopped is Done-side history (R3, AC4), so it is not a needs-you row.
 function waitsOnOperator(r) {
-  return !!r && r.needs_operator === true;
+  return !!r && r.needs_operator === true && !isShippedHalt(r) && !isStoppedByYou(r);
 }
 
 // NO_RETRIES_LEFT words the budget a halt has spent, in the one form every
@@ -1975,8 +2191,8 @@ function retryBudgetSpent(r) {
 // budget gate refuses them (the operator_halt budget stays 0). The stalled
 // halt admits Stop as well (CDT-763-F3 ruling T4).
 function allowedActionsFor(r) {
-  const state = isStalled(r) ? "halted"
-    : (isStoppedByYou(r) ? "stopped" : stateKey(r.state));
+  const stopped = isStoppedByYou(r);
+  const state = stopped ? "stopped" : (isStalled(r) ? "halted" : stateKey(r.state));
   const parked = parkedHaltRow(state, r.halt);
   // The same stall reading gateActions carries (CDT-763-F3 ruling T4): the
   // journal's halted/stalled row, and the checks-fold row whose fold names no
@@ -1984,8 +2200,8 @@ function allowedActionsFor(r) {
   const stalledHalt = state === "halted"
     && (!r.halt || r.halt.reason === STALLED_HALT);
   return ACTIONS.filter((a) =>
-    (a.from.includes(state) || (a.parkedHaltToo && parked)
-      || (a.stalledHaltToo && stalledHalt))
+    (stopped ? a.verb === "retry" : (a.from.includes(state) || (a.parkedHaltToo && parked)
+      || (a.stalledHaltToo && stalledHalt)))
     && !(a.exceptParkedHalt && parked)
     && !(a.needsResumeRoute && r.resume_supported !== true)
     && !(a.refusesSpentBudget && retryBudgetSpent(r)));
@@ -2012,39 +2228,83 @@ const ROW_TITLE_CHARS = 80;
 // verbatim — "CDT-600 dogfood" under the CDT-600 key (runs.html:3, needs.html:8,
 // today.html). subjectOf's whole-string case-fold test is the only dedup left.
 
-// runKey is the run's id slot on every list, card, header, palette, and phone
-// surface (CDT-763-F3 ruling L1/T1, driver item G1): the ticket the row
-// carries, and for a run the journal gives no ticket a word — "probe" for the
-// setup probe's run, the run whose start record names the native runner with
-// no host CLI, and "ad hoc" for every other ticket-less run, a new-work
-// route's run (CDT-789 AC5). The words are the chief-linear artboards' own
-// (runs.html:9, timeline.html). The slug reaches the page in exactly two
-// labeled places: the run detail's "Run id" prop and the Console's run column.
 const PROBE_KEY = "probe";
 const AD_HOC_KEY = "ad hoc";
 const NATIVE_HOST = "native";
 
-function runKey(r) {
-  if (isReleaseEpisode(r)) return `release ${r.release.version}`;
-  if (r.ticket) return r.ticket;
-  return r.host === NATIVE_HOST ? PROBE_KEY : AD_HOC_KEY;
+function postreleaseVersion(r) {
+  const match = String(r && r.run_id || "").match(/^postrelease:(.+)$/);
+  return match ? match[1] : "";
 }
 
-// subjectOf is the row's subject: the first line of the journaled title (the
-// store H1, CDT-763-C3) verbatim, unclipped. It leaves only where the whole
-// string is the key, case-folded (ruling T1's dedup) — a subject that starts
-// with the key stays, so "CDT-600 dogfood" reads as the artboard draws it.
-// This is the dedup's one copy (SPEC-003 copy-extract); every reader bounds it
-// to its own surface.
-//
-// CDT-789 AC1 kills the premise fallback: a ticket route's premise is its
-// composed command, so the retired `r.title || r.premise` chain made every live
-// row print "/orchestrate CDT-714 --autopilot=patch" as its title. A run whose
-// title never resolves prints no subject, and the row reads the key alone. The
-// premise keeps its own labeled home — the detail pane's premise field.
+function runKey(r) {
+  if (isReleaseEpisode(r)) return r.release.version;
+  if (r.ticket && String(r.ticket).startsWith("dogfood-host-smoke-")) {
+    const host = hostWord(r.host, "mono")
+      || String(r.ticket).replace(/^dogfood-host-smoke-/, "");
+    return `dogfood-${host}`;
+  }
+  if (r.ticket) return r.ticket;
+  return ticketlessKey(r);
+}
+
+// phaseOrState owns the release/phase decision for every view. Null marks a
+// release watch's empty phase; labeled keeps the board's "phase …" wording.
+function phaseOrState(r, fallback, labeled = false) {
+  if (isReleaseEpisode(r)) return null;
+  // Phase names are lowercase words everywhere (driver ruling FINAL-4 U5,
+  // as in the mockup's board and timeline rows).
+  const phase = typeof r.phase === "string" ? r.phase.trim().toLowerCase() : "";
+  if (phase) return labeled ? `phase ${phase}` : phase;
+  return typeof fallback === "function" ? fallback() : fallback;
+}
+
+// phaseCell is the labelled phase-cell view of that one reader.
+function phaseCell(r, labeled = true) {
+  return phaseOrState(r, () => "", labeled) || "";
+}
+
+function phaseOrElse(r, fallback) {
+  const phase = phaseCell(r, false);
+  return phase || (typeof fallback === "function" ? fallback() : fallback);
+}
+
+function runPhaseLabel(r) {
+  const phase = phaseCell(r, false);
+  return runKey(r) + (phase ? ` in phase ${phase}` : "");
+}
+
+function humanRunId(value) {
+  return String(value || "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isSetupProbe(r) {
+  const id = String(r && r.run_id || "");
+  return id === "devteam-setup-probe" || /(^|[-_])setup[-_]probe($|[-_])/.test(id)
+    || (!id && r.host === NATIVE_HOST);
+}
+
+function ticketlessKey(r) {
+  const version = postreleaseVersion(r);
+  if (version) return version;
+  if (r.host === NATIVE_HOST) return PROBE_KEY;
+  if (isSetupProbe(r)) return PROBE_KEY;
+  return humanRunId(r.run_id) || humanRunId(r.host) || "untitled-run";
+}
+
+function ticketlessTitle(r) {
+  const version = postreleaseVersion(r);
+  if (version) return `Release watch ${version}`;
+  if (isSetupProbe(r)) return "Setup probe (native runner)";
+  return humanRunId(r.run_id) || humanRunId(r.host) || "Untitled run";
+}
+
+// Ticketed titles retain the existing dedup; ticketless titles never fall back
+// to an empty subject when the served row has no title.
 function subjectOf(r) {
   const key = runKey(r);
   const s = firstLine(r.title);
+  if (!r.ticket) return s || ticketlessTitle(r) || key;
   return s && s.toLowerCase() === key.toLowerCase() ? "" : s;
 }
 
@@ -2061,13 +2321,43 @@ function runSubjectLine(r) {
   return r.attempt > 1 ? `${subject} · attempt ${r.attempt}` : subject;
 }
 
+// stintNumber is the one stint reading every view prints (DRIVER-RULING-904-
+// FINAL-3 T5): chiefd's served stint, falling back to the attempt only when a
+// row carries no stint field.
+function stintNumber(r) {
+  return (r && (r.stint || r.attempt)) || 1;
+}
+
+// runElapsedSourceTS is the start of the run's current stint (DRIVER-RULING-
+// 904-FINAL-3 T4): the latest transition into running in the served lifecycle.
+// Later resumes therefore replace earlier claims instead of ageing the whole run.
+function runElapsedSourceTS(r) {
+  const life = r && Array.isArray(r.lifecycle) ? r.lifecycle : [];
+  let best = "";
+  let bestT = -Infinity;
+  for (const row of life) {
+    if (!row || (row.kind !== "run_claimed" && row.kind !== "run_started"
+      && row.kind !== "run_resumed")) continue;
+    const t = Date.parse(row.ts);
+    if (!Number.isNaN(t) && t > bestT) { bestT = t; best = row.ts; }
+  }
+  return best || (r && r.last_heartbeat_ts) || "";
+}
+
+// runAgeReadTS is the age cell's source: a running run measures from its
+// stint start; every other row keeps the shared newest-stamp age source.
+function runAgeReadTS(r) {
+  if (r && runGroupKey(r) === "running") return runElapsedSourceTS(r);
+  return runAgeSourceTS(r);
+}
+
 // inboxTitle words a row that prints no id cell of its own — the phone's run
 // list, the chat rail, the notice head, the palette and kanban picks: the key
 // over the subject, the artboard's composite line (phone.html, chat.html).
 // A subject that duplicates the key leaves, so a run is named once.
 function inboxTitle(r) {
   const key = runKey(r);
-  const subject = runSubjectLine(r);
+  const subject = runSubject(r);
   return subject ? `${key} · ${subject}` : key;
 }
 
@@ -2122,7 +2412,7 @@ function renderInbox(rows) {
   // append them here is retired with its carrier element.
   const list = inboxRows(rows).filter(waitsOnOperator);
   const waiting = list.length;
-  $("inbox-count").textContent = String(waiting);
+  $("inbox-count").textContent = pageRead.runs === READ_FLIGHT ? "0" : String(waiting);
   // The rail's Needs-you row speaks the same count (CDT-763-C2), and its Runs
   // row answers the live work the list shows (CDT-867 AC1).
   updateRailCounts(rows, waiting);
@@ -2134,6 +2424,17 @@ function renderInbox(rows) {
   // served line, the same link, the phone's own label.
   renderNeedsNow(rows);
   if (isPhoneScreen()) renderPhoneNeeds(list);
+  // CDT-904 AC2/AC10: the left column speaks three distinct states. In flight
+  // it words the read, never the collection's absence; a failed read names the
+  // failure; only a served read with no row paints the empty line (AC10).
+  if (pageRead.runs === READ_FLIGHT) {
+    host.appendChild(el("p", "empty", READ_WORDS.inbox));
+    return;
+  }
+  if (pageRead.runs === READ_FAILED) {
+    host.appendChild(el("p", "empty", READ_EMPTY.inbox));
+    return;
+  }
   if (!list.length) {
     host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));
     return;
@@ -2150,7 +2451,8 @@ function renderInbox(rows) {
 }
 
 // isPhoneScreen is the page's own reading of the phone fold (syncScreen sets
-// data-screen from the shipped 620 px boundary; the artboard frames are 390).
+// data-screen from the 640 px boundary DRIVER-RULING-904-RENDER-1 (D1) sets;
+// the artboard frames are 390).
 function isPhoneScreen() {
   return document.body.dataset.screen === "mobile";
 }
@@ -2188,10 +2490,12 @@ const NEEDS_NOW = {
 // needsNowLine words the one line from the served rows. A count of 0 prints its
 // own zero: the line names the absence, it never hides a band.
 function needsNowLine(rows) {
+  const working = summaryTodayWorkingRows(rows);
+  rows = ticketRows(rows);
   const band = (key) => rows.filter((r) => runGroupKey(r) === key).length;
   const doneToday = rows.filter((r) => runGroupKey(r) === "done"
     && isTodayEvent(r)).length;
-  return `${NEEDS_NOW.lead} ${band("running")} ${NEEDS_NOW.running} · `
+  return `${NEEDS_NOW.lead} ${working.length} ${NEEDS_NOW.running} · `
     + `${band("suspended")} ${NEEDS_NOW.suspended} · `
     + `${doneToday} ${NEEDS_NOW.done}`;
 }
@@ -2202,15 +2506,15 @@ function needsNowLine(rows) {
 function isTodayEvent(r) {
   const at = runEventStamp(r);
   if (!at) return false;
-  const now = new Date();
-  const then = new Date(at);
-  return then.getFullYear() === now.getFullYear()
-    && then.getMonth() === now.getMonth()
-    && then.getDate() === now.getDate();
+  return digestDayStamp(new Date(at)) === digestDayStamp(new Date());
 }
 
 // renderNeedsNow paints the home's one summary line: the counts, the state
 // glyph, and the one link to the Runs list (the link is the markup's own).
+// CDT-904 AC6 takes the glyph off the desktop foot — the counts name every
+// state there, and the glyph's box pushed the counts off the foot's left edge —
+// and CDT-872 AC5 keeps it on the phone's running strip, where the strip leads
+// with one 14 px state icon (style.css hides the box on the desktop).
 function renderNeedsNow(rows) {
   $("needs-now-counts").textContent = needsNowLine(rows);
   const icon = $("needs-now-icon");
@@ -2220,41 +2524,51 @@ function renderNeedsNow(rows) {
   if (glyph) icon.appendChild(glyph);
 }
 
-// FACT_NONE words a fact the halt carries not (AC2's explicit absence reading):
-// the card names the absence, it prints no dash and invents no value.
-const FACT_NONE = "the halt names none";
-
 // haltFactState words the run's state in the header's words, with the reading
 // the park carries where present: the suspended run's released slot.
 function haltFactState(r) {
-  const word = stateForm(r, "header");
+  const word = canonicalStateWord(r);
   return r.slot === "released" ? `${word} · slot released` : word;
 }
 
 // renderDecisionFacts fills the card's fact list from the served halt report:
-// the reason, the gate, the blocking condition chiefd parsed off the halt's
-// detail, and the row's seq — the four facts AC2 names, plus the run's state.
-// A run with no served halt names that absence in every halt row.
+// the state and, where the halt carries them, the reason in words, the gate,
+// and the blocking condition chiefd parsed off the halt's detail.
+//
+// DRIVER-RULING-904-RENDER-1 (D5) amends SPEC-064 AC12 and SPEC-056 ### CDT-871
+// AC2: a halt that carries no field prints no row at all, and a halt that
+// names none prints its state alone. The reason prints in the operator's words
+// ("Stopped by you"), never its journal token, and the journal's sequence
+// number stays off the card.
 function renderDecisionFacts(r) {
   const list = $("decision-facts");
   list.replaceChildren();
   const h = r.halt;
-  factRow(list, "State", haltFactState(r));
-  factRow(list, "Halt reason", h ? h.reason : FACT_NONE);
-  factRow(list, "Gate", h && h.gate ? h.gate : FACT_NONE);
-  factRow(list, "Blocking", h && h.blocking_condition
-    ? h.blocking_condition : FACT_NONE);
-  factRow(list, "Halt seq", h && h.seq ? String(h.seq) : FACT_NONE);
+  // CDT-904 AC12 (the CDT-895 fold): a fact prints once — the card prints one
+  // row per distinct term and value.
+  const seen = new Set();
+  const once = (term, value) => {
+    if (!value) return;
+    const v = String(value);
+    const key = `${term}\u0000${v}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    factRow(list, term, v);
+  };
+  once("State", haltFactState(r));
+  if (h) {
+    once("Halted", haltReasonWords(h.reason));
+    once("Gate", h.gate);
+    once("Blocking", h.blocking_condition);
+  }
   // The parked ask prints the question its session asked, one pair of rows per
   // question: the text and every option label the session offered (SPEC-059
-  // ### CDT-883 AC1). A question with no options — the operator answers in
-  // their own words — names that absence.
+  // ### CDT-883 AC1). A question with no options carries no options row.
   const ask = servedAsk(r);
   if (ask) {
     for (const q of askLines(ask)) {
-      factRow(list, "Question", q.text);
-      factRow(list, "Options",
-        q.options.length ? q.options.join(" · ") : FACT_NONE);
+      once("Question", q.text);
+      once("Options", q.options.join(" · "));
     }
   }
 }
@@ -2332,12 +2646,6 @@ function chosenAnswerVerb() {
   return picked ? picked.value : ANSWER_VERBS[0][0];
 }
 
-// ANSWER_NO_GATE words the box's resting state, in the card's own voice: the
-// endpoint refuses a ruling on a halt that names no gate with a typed 409
-// (chief.Answer — there is no gate verdict for the card to record), so the card
-// never offers a verb it knows chiefd will refuse (SPEC-056 ### CDT-871 AC4).
-const ANSWER_NO_GATE = "This halt names no gate, so there is nothing to answer.";
-
 // ANSWER_ASK_NOTE words the box for a parked question: an ask names no gate and
 // writes no card, and its ruling is the answer the session is blocked on
 // (SPEC-059 ### CDT-883 AC2, SCOPE-Q-3).
@@ -2350,13 +2658,19 @@ const ANSWER_ASK_PLACEHOLDER = "Write the answer your session reads as its tool 
 
 // ANSWER_RULING_PLACEHOLDER is the same field's shipped words for every other
 // halt — the label index.html carries — restated here so the paint that words
-// the ask field restores them when the pane moves on.
-const ANSWER_RULING_PLACEHOLDER = "Write the ruling the run records on its next stint";
+// the ask field restores them when the pane moves on. CDT-904 AC3: the sentence
+// is the operator's action in plain words.
+const ANSWER_RULING_PLACEHOLDER = "Write the ruling the run follows next";
 
 // setAnswerGate is the box's one enable/disable fold (SPEC-044 ### CDT-871 AC4,
-// SPEC-059 ### CDT-883 AC2): picker, note field, and Answer move together, and
-// the box's words are the caller's — `note` prints in the box (empty hides the
-// note) and `placeholder` labels the field.
+// SPEC-059 ### CDT-883 AC2, amended by DRIVER-RULING-904-RENDER-1 D5): a halt
+// that names a gate, and a parked question, open the ruling box; a halt that
+// names none stands the whole box down — its note field, its verb picker, its
+// note, and its Answer, Cancel, and Open run buttons leave the paint together,
+// so the pane carries ONE control set: the action cards and their primary verb.
+// A standing-down box prints no sentence about why it stands down. `note` prints
+// in the box where a caller has words to say (empty hides the note) and
+// `placeholder` labels the field.
 function setAnswerGate(off, note, placeholder) {
   const el = $("answer-gate-note");
   el.textContent = note;
@@ -2367,6 +2681,10 @@ function setAnswerGate(off, note, placeholder) {
   $("answer-verbs").setAttribute("aria-disabled", off ? "true" : "false");
   for (const input of $("answer-verbs").querySelectorAll("input")) {
     input.disabled = off;
+  }
+  for (const id of ["decision-steer-text", "answer-verbs", "decision-answer",
+    "decision-cancel", "decision-open-run"]) {
+    $(id).hidden = off;
   }
   $("decision-steer-text").disabled = off;
   $("decision-answer").disabled = off;
@@ -2380,18 +2698,29 @@ function renderAskAnswerGate() {
   setAnswerGate(false, ANSWER_ASK_NOTE, ANSWER_ASK_PLACEHOLDER);
 }
 
-// renderAnswerGate opens the answer box for a halt that names its gate and
-// stands it down for every halt that names neither: the picker, the note field,
-// and Answer are disabled together and the reason prints in the box. A run
-// parked on a question takes the ask door above. It runs after
-// renderAnswerVerbs, which builds the picker it disables.
+// answerGateStandsDown is the pane's ONE verdict for the halt that names no
+// gate: a stop, a stall, and a failed start carry no card verdict to record, so
+// the whole answer box stands down. CDT-904 recovery r3 (D4) widens the reading
+// past the box: where it stands down, the action cards are the pane's controls —
+// each card posts its verb at once and the acts row's separate primary leaves
+// the paint, so the pane paints exactly ONE control per allowed verb. A parked
+// question takes the ask door (renderAskAnswerGate) and keeps the picker.
+function answerGateStandsDown(r) {
+  return !servedAsk(r) && !(r.halt && r.halt.gate);
+}
+
+// renderAnswerGate opens the box for a halt that names its gate and stands the
+// whole box down for every halt that names neither (D5): it records the standing
+// down in `decisionCardsPost`, the one reading renderDecisionActs and the card
+// click share. It runs after renderAnswerVerbs, which builds the picker it
+// disables.
 function renderAnswerGate(r) {
+  decisionCardsPost = answerGateStandsDown(r);
   if (servedAsk(r)) {
     renderAskAnswerGate();
     return;
   }
-  const off = !(r.halt && r.halt.gate);
-  setAnswerGate(off, off ? ANSWER_NO_GATE : "", ANSWER_RULING_PLACEHOLDER);
+  setAnswerGate(decisionCardsPost, "", ANSWER_RULING_PLACEHOLDER);
 }
 
 // postAnswer posts the card's answer (AC4): the ruling text and the picked verb
@@ -2638,11 +2967,24 @@ function choiceTag(r, c, allowed, recommended) {
     if (c.verb === "retry" && retryBudgetSpent(r)) return NO_RETRIES_LEFT;
     return `not valid from ${k}`;
   }
-  if (c.verb === "retry" && r.halt) {
+  if (c.verb === "retry" && r.halt && r.halt.retry_budget > 0) {
+    // CDT-904 recovery r3 (D3): the budget copy rides a budget. A halt that
+    // names none — the stop you chose, the budget-0 halt — prints no count, and
+    // the verb below stays allowed.
     return `${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left`;
   }
   if (c.verb === "stop") return "Final";
   return "";
+}
+
+// choiceEffect words the card's one-line effect. CDT-904 recovery r3 (D3): a run
+// whose halt names no budget spends no retry on its fresh attempt, so the card
+// says what the verb does and claims no budget the run does not carry.
+function choiceEffect(r, c) {
+  if (c.verb === "retry" && r.halt && r.halt.retry_budget <= 0) {
+    return "Start a fresh attempt from the ticket.";
+  }
+  return c.effect;
 }
 
 function choiceCard(r, c) {
@@ -2658,7 +3000,7 @@ function choiceCard(r, c) {
   // and the tag row (Recommended, the budget left, Final). The card selects
   // (CDT-763-F3 ruling T5) and the chosen card wears the artboard's `on` box.
   btn.appendChild(el("span", "choice-label", c.label));
-  btn.appendChild(el("span", "choice-effect", c.effect));
+  btn.appendChild(el("span", "choice-effect", choiceEffect(r, c)));
   const tag = choiceTag(r, c, allowed, recommended);
   if (tag) btn.appendChild(el("span", "choice-tag", tag));
   if (allowed && decisionChosenVerb(r) === c.verb) btn.classList.add("on");
@@ -2689,6 +3031,13 @@ function renderDecisionActs(r) {
   act.dataset.verb = verb;
   act.textContent = c ? c.label : verb;
   act.disabled = !verb;
+  // CDT-904 AC12 (the CDT-895 fold) and recovery r3 (D4): the pane ships ONE
+  // control per allowed verb. Where the Answer card is live — its picker names
+  // the verb and Answer posts the ruling with it — the pane's own gate verb is
+  // the second, duplicated row, so it leaves the paint. Where the answer box
+  // stands down (a halt that names no gate) the action cards are the controls
+  // and each card posts its own verb, so the row leaves the paint as well.
+  act.hidden = decisionCardsPost || !$("decision-answer").disabled;
   // The chosen verb wears its own class (ruling L2, CDT-763-F3): the pane's
   // act row is the fill for Resume and Retry and the ghost for Stop, so the
   // verb the operator chooses never repaints a destructive verb as a primary.
@@ -2802,9 +3151,9 @@ function markInboxSelected() {
   }
 }
 
-function clearDecision() {
+function clearDecision(message) {
   $("decision-slug").textContent = "";
-  $("decision-question").textContent = DECISION_EMPTY;
+  $("decision-question").textContent = message || DECISION_EMPTY;
   $("decision-facts").replaceChildren();
   $("answer-verbs").replaceChildren();
   // An empty pane carries no box state: the gate note clears and the box is
@@ -2815,18 +3164,43 @@ function clearDecision() {
   $("decision-steer-text").disabled = false;
   $("decision-answer").disabled = false;
   $("decision-choices").replaceChildren();
-  $("decision-why-body").textContent = "—";
+  // CDT-904 AC11: a pane that answers no halt renders no "Why it stopped" label
+  // and value and no output bar — the block leaves the paint, so no empty
+  // bordered box stands where the reading would (AC6).
+  const support = document.querySelector("#decision .decision-support");
+  if (support) support.hidden = true;
+  $("decision-why-body").textContent = "";
   $("decision-output").replaceChildren();
+  $("decision-output").hidden = true;
   $("decision-steer-form").hidden = true;
   decisionChoice = "";
   decisionChoiceRun = "";
+  decisionCardsPost = false;
   hideDecisionRefusal();
+}
+
+// decisionPaneMessage folds the pane's first-read state into one line
+// (CDT-904 AC2): the in-flight pane words the read and paints no decision form,
+// a failed read names the failure, and a served read with no halt keeps the
+// calm empty message (AC9).
+function decisionPaneMessage() {
+  if (pageRead.runs === READ_FLIGHT) return READ_WORDS.decision;
+  if (pageRead.runs === READ_FAILED) return READ_EMPTY.inbox;
+  return DECISION_EMPTY;
 }
 
 // renderDecision answers the one run the operator is asked about. A run they
 // stopped, a live run, and a finished run ask nothing, so they never fill the
 // pane: with none left it keeps its calm empty state (CDT-698-C2 AC2).
 function renderDecision(rows) {
+  // CDT-904 AC2: the pane answers a run only once the read has landed. In
+  // flight it paints its loading line and no decision form; a failed read
+  // names the failure.
+  if (pageRead.runs !== READ_SERVED) {
+    selectedDecision = "";
+    clearDecision(decisionPaneMessage());
+    return;
+  }
   const list = inboxRows(rows).filter(waitsOnOperator);
   if (!list.some((r) => r.run_id === selectedDecision)) {
     selectedDecision = list.length ? list[0].run_id : "";
@@ -2840,12 +3214,21 @@ function renderDecision(rows) {
   }
   markInboxSelected();
 
+  // The card that answers a halt brings the support block back (clearDecision
+  // hides it for an empty pane, CDT-904 AC2/AC9).
+  const support = document.querySelector("#decision .decision-support");
+  if (support) support.hidden = false;
+  // CDT-904 recovery r3 (D4): the box returns folded — refreshDecisionOutput
+  // opens it only when the tail carries lines, so a card never paints an empty
+  // output rectangle while its read is in flight.
+  $("decision-output").hidden = true;
+
   // The pane's head line is the artboard's key line (needs.html:13:
   // "CDT-671 · omp · stint 2"). The id element keeps its name as the DOM
   // anchor; G1 (CDT-763-F3) keeps the run slug out of it — the slug is the run
   // page's "Run id" prop and the Console's column, never this line.
   $("decision-slug").textContent = factLine(
-    [runKey(r), hostWord(r.host, "title"), `stint ${r.stint || r.attempt || 1}`]);
+    [runKey(r), hostWord(r.host, "title"), `stint ${stintNumber(r)}`]);
   $("decision-question").textContent = decisionQuestion(r);
   renderDecisionFacts(r);
   renderAnswerVerbs(r);
@@ -2861,30 +3244,33 @@ function renderDecision(rows) {
 // refreshDecisionOutput tails the selected run's transcript through the
 // same bounded read the detail page uses. A response for a run the
 // operator has since unselected is dropped.
+//
+// CDT-904 recovery r3 (D4): the box paints only when the tail carries lines. A
+// run with nothing to read paints NO box — the empty placeholder rectangle
+// retires, and a tail the page cannot read is the page's own failure
+// (`/v1/runs/<id>/output?lines=12: 404`), so it leaves the paint with the box.
 async function refreshDecisionOutput() {
   const id = selectedDecision;
   if (!id) return;
+  const out = $("decision-output");
   try {
     const tail = await getJSON(
       `/v1/runs/${encodeURIComponent(id)}/output?lines=${DECISION_OUTPUT_LINES}`);
     if (id !== selectedDecision) return;
-    const out = $("decision-output");
     out.replaceChildren();
     const lines = (tail.lines || []).slice(-DECISION_OUTPUT_LINES);
-    if (!lines.length) {
-      out.textContent = tail.reason || "— the tail is empty —";
-    } else {
-      // CDT-763-F4 (ruling T17): the pane ends on its last journal line — the
-      // artboard's output box (needs.html:30) carries no caption under the tail.
-      for (const line of lines) {
-        for (const part of decodeTranscript(line, tail.host)) {
-          out.appendChild(el("div", "line " + part.cls, part.text));
-        }
+    out.hidden = lines.length === 0;
+    // CDT-763-F4 (ruling T17): the pane ends on its last journal line — the
+    // artboard's output box (needs.html:30) carries no caption under the tail.
+    for (const line of lines) {
+      for (const part of decodeTranscript(line, tail.host)) {
+        out.appendChild(el("div", "line " + part.cls, part.text));
       }
     }
   } catch (err) {
     if (id === selectedDecision) {
-      $("decision-output").textContent = `the output tail is unreadable: ${err.message}`;
+      out.replaceChildren();
+      out.hidden = true;
     }
   }
 }
@@ -2925,7 +3311,6 @@ function apiRefusal(res) {
 
 async function postChoiceAction(r, action) {
   hideDecisionRefusal();
-  hideBoardRefusal();
   hideMobileRefusal();
   say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${r.run_id}`);
   const res = await postAction(r.run_id, action);
@@ -2934,7 +3319,6 @@ async function postChoiceAction(r, action) {
   if (!res.ok) {
     const message = apiRefusal(res);
     showDecisionRefusal(message);
-    showBoardRefusal(message);
     showMobileRefusal(message);
     return;
   }
@@ -2987,25 +3371,28 @@ const SUMMARY_EMPTY = {
   working: "No run is working.",
 };
 
-// TODAY_COUNTS is the digest's count row (SPEC-056 ### CDT-872 AC2,
-// chief-journey today.html): the day's four counts over four words, in the
-// artboard's order. Every figure is a count of the day's served lifecycle rows
-// of one kind (the `lifecycle` set chiefd folds from the journal's
-// run_halted / run_resumed / run_completed / run_suspended rows), so no figure
-// is authored in the page and a day that carried no row prints 0.
+// TODAY_COUNTS is the digest's count row (SPEC-056 ### CDT-872 AC2, amended by
+// DRIVER-RULING-904-RENDER-1 D6): the four figures ride the four sections the
+// digest draws, so every number on the row is the count of the rows the page
+// shows under its own heading, and the headline counts the same sets. A counter
+// folded off the raw journal (a `run_resumed` row per resume, a `run_completed`
+// row per completion) could read "3 Shipped" beside a "Ships that landed"
+// section that names none — the section reads the served ship, the counter read
+// the lifecycle. One row, one reading, one source: each figure is its section's
+// own length.
 const TODAY_COUNTS = [
-  ["Halted", "run_halted"],
-  ["Resumed", "run_resumed"],
-  ["Shipped", "run_completed"],
-  ["Suspended", "run_suspended"],
+  ["Needs you", "needs"],
+  ["Working", "working"],
+  ["Shipped", "ships"],
+  ["Answered", "decisions"],
 ];
 
 // TODAY_NEEDS_ROWS and TODAY_FINISHED_ROWS cap the digest's two longest sections
 // (SPEC-045 ### CDT-790 AC2): the five newest runs that need a word, and the
 // last five ships. The "Working now" stanza is uncapped — every live run is
 // work the operator would otherwise miss. The capped sections' "Show all" verbs
-// retired with the runs list (CDT-872 AC2): Today is a digest, and the Runs page
-// is the list it links into.
+// retired with the runs list (CDT-872 AC2): the day page names its cards,
+// decisions, and ships, and the Runs page is the list it links into.
 const TODAY_NEEDS_ROWS = 5;
 const TODAY_FINISHED_ROWS = 5;
 
@@ -3046,19 +3433,27 @@ function summaryNeedsRows(rows) {
   return summaryGroupRows(rows, ["needs-you"]);
 }
 
-// summaryWorkingRows is the live band (CDT-790 AC2): every running and queued
-// run — the Running and Queued groups, uncapped. A finished run is history and
-// a run that needs you has its own section, so neither lands here.
+// summaryWorkingRows is the generic live band: Running and Suspended rows,
+// including a live row that a result carrier has superseded.
 function summaryWorkingRows(rows) {
   return summaryGroupRows(rows, ["running", "suspended"]);
+}
+
+// summaryTodayWorkingRows is Today's Running-only digest. Fold the ticket
+// attempts first so a superseded live row stays visible without reviving history.
+function summaryTodayWorkingRows(rows) {
+  return summaryGroupRows(ticketRows(rows), ["running"])
+    .filter((r) => !isStoppedByYou(r));
 }
 
 // summaryFinishedRows is the finished band (AC2): the Done group — the terminal
 // history, the halt you chose included — newest journal event first, under the
 // CDT-788 Active rule: one newest row per ticket, and a ticket whose newest
-// row is live (Needs you, Running, or Queued) keeps its history in that live
-// row, so the ticket never draws twice on Today. renderSummary keeps the last
-// TODAY_FINISHED_ROWS of them.
+// row is live (Needs you, Running, Suspended, or Queued) keeps its history in
+// that live row, so the ticket never draws twice on Today. The dedupe's live set
+// is wider than the Working band on purpose (recovery r3, D2): a parked ticket is
+// not working, yet its finished rows stay out of the finished band.
+// renderSummary keeps the last TODAY_FINISHED_ROWS of them.
 function summaryFinishedRows(rows) {
   const liveTickets = new Set(
     summaryGroupRows(rows, ["needs-you", "running", "suspended"])
@@ -3071,17 +3466,6 @@ function summaryFinishedRows(rows) {
     seen.add(t);
     return true;
   });
-}
-
-// dayLine words the today head's day (today.html: "Wednesday 25 November"):
-// the long day name over the date. The digest reads the record's UTC day
-// (digestDayStamp), so the head names that same day — one zone for the whole
-// page, never a headline that agrees with no row.
-const LONG_MONTHS = ["January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"];
-function dayLine(now) {
-  return `${DAY_NAMES[now.getUTCDay()]} ${now.getUTCDate()} ` +
-    `${LONG_MONTHS[now.getUTCMonth()]}`;
 }
 
 // summaryWhy words a Today card's one line (SPEC-045 ### CDT-790 AC3): a halt
@@ -3191,34 +3575,17 @@ function stampDay(ts) {
     ? ts.slice(0, 10) : "";
 }
 
-// dayCounts folds the day's four figures from the served lifecycle rows
-// (AC2): every row of the kind the day carries counts once, and a row that
-// carries no lifecycle set counts nothing. The fold reads the served set alone
-// — it authors no figure.
-function dayCounts(rows, day) {
-  const counts = {};
-  for (const [word, kind] of TODAY_COUNTS) counts[kind] = 0;
-  for (const r of rows) {
-    if (isReleaseEpisode(r)) continue;
-    for (const row of (r.lifecycle || [])) {
-      if (stampDay(row.ts) !== day) continue;
-      if (counts[row.kind] === undefined) continue;
-      counts[row.kind] += 1;
-    }
-  }
-  return counts;
-}
-
 // renderTodayCounts paints the count row: one box per figure, the figure over
-// the word, in TODAY_COUNTS' order.
-function renderTodayCounts(rows, day) {
+// the word, in TODAY_COUNTS' order. Each figure is the section's own row count
+// (D6) — the caller folds the sections once and hands the set here, so the row,
+// the headline, and the sections can never disagree.
+function renderTodayCounts(counts) {
   const host = $("summary-counts");
   host.replaceChildren();
-  const counts = dayCounts(rows, day);
-  for (const [word, kind] of TODAY_COUNTS) {
+  for (const [word, key] of TODAY_COUNTS) {
     const box = el("div", "today-count");
-    box.dataset.kind = kind;
-    box.appendChild(el("b", "today-count-n", String(counts[kind])));
+    box.dataset.kind = key;
+    box.appendChild(el("b", "today-count-n", String(counts[key].length)));
     box.appendChild(el("span", "today-count-w", word));
     host.appendChild(box);
   }
@@ -3263,11 +3630,13 @@ function renderTodayHalts(needs) {
   host.replaceChildren();
   const shown = needs.slice(0, TODAY_NEEDS_ROWS);
   if (!shown.length) {
-    host.appendChild(el("p", "empty", SUMMARY_EMPTY.halts));
+    host.appendChild(el("p", "empty", todaySectionWords(SUMMARY_EMPTY.halts)));
     return;
   }
   for (const r of shown) {
-    const why = factLine([r.halt ? r.halt.reason : "",
+    // D6: the row names the halt in words ("Stopped by you · ship"), never the
+    // journal's token (`operator_halt`).
+    const why = factLine([r.halt ? haltReasonWords(r.halt.reason) : "",
       r.halt && r.halt.gate ? r.halt.gate : "",
       r.halt && r.halt.blocking_condition ? r.halt.blocking_condition : ""]);
     const line = todayLine("today-halt", "/needs", r,
@@ -3279,60 +3648,126 @@ function renderTodayHalts(needs) {
   }
 }
 
-// renderTodayDecisions fills "Decisions answered today" from the served
-// decision-card ledger read (AC2): the run key, the card's gate, its decision
-// verb, `decided_by`, and the time. Each row opens that run's overlay on its
-// journal tab (AC3).
-function renderTodayDecisions(rows, day) {
-  const host = $("summary-decisions");
-  host.replaceChildren();
-  const seen = [];
-  for (const r of sortRuns(rows)) {
+// todayDecisionRows is "Decisions answered today"'s row set (SPEC-056 ###
+// CDT-872 AC2, amended by DRIVER-RULING-904-RENDER-1 D6): the day's served
+// decision-card ledger, in the page's one order, collapsed to one row per
+// distinct reading. Three attempts of one ticket that answered the same card at
+// the same gate with the same verb are one reading — three rows that differ
+// only in the state icon answer no question. The set is the section's and the
+// counter's one source, so the figure names the rows the page draws.
+function todayDecisionRows(rows, day) {
+  const candidates = [];
+  for (const r of rows) {
     for (const card of (r.today_cards || [])) {
-      if (stampDay(card.ts) !== day) continue;
-      seen.push([r, card]);
+      if (stampDay(card.ts) === day) candidates.push([r, card]);
     }
   }
+  candidates.sort((a, b) => (Date.parse(b[1].ts) || 0) - (Date.parse(a[1].ts) || 0)
+    || runKey(a[0]).localeCompare(runKey(b[0])));
+  const seen = new Set();
+  const out = [];
+  for (const [r, card] of candidates) {
+    const words = factLine([runKey(r), card.gate, card.decision,
+      decidedByWords(card.decided_by)]);
+    if (seen.has(words)) continue;
+    seen.add(words);
+    out.push([r, card]);
+  }
+  return out;
+}
+
+// renderTodayDecisions fills "Decisions answered today" from the served
+// decision-card ledger read (AC2): the run key, the card's gate, its decision
+// verb, who answered it, and the time. Each row opens that run's overlay on its
+// journal tab (AC3). The set is todayDecisionRows' — the section's and the
+// counter's one source (D6).
+function renderTodayDecisions(seen) {
+  const host = $("summary-decisions");
+  host.replaceChildren();
   const shown = seen.slice(0, TODAY_FINISHED_ROWS);
   if (!shown.length) {
-    host.appendChild(el("p", "empty", SUMMARY_EMPTY.decisions));
+    host.appendChild(el("p", "empty",
+      todaySectionWords(SUMMARY_EMPTY.decisions)));
     return;
   }
   for (const [r, card] of shown) {
     const line = todayLine("today-decision", pathForRun(r.run_id, "events"), r,
       { id: runKey(r), ti: factLine([card.gate, card.decision]) },
-      `decided_by ${card.decided_by}`, todayStamp(card.ts));
+      decidedByWords(card.decided_by), todayStamp(card.ts));
+    const statusIcon = line.querySelector("svg");
+    if (statusIcon) statusIcon.remove();
     line.dataset.tab = "events";
     conf(line, 'data-conf="today-decision"');
     host.appendChild(line);
   }
 }
 
+// A release watch names the release and its tickets; the last ticket is the
+// one the release commit subject names. Use its newest attempt for the title,
+// and the release episode when that attempt has no served ship timestamp.
+function releaseShipRows(rows, day) {
+  const out = [];
+  for (const watch of rows) {
+    const release = watch && watch.release;
+    if (!release || !release.version || !Array.isArray(release.tickets)
+      || !release.tickets.length) continue;
+    const ticket = release.tickets[release.tickets.length - 1];
+    const candidates = rows.filter((r) => r && r.ticket === ticket && !r.superseded_by);
+    candidates.sort((a, b) => runEventStamp(b) - runEventStamp(a));
+    const source = candidates[0] || rows.find((r) => r && r.ticket === ticket);
+    if (!source) continue;
+    const at = source.shipped_ts || releaseEpisodeStamp(watch) || watch.last_heartbeat_ts || "";
+    if (!at || stampDay(at) !== day) continue;
+    out.push({ ...source, shipped: true, shipped_version: release.version, shipped_ts: at });
+  }
+  return out;
+}
+
+function todayShipTitle(r) {
+  const subject = subjectOf(r);
+  return subject ? factLine([runKey(r), subject]) : runKey(r);
+}
+
+// todayShipRows is "Ships that landed"'s row set (AC2, D6): one row per
+// release, newest first. Release-watch data fills ships whose ticket rows lack
+// the served shipped boolean; explicit ship rows remain the fallback.
+function todayShipRows(rows, day) {
+  const byVersion = new Map();
+  for (const r of summaryFinishedRows(rows)) {
+    if (!(r.shipped === true || r.shipped_version)) continue;
+    const at = r.shipped_ts || r.last_heartbeat_ts || "";
+    if (!at || stampDay(at) !== day) continue;
+    const key = r.shipped_version || r.run_id;
+    if (!byVersion.has(key)) byVersion.set(key, { ...r, shipped_ts: at });
+  }
+  for (const r of releaseShipRows(rows, day)) byVersion.set(r.shipped_version, r);
+  return Array.from(byVersion.values()).sort((a, b) =>
+    (Date.parse(b.shipped_ts) || 0) - (Date.parse(a.shipped_ts) || 0));
+}
+
 // renderTodayShips fills "Ships that landed" from the served ship reading
 // (AC2): the version the release commit subject names (`shipped_version`), the
-// ticket and its title, and the release commit's own time (`shipped_ts`). The
+// ticket and its title, and the release-watch episode time (`shipped_ts`). The
 // band is the served shipped reading — a ticket whose release subject names no
 // version keeps its row and shows no version cell, which is the honest absence
 // AC2 names. The row lands today when the record dates the release commit to
 // this day; a ship the record dates nowhere stays (the record names no day for
 // it, and the page invents none). Each row opens that run's overlay on its
 // journal tab (AC3).
-function renderTodayShips(rows, day) {
+function renderTodayShips(shipped) {
   const host = $("summary-ships");
   host.replaceChildren();
-  const shipped = summaryFinishedRows(rows).filter((r) => r.shipped
-    && (!r.shipped_ts || stampDay(r.shipped_ts) === day));
   const shown = shipped.slice(0, TODAY_FINISHED_ROWS);
   if (!shown.length) {
-    host.appendChild(el("p", "empty", SUMMARY_EMPTY.ships));
+    host.appendChild(el("p", "empty", todaySectionWords(SUMMARY_EMPTY.ships)));
     return;
   }
   for (const r of shown) {
     const words = r.shipped_version
-      ? { id: r.shipped_version, ti: factLine([runKey(r), runSubjectLine(r)]) }
-      : { id: runKey(r), ti: runSubjectLine(r) || runKey(r) };
+      ? { id: r.shipped_version, ti: todayShipTitle(r) }
+      : { id: runKey(r), ti: runSubject(r) || runKey(r) };
     const line = todayLine("today-ship", pathForRun(r.run_id, "events"), r,
-      words, "", todayStamp(r.shipped_ts || r.last_heartbeat_ts));
+      words, "", todayStamp(r.shipped_ts || runAgeSourceTS(r)));
     line.dataset.tab = "events";
     conf(line, 'data-conf="today-ship"');
     host.appendChild(line);
@@ -3346,13 +3781,14 @@ function renderTodayNow(working) {
   const host = $("summary-working");
   host.replaceChildren();
   if (!working.length) {
-    host.appendChild(el("span", "today-now-words", SUMMARY_EMPTY.working));
+    host.appendChild(el("span", "today-now-words",
+      todaySectionWords(SUMMARY_EMPTY.working)));
     return;
   }
-  const names = working.map((r) => runKey(r)
-    + (r.phase ? ` in phase ${r.phase}` : "")).join(", ");
+  const names = working.map(runPhaseLabel).join(", ");
   host.appendChild(el("span", "today-now-words",
-    `${working.length} ${working.length === 1 ? "run is" : "runs are"} in a Slot: ${names}.`));
+    `${working.length} ${working.length === 1 ? "run is" : "runs are"}`
+    + ` working: ${names}.`));
   const link = el("a", "today-now-link", "See the day in Timeline");
   link.href = "/runs?view=timeline";
   conf(link, 'data-conf="today-timeline-link"');
@@ -3369,13 +3805,21 @@ function renderTodayNow(working) {
 function renderSummary(rows) {
   const now = new Date();
   const day = digestDayStamp(now);
+  // D6 (DRIVER-RULING-904-RENDER-1): the digest folds its four sections ONCE
+  // and paints the headline, the count row, and every section from that one
+  // set. A count folded off the raw journal (`run_completed` rows) and a section
+  // built off the served ship reading disagreed — "3 Shipped" over "No ship has
+  // landed today" — because they were two readings of the day.
   const needs = summaryNeedsRows(rows);
-  const working = summaryWorkingRows(rows);
-  $("summary-when").textContent = dayLine(now);
+  const working = summaryTodayWorkingRows(rows);
+  const ships = todayShipRows(rows, day);
+  const decisions = todayDecisionRows(rows, day);
+  const counts = { needs, working, ships, decisions };
   // CDT-890 render review (driver item B6): Today's header wears no count — a
   // bare number beside the page name answers no question. The open-halt count
   // speaks where it acts (the `Open the halts` verb) and in the digest's own
-  // headline; the day line joins the footer's status block above.
+  // headline; the day line joins the footer's status block above, where it
+  // prints once for every page (CDT-904 AC6 retires the page's own copy).
   $("summary-headline").textContent = summaryHeadline(working.length, needs.length);
 
   // The phone fold: the head's label and badge speak the live needs count in
@@ -3390,10 +3834,10 @@ function renderSummary(rows) {
   haltsCount.textContent = needs.length ? String(needs.length) : "";
   $("summary-halts-link").hidden = needs.length === 0;
 
-  renderTodayCounts(rows, day);
+  renderTodayCounts(counts);
   renderTodayHalts(needs);
-  renderTodayDecisions(rows, day);
-  renderTodayShips(rows, day);
+  renderTodayDecisions(decisions);
+  renderTodayShips(ships);
   renderTodayNow(working);
 }
 
@@ -3418,17 +3862,6 @@ const BOARD_STATE_FALLBACK = "the journal names no state for this run";
 // The absence glyph for a host, a workflow, and a time is the em-dash — the
 // artboards' own (CDT-763-C4 ruling D3).
 const BOARD_EMPTY = "Nothing has run yet. Route work to start one.";
-const BOARD_DRAWER_NONE = "The gate allows no verb for this run."
-  + " The run page reads the same gate.";
-
-// BOARD_LOG_LINES bounds the drawer's session tail (Main.html:113's log box
-// shows three lines); BOARD_LOG_NONE names the absence, the way the Console's
-// session tail names its empty tail (CDT-715-C5 r5).
-const BOARD_LOG_LINES = 3;
-const BOARD_LOG_NONE = "— the session tail holds no lines —";
-// BOARD_LOG_LABEL names the session excerpt beside the why line (CDT-868 AC7):
-// it is the run's last printed output, and the label says so.
-const BOARD_LOG_LABEL = "Last output";
 
 // runsWhy is the one readable "Why it stopped" line (CDT-868 AC7): the page's
 // plain-sentence reader over the run's own row. It is prose built from the
@@ -3438,12 +3871,47 @@ function runsWhy(r) {
   return decisionWhy(r);
 }
 
-// ticketRows is R1's fold (CDT-788 AC2): the ticket's carrying attempt leads,
-// and other attempts leave the lists under that carrier's "Earlier attempts".
-// CDT-956 keeps a live row visible through the shared isLiveRow reader in
-// halt-question.js when a result carrier supersedes it.
+// ticketRows is R1's fold (CDT-788 AC2, DRIVER-RULING-904-FINAL-3 T3): one row
+// per ticket — the carrier attempt — so Timeline, List, Board, and Today never
+// draw the same ticket twice. Older attempts belong in the run detail's Earlier
+// attempts list. A live superseded row still outranks a result carrier
+// (CDT-956 AC2 keeps it in every live count and band).
+function newerCarrier(a, b) {
+  const at = runEventStamp(a);
+  const bt = runEventStamp(b);
+  if (at !== bt) return at > bt;
+  const aa = (a && a.attempt) || 1;
+  const bb = (b && b.attempt) || 1;
+  if (aa !== bb) return aa > bb;
+  return String(a.run_id) > String(b.run_id);
+}
+
+function foldLiveRow(r) {
+  if (!r || !isLiveRow(r)) return false;
+  const key = runStateKey(r);
+  return key === "running" || key === "claimed" || key === "suspended"
+    || waitsOnOperator(r);
+}
+
+function ticketCarrierRank(r) {
+  if (!r) return 0;
+  if (foldLiveRow(r)) return 2;
+  if (!r.superseded_by) return 1;
+  return 0;
+}
+
 function ticketRows(rows) {
-  return rows.filter((r) => !r.superseded_by || isLiveRow(r));
+  const out = new Map();
+  for (const r of rows) {
+    if (!r) continue;
+    const key = r.ticket || r.run_id;
+    const prev = out.get(key);
+    if (!prev) { out.set(key, r); continue; }
+    const ra = ticketCarrierRank(r);
+    const rb = ticketCarrierRank(prev);
+    if (ra > rb || (ra === rb && newerCarrier(r, prev))) out.set(key, r);
+  }
+  return Array.from(out.values()).filter((r) => ticketCarrierRank(r) > 0);
 }
 
 // isActiveRow is the Active filter's membership (R5, AC6): live work only —
@@ -3452,8 +3920,8 @@ function ticketRows(rows) {
 // standing). A completed, failed, stopped, resolved, superseded, or archived
 // row is history: All shows it, Active never does (Step-5 ruling Q2).
 function isActiveRow(r) {
-  if (!r || r.archived) return false;
-  if (r.needs_operator === true) return true;
+  if (!r || r.archived || isShippedHalt(r) || isStoppedByYou(r)) return false;
+  if (waitsOnOperator(r)) return true;
   const key = runStateKey(r);
   return key === "running" || key === "claimed" || key === "new"
     || key === "waiting" || key === "queued" || key === "stalled"
@@ -3476,7 +3944,7 @@ function boardRows(rows) {
 const BOARD_FILTERS = [
   ["all", "All", () => true],
   ["active", "Active", (r) => isActiveRow(r)],
-  ["done", "Done", (r) => TERMINAL_STATES.includes(stateKey(r.state))],
+  ["done", "Done", (r) => runGroupKey(r) === "done"],
 ];
 
 // RUNS_VALUE_FILTERS are the two cycling chips the page's head carries
@@ -3499,6 +3967,9 @@ const RUNS_FILTER_ANY = "any";
 // list's, and its membership (isActiveRow) is exactly the live work the
 // Console shows: the rows that need you, the running runs, and the queue.
 let boardFilter = "active";
+// U2: Today's decision digest shows the newest five rows; the Show all link
+// expands the rest in place and this flag survives the mirror re-render.
+let todayDecisionsExpanded = false;
 
 // runsValues is the shared filter's value half (CDT-868 AC3): the host and the
 // workflow the page's chips cycle. One choice, read by list, board, and
@@ -3517,9 +3988,9 @@ let runsValues = { host: "", workflow: "" };
 // (CDT-763-F2 QA F2): a row the needs reading claims leaves the Running band,
 // so it is counted once, and every state key lands in exactly one band.
 const RUNS_GROUPS = [
-  ["needs-you", "Needs you", "stalled", (r) => r.needs_operator === true],
+  ["needs-you", "Needs you", "stalled", (r) => waitsOnOperator(r)],
   ["running", "Running", "running", (r) => {
-    if (r.needs_operator === true) return false;
+    if (waitsOnOperator(r)) return false;
     const key = runStateKey(r);
     return key === "running" || key === "claimed" || key === "stalled";
   }],
@@ -3532,9 +4003,10 @@ const RUNS_GROUPS = [
   ["done", "Done", "done", (r) => {
     // A halt that still pages the operator lives in "Needs you" (R5), so the
     // bands stay disjoint: Done is the terminal history, the halt you chose
-    // included.
-    if (r.needs_operator === true) return false;
-    const key = isStoppedByYou(r) ? "stopped" : stateKey(r.state);
+    // included. A shipped halt is history even when the served flag is stale.
+    if (isStoppedByYou(r) || isShippedHalt(r)) return true;
+    if (waitsOnOperator(r)) return false;
+    const key = stateKey(r.state);
     return key === "completed" || key === "failed" || key === "stopped"
       || key === "halted";
   }],
@@ -3577,6 +4049,10 @@ function runEventStamp(r) {
 function runGroupKey(r) {
   const band = RUNS_GROUPS.find(([, , , test]) => test(r));
   return band ? band[0] : "";
+}
+
+function groupCount(rows, key) {
+  return ticketRows(rows).filter((r) => runGroupKey(r) === key).length;
 }
 
 function runGroupRank(r) {
@@ -3760,11 +4236,31 @@ function boardTitle(r) {
   return runSubject(r);
 }
 
+// boardRowTitle is the runs list's subject cell with the row's bound lifted
+// (SPEC-064 AC8, MUST line 113): the whole journaled title, unwrapped by no
+// 80-character clip and closed by no UI-inserted ellipsis — the cell wraps it
+// across lines at every width (style.css .board-title). It stays empty where
+// the whole subject IS the key (CDT-806 AC3), so the row's id cell prints the
+// key alone: that is AC8's key-only fallback, and the row names the run once.
+function boardRowTitle(r) {
+  return subjectOf(r);
+}
+
 // runHeading is the name a surface prints when it carries no id cell of its
 // own: the board's subject cell, and the key where CDT-806 AC3 empties it. The
 // fallback is one copy (SPEC-003 copy-extract, CDT-806 QA round 1).
 function runHeading(r) {
   return boardTitle(r) || runKey(r);
+}
+
+// runHeadingFull is the same name with the row's bound lifted
+// (SPEC-064 ### CDT-904 AC8/AC15): the surfaces that own a whole line for the
+// name — the Runs side panel's title, the overlay's content heading, and the
+// overlay's breadcrumb — print the subject in full and wrap it, with the key
+// only where the journal names no title. The list row keeps runHeading: its
+// cell is one line high by the artboard's law.
+function runHeadingFull(r) {
+  return subjectOf(r) || runKey(r);
 }
 
 // retryLeftReading words the budget a halted run still has, in the screens'
@@ -3782,59 +4278,272 @@ function retryLeftReading(r) {
 // No journal code reaches the column (the C2 rule, CDT-763-C4 D1). The needs
 // inbox and the phone's needs rows read the same line (inboxMeta).
 function runsMeta(r) {
+  if (isShippedHalt(r) || isShippedStop(r)) {
+    return r.shipped_version ? `Shipped ${r.shipped_version}` : stateForm(r, "triage");
+  }
   const k = runStateKey(r);
   // The post-release episode row's grey word is its release and its newest word
   // (SPEC-063 ### CDT-861 AC8) — the release version, never a journal code.
   if (isReleaseEpisode(r)) return releaseEpisodeMeta(r.release);
   if (k === "waiting") return slotAfterReading(r) || spawnSlotReading(r);
-  if (r.phase) return r.phase;
-  if (k === "stopped") return "Stopped by you";
-  const word = stateForm(r, "triage");
-  if ((isHaltKey(k) || k === "stalled") && r.halt && r.halt.retry_budget > 0) {
-    return `${word}, ${retryLeftReading(r)}`;
-  }
-  return word;
+  return phaseOrElse(r, () => {
+    if (k === "stopped") return "Stopped by you";
+    const word = stateForm(r, "triage");
+    if ((isHaltKey(k) || k === "stalled") && r.halt && r.halt.retry_budget > 0) {
+      return `${word}, ${retryLeftReading(r)}`;
+    }
+    return word;
+  });
 }
 
-// boardRow is the runs list's row (runs.html:7-8): the state icon, the run id,
-// the title, the status word, the host chip, and the age. CDT-763-F4 ruling T14
-// restores the status column the F3 ruling T9 shed (the round-4 operator word
-// wins): the grey word is runsMeta's own reading — "Stalled, 1 retry left",
-// "Stopped by you", the phase, the queue's after-reading — in the artboard's
-// cell ahead of the chip (runs.html:8 .m). The row invents no word. The whole
-// row is the pick, so a row is a button that names the det pane it answers.
+function releaseWatchSteps(r) {
+  return r && r.release && Array.isArray(r.release.steps) ? r.release.steps : [];
+}
+
+function releaseCurrentStepWord(r) {
+  const steps = releaseWatchSteps(r);
+  const current = steps[steps.length - 1];
+  return current && current.step ? current.step : "";
+}
+
+// Release watches carry the deploy question in their step ledger even when
+// the watch row has no heartbeat or halt. Keep the reason to one operator line.
+function releaseWatchReason(r) {
+  const steps = releaseWatchSteps(r);
+  const blocked = steps.some((s) => s && s.step === "deploy" && s.outcome === "blocked");
+  const refused = steps.some((s) => s && ((s.step === "resume" && s.outcome === "refused")
+    || /resume refused/i.test(s.detail || "")));
+  if (blocked && refused) return "Deploy blocked · resume refused";
+  if (blocked) return "Deploy blocked";
+  if (refused) return "Resume refused";
+  const question = r && r.release && r.release.operator_question;
+  return typeof question === "string" && question ? clipWords(question, 80) : "";
+}
+
+// The open question, rather than a later supersede row, is the useful age for
+// a release watch that has not heartbeated. Completed watches use their own
+// heartbeat through runAgeSourceTS.
+function releaseWatchStamp(r) {
+  const steps = releaseWatchSteps(r).filter((s) => s && typeof s.ts === "string");
+  const relevant = steps.filter((s) => s.step === "question" || s.outcome === "blocked"
+    || s.outcome === "refused");
+  const episode = steps.filter((s) => s.step === "episode");
+  const step = relevant[relevant.length - 1] || episode[episode.length - 1]
+    || steps[steps.length - 1];
+  return step ? step.ts : "";
+}
+
+function releaseEpisodeStamp(r) {
+  const steps = releaseWatchSteps(r).filter((s) => s && s.step === "episode" && s.ts);
+  return steps.length ? steps[steps.length - 1].ts : "";
+}
+
+// lastOutputSourceTS is the real last-output reading: the newest of the
+// checks progress and the run's own last_output_ts. A heartbeat is not output.
+function lastOutputSourceTS(r) {
+  const progress = progressTS.get(r.run_id) || "";
+  const own = (r && r.last_output_ts) || "";
+  const a = Date.parse(progress);
+  const b = Date.parse(own);
+  if (Number.isNaN(a)) return own || "";
+  if (Number.isNaN(b)) return progress || "";
+  return a >= b ? progress : own;
+}
+
+// runAgeSourceTS remains the D4 age-cell source: newest progress or heartbeat,
+// with the release-watch fallback. It is deliberately not the last-output source.
+function runAgeSourceTS(r) {
+  const out = progressTS.get(r.run_id) || "";
+  const beat = (r && r.last_heartbeat_ts) || "";
+  const release = releaseWatchStamp(r);
+  const a = Date.parse(out);
+  const b = Date.parse(beat);
+  if (Number.isNaN(a)) return beat || release || "";
+  if (Number.isNaN(b)) return out || release || "";
+  return a >= b ? out : beat;
+}
+
+// runsReason is the runs row's reason cell (SPEC-064 ### CDT-904 AC3, the
+// runs-list.html mockup's .m — one line, right-aligned before the phase):
+// "Halted at plan-approve, BC1 · suspended, slot released", "Stint 1 · last
+// output <1m ago", "Shipped v2.9.54". Every clause is derived from the served
+// row — the halt's own reading, the attempt and last-output readings, the
+// shipped version, the queue's after-reading. A row with nothing to say leaves
+// the cell empty; the row invents no word.
+function runsReason(r) {
+  if (isShippedHalt(r) || isShippedStop(r)) {
+    return r.shipped_version ? `Shipped ${r.shipped_version}` : stateForm(r, "triage");
+  }
+  if (isReleaseEpisode(r)) {
+    const reason = releaseWatchReason(r);
+    return reason ? `${stateForm(r, "triage")} · ${reason}` : stateForm(r, "triage");
+  }
+  if (runStateKey(r) === "completed") {
+    const version = shippedVersionFor(r);
+    if (version) return `Shipped ${version}`;
+  }
+  const k = runStateKey(r);
+  if (isHaltKey(k) || k === "stalled") {
+    // HALT_KEYS is the closed halt family and never carries "suspended", so the
+    // halt's reading stands alone here; the suspended state words its own
+    // release on its own branch below.
+    return haltReading(r);
+  }
+  // DRIVER-RULING-904-RENDER-1 (D3): a ship is a reason, not a state. A run the
+  // journal still calls live and that carries a shipped version says both — the
+  // release it carried and the fact that it has not ended — so a ship never
+  // reads as a finished run inside the Running band.
+  if (r.shipped_version && (k === "running" || k === "claimed"
+    || k === "stalled")) {
+    return `Shipped ${r.shipped_version} · the run has not ended`;
+  }
+  if (r.shipped_version) return `Shipped ${r.shipped_version}`;
+  if (k === "stopped") return "Stopped by you";
+  if (k === "completed") return "Completed";
+  if (k === "suspended") return "Suspended, slot released";
+  if (k === "waiting") return slotAfterReading(r) || spawnSlotReading(r);
+  if (k === "running" || k === "claimed") {
+    const parts = [];
+    if (r.stint || r.attempt) parts.push(`Stint ${stintNumber(r)}`);
+    const out = lastOutputSourceTS(r);
+    if (out) parts.push(`last output ${fmtAgeShort(out)} ago`);
+    return parts.join(" · ");
+  }
+  const releaseReason = releaseWatchReason(r);
+  if (releaseReason) return `${stateForm(r, "triage")} · ${releaseReason}`;
+  return "";
+}
+
+function shippedVersionFor(r) {
+  if (!r) return "";
+  if (r.shipped_version) return r.shipped_version;
+  if (isReleaseEpisode(r)) return r.release.version;
+  const at = runEventStamp(r);
+  if (!at || !r.ticket || typeof runs === "undefined" || !Array.isArray(runs)) return "";
+  let best = null;
+  for (const watch of runs) {
+    if (!isReleaseEpisode(watch) || !(watch.release.tickets || []).includes(r.ticket)) continue;
+    const first = releaseWatchSteps(watch).find((step) => step && step.ts);
+    const stamp = first ? Date.parse(first.ts) : 0;
+    if (!stamp || stamp > at + 60000) continue;
+    if (!best || stamp > best.stamp) best = { version: watch.release.version, stamp };
+  }
+  return best ? best.version : "";
+}
+
+function runRowReason(r) {
+  if (!r) return "";
+  if (isShippedHalt(r) || isShippedStop(r)) {
+    const version = shippedVersionFor(r);
+    return version ? `Shipped ${version}` : canonicalStateWord(r);
+  }
+  if (isReleaseEpisode(r)) {
+    const reason = releaseWatchReason(r);
+    return reason ? `${canonicalStateWord(r)} · ${reason}` : canonicalStateWord(r);
+  }
+  const state = runStateKey(r);
+  if (state === "stopped") return runsReason(r);
+  if (r.halt && (runGroupKey(r) === "needs-you" || isHaltKey(state)
+    || state === "stalled" || state === "stopped")) {
+    const parts = [haltReasonWords(r.halt.reason), r.halt.gate, r.halt.blocking_condition];
+    if (r.halt.detail) parts.push(r.halt.detail);
+    return factLine(parts);
+  }
+  return runsReason(r) || decisionWhy(r);
+}
+
+function boardCardStatus(r) {
+  const group = runGroupKey(r);
+  if (isReleaseEpisode(r)) return canonicalStateWord(r);
+  const version = shippedVersionFor(r);
+  if (group === "done") return version ? `Shipped ${version}` : canonicalStateWord(r);
+  if (group === "needs-you") {
+    const age = fmtAgeShort(runAgeSourceTS(r) || r.last_heartbeat_ts);
+    return factLine([releaseWatchReason(r) || (r.halt && r.halt.gate),
+      r.halt && r.halt.blocking_condition, canonicalStateWord(r), age]);
+  }
+  if (group === "running") {
+    const facts = [runsMeta(r), `stint ${stintNumber(r)}`];
+    if (r.attempt > 1) facts.push(`attempt ${r.attempt}`);
+    const dur = runElapsedSourceTS(r);
+    if (dur) facts.push(fmtAgeShort(dur));
+    return factLine(facts);
+  }
+  if (group === "suspended") return haltFactState(r);
+  return canonicalStateWord(r);
+}
+
+function cardActionVerbs(r) {
+  return surfaceVerbs(r).map((action) => action.verb).filter(Boolean);
+}
+
+// boardRow is the runs list's row (runs.html:7-8, re-cut by SPEC-064 ### CDT-904
+// R5 against docs/mockups/chief-journey/runs-list.html): the state icon, the
+// run id, the title, the one-line reason (right-aligned before the phase), the
+// labelled phase, the host pill, and the real age in the last column. The row
+// invents no word — every cell reads the served row. The whole row is the pick,
+// and CDT-904 R5 makes it the overlay's opener: a row click opens the
+// full-width run detail overlay as the page's only detail surface.
+//
+// CDT-904 AC7/AC7: the row is the list grid (style.css .board-row), so the
+// reason, the labelled phase, the host pill, and the age sit in the columns
+// the label row names. A run with no host still paints its pill cell — an
+// empty one — so no column slides to fill the gap.
 function boardRow(r) {
   const row = runLink("board-row", r.run_id);
   conf(row, 'data-conf="run-row"');
   row.dataset.state = runStateKey(r);
   row.dataset.runPick = r.run_id;
-  row.setAttribute("aria-controls", "board-drawer");
 
   row.appendChild(stateIconNode(r));
-  row.appendChild(el("span", "board-id mono", runKey(r)));
-  const title = el("span", "board-title", boardTitle(r));
-  // The cell clips to one line (style.css .board-title); the full subject
-  // rides the cell's title so the clipped tail is readable (CDT-763-C5).
-  // The subject is the journaled H1 alone: the command premise renders as no
-  // title anywhere (CDT-789 AC1). Both cells empty the subject where it IS the
-  // key, so the row names the run once (CDT-806 AC3).
-  title.title = clip(boardSubjectFull(r), 240);
+  const id = el("span", "board-id mono", runKey(r));
+  row.appendChild(id);
+  // SPEC-064 AC8 as DRIVER-RULING-904-RENDER-1 (D3) reads it: the cell is the
+  // mockup's one-line `.ti` — nowrap over a clipped box with the ellipsis — so a
+  // subject wider than the column is cut, and the WHOLE subject rides the cell's
+  // tooltip (style.css `.board-title`, test-chief-live-data.sh's AC8). The
+  // subject is the journaled H1 alone: the command premise renders as no title
+  // anywhere (CDT-789 AC1). Both cells empty the subject where it IS the key, so
+  // the row names the run once (CDT-806 AC3). The overlay keeps the full wrap.
+  const title = el("span", "board-title", boardRowTitle(r));
+  title.title = boardRowTitle(r);
   row.appendChild(title);
-  // The status cell (runs.html:8 .m, between the title and the chip). The
-  // row is the artboard's fixed 38 px (runs.html:7), so a stalled run's full
-  // reading rides the cell's tooltip and the card prints the line (AC4).
-  const state = el("span", "board-state", runsMeta(r));
+  // The reason cell (runs-list.html's .m, right-aligned before the phase):
+  // the run's own one-line reading — the halt's gate and retries, the stint
+  // and last output, the shipped version. The row's cell is one line by the
+  // artboard's law, so the full reading rides the cell's tooltip.
+  const reason = el("span", "board-reason", runsReason(r));
   const stall = stalledBadgeLine(r);
-  if (stall) state.title = stall;
+  if (stall) reason.title = stall;
   const idle = idleTurnBadgeLine(r);
-  if (idle) state.title = state.title ? `${state.title} ${idle}` : idle;
-  row.appendChild(state);
-  // A run with no host wears no chip (T5.2 hide-when-empty, CDT-763-F2 QA F4):
-  // the bordered pill is the placeholder the artboard never draws.
-  const host = hostWord(r.host, "title");
-  if (host) row.appendChild(el("span", "chip", host));
-  row.appendChild(el("span", "board-age", fmtAgeShort(r.last_heartbeat_ts)));
+  if (idle) reason.title = reason.title ? `${reason.title} ${idle}` : idle;
+  row.appendChild(reason);
+  // The labelled phase cell (runs-list.html's .ph: "phase plan"). A run the
+  // journal gives no phase leaves the cell empty — the column stands.
+  row.appendChild(el("span", "board-phase", phaseCell(r)));
+  // A run with no host wears no pill (T5.2 hide-when-empty, CDT-763-F2 QA F4):
+  // the bordered pill is the placeholder the artboard never draws. CDT-904
+  // AC13 keeps the cell — the empty cell is the column's own absence.
+  const host = el("span", "board-host");
+  const hostName = hostWord(r.host, "title");
+  if (hostName) host.appendChild(el("span", "chip", hostName));
+  row.appendChild(host);
+  row.appendChild(el("span", "board-age", fmtAgeShort(runAgeReadTS(r))));
   return row;
+}
+
+// boardColHead is the runs list's one label row (SPEC-064 ### CDT-904 AC3):
+// Reason, Phase, Host, and Age name the four aligned columns above the first
+// group, so a column is named, not guessed. The row rides the row grid — each
+// label sits over its own cells and the icon/id/title cells stay empty.
+function boardColHead() {
+  const head = el("div", "board-cols");
+  head.setAttribute("aria-hidden", "true");
+  head.appendChild(el("span", "board-col-reason", "Reason"));
+  head.appendChild(el("span", "board-col-phase", "Phase"));
+  head.appendChild(el("span", "board-col-host", "Host"));
+  head.appendChild(el("span", "board-col-age", "Age"));
+  return head;
 }
 
 // boardGroup renders the group's head row (runs.html:6): the group's state
@@ -3858,55 +4567,75 @@ function renderBoard(rows) {
   host.replaceChildren();
   const list = runsRows(rows);
   renderRunsFilters(rows);
-  // CDT-868 AC4: exactly four headings, in this order — Needs you, Running,
-  // Suspended, Done — and a row the bands claim lands in one of them. The four
-  // heads are the page's closed band set, so a band the shared filter empties
-  // keeps its head and prints its zero; only a page with no rows at all draws
-  // no head.
-  let shown = 0;
-  const visible = [];
+  const empty = $("board-none");
+  // CDT-904 AC2: an unread list paints its loading line and no band at all —
+  // no group head and no "Nothing has run yet" row. The absence is speakable
+  // only once a response has landed; a failed read names the failure.
+  if (pageRead.runs !== READ_SERVED) {
+    boardPick = "";
+    empty.textContent = pageRead.runs === READ_FAILED ? READ_EMPTY.board : READ_WORDS.board;
+    empty.hidden = false;
+    renderRunsFoot(0);
+    return;
+  }
+  // CDT-868 AC4 (amended by SPEC-064 ### CDT-904 AC8): the band set stays the
+  // page's closed set, and a row the bands claim lands in one of them — but a
+  // band with no visible row draws no head row, and the Active filter drops the
+  // Done band entirely, so a grey bar answers no question.
+  const groups = [];
   for (const [key, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.length ? list.filter(groupTest) : [];
-    if (list.length) host.appendChild(boardGroup(word, iconKey, group.length));
-    for (const r of group) {
-      host.appendChild(boardRow(r));
-      visible.push(r);
-      shown += 1;
+    if (key === "done" && boardFilter === "active") continue;
+    const group = list.filter(groupTest);
+    if (group.length) groups.push([word, iconKey, group]);
+  }
+  const shown = groups.reduce((n, g) => n + g[2].length, 0);
+  const visible = [];
+  if (shown) {
+    // AC13: the columns are named above the first group, once per list.
+    host.appendChild(boardColHead());
+    for (const [word, iconKey, group] of groups) {
+      host.appendChild(boardGroup(word, iconKey, group.length));
+      for (const r of group) {
+        host.appendChild(boardRow(r));
+        visible.push(r);
+      }
     }
   }
   // The det pane always answers a run (runs.html:24): the list's first row is
   // the pick until the operator chooses one. The pick is a row the tab draws,
   // so the pane never answers a run the Active filter left out.
+  // The list has no persistent side panel (CDT-904 R5): the pick marks the
+  // row the ↵ key opens, and a click opens the full-width detail overlay.
   if (!boardPick && visible.length) boardPick = visible[0].run_id;
-  const empty = $("board-none");
   empty.textContent = BOARD_EMPTY;
   empty.hidden = shown > 0;
   markRunsSelection();
-  renderBoardDrawer();
+  renderRunsFoot(shown);
 }
 
-// openBoardDrawer answers the picked run in the det pane beside the list. The
-// board stays on screen (AC2): the pane unhides, no view changes. It docks
-// into the view the pick came from first, so a kanban card answers in the
-// kanban (CDT-698-C5 AC2). Every surface's click path reaches it through the
-// page's one pick seam, pickRunsRun; a page that opens it directly (a
-// conformance driver) answers the run it names.
-function openBoardDrawer(runID) {
-  // The pane answers the run it was opened for, and that run is the page's
-  // shared pick (AC3): the mark rides the page's one mark setter.
-  markRunsPick(runID);
-  // The composer belongs to the picked run: a note typed for another run never
-  // rides the new pick (ruling 3e92aabf, class E5).
-  $("board-drawer-steer-text").value = "";
-  dockBoardDrawer();
-  hideBoardRefusal();
-  $("board-drawer").hidden = false;
-  paintRunsMode();
+// renderRunsFoot paints the footer hint line under the list (SPEC-064 ###
+// CDT-904 AC3, the runs-list.html mockup's last line): "N runs · click a row
+// to open the run detail in place · ↵ opens the selected row · ⌘K runs a
+// ticket", N the rows the page draws. A list with no rows hides the line —
+// the empty message is the page's word then. The keys ride kbd tags.
+function renderRunsFoot(n) {
+  const foot = $("runs-foot");
+  foot.replaceChildren();
+  foot.hidden = n === 0;
+  if (!n) return;
+  foot.appendChild(el("span", "", `${n} run${n === 1 ? "" : "s"}`));
+  foot.appendChild(el("span", "", " · click a row to open the run detail in place · "));
+  foot.appendChild(el("kbd", "", "↵"));
+  foot.appendChild(el("span", "", " opens the selected row · "));
+  foot.appendChild(el("kbd", "", "⌘K"));
+  foot.appendChild(el("span", "", " runs a ticket"));
 }
 
-// The two answers a Runs pick gets (CDT-868 AC3): the drawer beside the list,
-// and the run page.
-const RUNS_PICK_DRAWER = "drawer";
+// CDT-904 R5 (DRIVER-NOTE-904-R5-1): the Runs list has no persistent side
+// panel and no drawer. The run detail overlay is the page's one detail
+// surface, and the pick seam below opens it for every Runs surface.
+// The answer a Runs pick gets (CDT-868 AC3, re-cut by CDT-904 R5): the run
+// page overlay, on the list, the board, and the timeline alike.
 const RUNS_PICK_PAGE = "run-page";
 
 // markRunsPick is the page's one mark of the shared pick: the picked id, and
@@ -3918,172 +4647,19 @@ function markRunsPick(runID) {
 
 // pickRunsRun is the Runs page's ONE pick seam (CDT-868 AC3; the overlay
 // consumer of CDT-870 rides this call): the run becomes the page's one shared
-// pick, then the answer the surface owns opens — the drawer for a list row, the
-// run page for a board card or a timeline lane (SPEC-050 D4: a card and a lane
-// are run-page links). The drawer's own opener marks the pick it answers, so a
-// page that opens the drawer directly answers the run it names.
+// pick, then the full-width run detail overlay opens (SPEC-064 ### CDT-904
+// AC7: a row click, a board card, and a timeline lane all open the one
+// overlay — the page ships no drawer).
 async function pickRunsRun(runID, answer) {
-  if (answer === RUNS_PICK_PAGE) {
-    markRunsPick(runID);
-    await openDetail(runID);
-    return;
-  }
-  openBoardDrawer(runID);
+  markRunsPick(runID);
+  await openDetail(runID);
 }
 
-// renderBoardDrawer fills the det pane (runs.html:24-28, T14's compact
-// reader): the run id, the title, the props grid, the why prose, the log
-// tail, and the gate verbs — read from the run row and the checks row, never
-// a client-side guess. A pick the journal no longer serves leaves the pane
-// folded.
-function renderBoardDrawer() {
-  const drawer = $("board-drawer");
-  const r = runs.find((x) => x.run_id === boardPick);
-  $("board-drawer-slug").textContent = r ? runKey(r) : "";
-  // The pane names the run by its subject: the board's title form, not the
-  // inbox's "ticket · title". The drawer head prints no id cell of its own, so
-  // it keeps the key where the subject cell is empty (CDT-806 AC3).
-  $("board-drawer-title").textContent = r ? runHeading(r) : "—";
-  const facts = $("board-drawer-facts");
-  facts.replaceChildren();
-  const actions = $("board-drawer-actions");
-  actions.replaceChildren();
-  if (!r) {
-    $("board-drawer-log").textContent = "";
-    $("board-drawer-why").textContent = "";
-    drawer.hidden = true;
-    return;
-  }
-  drawer.hidden = false;
-  // The Status row leads with the state icon (the system's one coloured
-  // element) over the grey kind word.
-  const st = el("dd", "board-det-status");
-  st.appendChild(stateIconNode(r));
-  const word = el("span", "board-state", stateForm(r, "triage"));
-  st.appendChild(word);
-  // AC4 on the Board's own card: the Stalled reading — the quiet, the bound,
-  // and the last output's time — rides the Status row the pane prints, the
-  // same line the run detail wears beside its badge. The 38 px board row is
-  // the artboard's fixed height (runs.html:7), so the sentence lives on the
-  // card and the row's cell carries it as its tooltip.
-  const stall = stalledBadgeLine(r);
-  if (stall) {
-    word.title = stall;
-    st.appendChild(el("span", "stall-reason", stall));
-  }
-  // The idle session's own reading rides the same Status row, the same token
-  // (SPEC-044 ### CDT-859 AC2).
-  const idle = idleTurnBadgeLine(r);
-  if (idle) {
-    word.title = word.title ? `${word.title} ${idle}` : idle;
-    st.appendChild(el("span", "stall-reason", idle));
-  }
-  conf(st, 'data-conf="status-pill"');
-  facts.appendChild(el("dt", "", "Status"));
-  facts.appendChild(st);
-  pair(facts, "Host", hostWord(r.host, "full"));
-  pair(facts, "Model", r.model);
-  pair(facts, "Workflow", r.workflow || "");
-  // The Retries row is the halt's own budget (J3's served reading); a run
-  // with no halt leaves the row out.
-  pairIf(facts, "Retries", r.halt
-    ? `${r.halt.retry_remaining} of ${r.halt.retry_budget} left` : "");
-  pair(facts, "Last output", fmtAge(progressTS.get(r.run_id) || ""));
-  // CDT-868 AC7: "Why it stopped" is ONE readable plain line — the page's one
-  // plain-sentence reader, the same reading the decision pane and the phone
-  // card print. No raw transcript and no tool line reaches it (the reader
-  // builds prose from the halt's own reading); the whole sentence rides the
-  // line's tooltip, and the sheet wraps it, so nothing is clipped at the pane
-  // width.
-  const why = runsWhy(r);
-  const whyNode = $("board-drawer-why");
-  whyNode.textContent = why;
-  whyNode.title = why;
-  $("board-drawer-log-label").textContent = BOARD_LOG_LABEL;
-  boardDrawerActions(r);
-  loadBoardDrawerLog(r.run_id);
-}
-
-// loadBoardDrawerLog quotes the picked run's transcript tail in the drawer's
-// log box: the API bounds the read (lines and bytes), an absent transcript
-// answers with its reason, never an invented line (CDT-715-C5 r5), and the
-// lines arrive through the page's one transcript decoder so the drawer shows
-// prose, never the host's raw records (CDT-763-C4 ruling D6).
-// loadBoardDrawerLog fills the drawer's "Last output" box (CDT-868 AC7): the
-// newest assistant TEXT line of the session tail — the newest line the session
-// printed for the operator, never a tool result. The API bounds the read
-// (lines and bytes), an absent tail names its own absence, and the lines arrive
-// through the page's one transcript decoder, so the box shows prose and the
-// host's raw records stay out of the page (CDT-763-C4 ruling D6).
-async function loadBoardDrawerLog(runID) {
-  const node = $("board-drawer-log");
-  try {
-    const tail = await getJSON(
-      `/v1/runs/${encodeURIComponent(runID)}/output?lines=${BOARD_LOG_LINES}`);
-    const lines = tail.lines || [];
-    node.replaceChildren();
-    const assistant = [];
-    for (const line of lines) {
-      for (const part of decodeTranscript(line, tail.host)) {
-        if (part.cls === "out-msg") assistant.push(part.text);
-      }
-    }
-    if (!assistant.length) {
-      node.textContent = tail.reason || BOARD_LOG_NONE;
-    } else {
-      node.appendChild(el("div", "out-msg", assistant[assistant.length - 1]));
-    }
-  } catch (err) {
-    node.textContent = `the output tail is unreadable: ${err.message}`;
-  }
-}
-
-// BOARD_ACT_LABELS is the pane's per-surface verb word (ruling T6): the pane
-// stops "the run", the decision cards keep their own word. No gate verb and
-// no CHOICES label changes for it. The chat halt card shares the word
-// (CDT-763-F4 ruling L9: "the runs det pane and the chat card take 'Stop
-// run'"); the Console, the Board, and the decision cards keep "Stop".
+// BOARD_ACT_LABELS is the surface's per-verb word (ruling T6): the Runs
+// surfaces stop "the run", the decision cards keep their own word. No gate
+// verb and no CHOICES label changes for it. The chat halt card shares the word
+// (CDT-763-F4 ruling L9); the decision cards keep "Stop".
 const BOARD_ACT_LABELS = { stop: "Stop run" };
-
-// boardDrawerActions lists the picked run's verbs: the run's own surface row —
-// the gate's admitted verbs (allowedActionsFor over the shipped ACTIONS table,
-// with the host's resume route honored) in the page's one verb order, led by the
-// pane's Answer card on a gate halt (SPEC-045 ### CDT-809 AC3) — and the
-// artboard's render classes (T18: the primary is the neutral dark button, the
-// secondary bordered, the destructive a ghost with no red fill). The pane adds no
-// gate and invents no verb. CDT-763-F3 (ruling T6, driver item RUNS): the row
-// wears the artboard's own stop word, and the composer's send verb retires with
-// it.
-function boardDrawerActions(r) {
-  const host = $("board-drawer-actions");
-  const allowed = surfaceVerbs(r);
-  if (!allowed.length) {
-    host.appendChild(el("p", "board-drawer-none", BOARD_DRAWER_NONE));
-  }
-  for (const a of allowed) {
-    const c = CHOICES.find((x) => x.verb === a.verb);
-    const btn = el("button", "board-act b",
-      BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb));
-    btn.type = "button";
-    btn.dataset.verb = a.verb;
-    btn.dataset.run = r.run_id;
-    if (isFillVerb(a.verb)) btn.classList.add("p");
-    if (a.verb === "stop") btn.classList.add("g");
-    host.appendChild(btn);
-  }
-}
-
-function showBoardRefusal(message) {
-  const node = $("board-drawer-refusal");
-  node.textContent = message;
-  node.hidden = false;
-}
-
-function hideBoardRefusal() {
-  const node = $("board-drawer-refusal");
-  node.textContent = "";
-  node.hidden = true;
-}
 
 // --- The Runs board mode (CDT-698-C5 as CDT-868 AC8) -------------------
 // Board mode is the runs list read sideways: the SAME deduped row set, the
@@ -4164,6 +4740,8 @@ function kanbanSubject(r) {
 // progress number (ruling F3, CDT-715-C4 r4), and a fact the run does not
 // carry is absent, never a placeholder (CDT-698-C2 AC3).
 function kanbanMeta(r) {
+  const group = runGroupKey(r);
+  if (group === "done" || group === "needs-you" || group === "running") return boardCardStatus(r);
   const facts = [runStateKey(r) === "waiting"
     ? (slotAfterReading(r) || spawnSlotReading(r)) : stateForm(r, "kanban")];
   if (r.halt && r.halt.retry_budget > 0) {
@@ -4193,7 +4771,6 @@ function kanbanCard(r) {
   conf(card, 'data-conf="kanban-card"');
   card.dataset.state = runStateKey(r);
   card.dataset.runPick = r.run_id;
-  card.setAttribute("aria-controls", "board-drawer");
 
   const top = el("div", "kanban-card-top");
   top.appendChild(el("span", "kanban-ticket", runKey(r)));
@@ -4255,6 +4832,13 @@ function renderKanban(rows) {
   const host = $("kanban-columns");
   host.replaceChildren();
   renderRunsFilters(rows);
+  // CDT-904 AC2: the bands speak only over served rows. In flight the board
+  // paints the loading line and no band; a failed read names the failure.
+  if (pageRead.runs !== READ_SERVED) {
+    host.appendChild(el("p", "empty", pageRead.runs === READ_FAILED
+      ? READ_EMPTY.board : READ_WORDS.board));
+    return;
+  }
   for (const [key, word, iconKey] of BOARD_BANDS) {
     host.appendChild(kanbanColumn(key, word, iconKey, boardBandRows(rows, key)));
   }
@@ -4520,13 +5104,14 @@ const TIMELINE_LADDER_WORDS = {
 // that names neither carries no phase, so the lane invents none (AC6).
 function timelinePhaseWord(record) {
   if (!record) return "";
+  const lower = (word) => word.trim().toLowerCase();
   for (const raw of [record.phase, record.payload && record.payload.phase]) {
     const word = typeof raw === "string" ? raw.trim() : "";
-    if (word) return TIMELINE_LADDER_WORDS[word] || word;
+    if (word) return lower(TIMELINE_LADDER_WORDS[word] || word);
   }
   for (const stage of [record.stage, record.payload && record.payload.stage]) {
     if (Number.isInteger(stage) && stage >= 0 && stage < STAGE_WORDS.length) {
-      return STAGE_WORDS[stage];
+      return lower(STAGE_WORDS[stage]);
     }
   }
   return "";
@@ -4546,7 +5131,15 @@ function timelinePhases(r, evs, span, now) {
     if (word && !Number.isNaN(at)) records.push({ at, word });
   }
   records.sort((a, b) => a.at - b.at);
-  const served = timelinePhaseWord(r);
+  const served = phaseOrState(r, () => timelinePhaseWord(r));
+  if (served === null) {
+    return [{ word: "", start: span.start, end: span.end,
+      current: true, open: WORKING_STATES.includes(runStateKey(r)) }];
+  }
+  if (!records.length) {
+    return [{ word: served, start: span.start, end: span.end,
+      current: true, open: WORKING_STATES.includes(runStateKey(r)) }];
+  }
   if (served) {
     const at = records.length ? records[records.length - 1].at : span.start;
     if (!records.length || records[records.length - 1].word !== served) {
@@ -4555,7 +5148,6 @@ function timelinePhases(r, evs, span, now) {
       records[records.length - 1].current = true;
     }
   }
-  if (!records.length) return [];
   const out = [];
   for (let i = 0; i < records.length; i++) {
     const rec = records[i];
@@ -4572,12 +5164,20 @@ function timelinePhases(r, evs, span, now) {
       current: !!rec.current,
     });
   }
+  const clipped = [];
+  for (const seg of out) {
+    const start = Math.max(seg.start, span.start);
+    const end = Math.min(seg.end, span.end);
+    if (end < start || (end === start && !seg.current)) continue;
+    clipped.push({ ...seg, start, end });
+  }
+  if (!clipped.length) return [];
   // The lane's last segment is the run's open end: a live run's current phase
   // reaches now, and a finished run's reaches the row that ended it.
-  const last = out[out.length - 1];
+  const last = clipped[clipped.length - 1];
   last.end = Math.max(last.end, last.start);
   last.open = WORKING_STATES.includes(runStateKey(r));
-  return out;
+  return clipped;
 }
 
 // timelineMarks reads a lane's dashed marks off its own rows: the halts, the
@@ -4593,8 +5193,85 @@ function timelineMarks(evs, span) {
   return out;
 }
 
-// The axis is the artboard's: six hour lines between the window's ends.
+// The axis uses round-hour instants, positioned by their real time in the
+// window. Long windows use fewer, day-aware ticks rather than crowded hours.
 const TIMELINE_TICKS = 6;
+function timelineTicks(win) {
+  const span = win.end - win.start;
+  const hour = 3600000;
+  if (timelineOutcomeMode()) {
+    const step = span > 86400000
+      ? Math.max(86400000, Math.ceil(span / (TIMELINE_TICKS * hour)) * hour)
+      : 3 * hour;
+    const out = [];
+    const add = (at) => {
+      if (at < win.start || at > win.end || out.some((tick) => tick.at === at)) return;
+      out.push({ at, pct: timelinePct(at, win), withDay: span > 86400000 });
+    };
+    add(win.start);
+    for (let at = win.start + step; at < win.end; at += step) add(at);
+    add(win.end);
+    return out.sort((a, b) => a.at - b.at);
+  }
+  const step = span > 86400000
+    ? Math.max(86400000, Math.ceil(span / (TIMELINE_TICKS * hour)) * hour)
+    : 3 * hour;
+  const first = new Date(win.start);
+  first.setMinutes(0, 0, 0);
+  if (step >= 86400000) {
+    first.setHours(0, 0, 0, 0);
+    if (first.getTime() < win.start) first.setDate(first.getDate() + 1);
+  } else {
+    const remainder = ((first.getHours() % 3) + 3) % 3;
+    first.setHours(first.getHours() + ((3 - remainder) % 3));
+    if (first.getTime() < win.start) first.setHours(first.getHours() + 3);
+  }
+  const out = [];
+  for (let at = first.getTime(); at <= win.end; at += step) {
+    out.push({ at, pct: timelinePct(at, win), withDay: span > 86400000 });
+  }
+  return out;
+}
+const TIMELINE_WINDOW_CHOICES = ["24h", "7d", "30d", "all"];
+let timelineWindowChoice = "24h";
+
+function timelineWindowControlNode() {
+  const select = el("select", "b g timeline-window");
+  select.setAttribute("data-timeline-window", "");
+  select.setAttribute("aria-label", "Timeline window");
+  const labels = { "24h": "24 h", "7d": "7 d", "30d": "30 d", all: "All" };
+  for (const choice of TIMELINE_WINDOW_CHOICES) {
+    const option = el("option", "", labels[choice]);
+    option.value = choice;
+    select.appendChild(option);
+  }
+  select.value = timelineWindowChoice;
+  select.title = "Timeline window ending at the page clock";
+  return select;
+}
+
+function ensureTimelineWindowControl(head) {
+  if (!head || head.querySelector("[data-timeline-window]")) return;
+  const modes = head.querySelector(".modes, [data-runs-modes]");
+  const control = timelineWindowControlNode();
+  if (modes) modes.insertAdjacentElement("afterend", control);
+  else head.insertBefore(control, head.querySelector(".sp") || head.querySelector(".acts"));
+}
+
+function setTimelineWindow(choice) {
+  if (!TIMELINE_WINDOW_CHOICES.includes(choice)) return;
+  timelineWindowChoice = choice;
+  for (const control of document.querySelectorAll("[data-timeline-window]")) control.value = choice;
+  if (document.body.dataset.view === "runs" && runsMode === "timeline") {
+    renderTimeline(runs);
+    scheduleMockupRender();
+  }
+}
+
+document.addEventListener("change", (ev) => {
+  const control = ev.target && ev.target.closest("[data-timeline-window]");
+  if (control) setTimelineWindow(control.value);
+});
 const MONTH_WORDS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY_WORDS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -4625,37 +5302,170 @@ function timelineDateWords(ms) {
 // source, the same /v1 verb the run detail reads. A fetch that failed stores
 // null, so the lane names it instead of guessing.
 let timelineEvts = new Map();
+let timelineRequestKey = "";
+let timelineLoading = false;
 
 // timelineStartEnd reads one run's span off its journal rows: the first row
 // is the lane's start; the end is the run's last end-kind row — or now while
 // the run is live (AC1).
 function timelineStartEnd(r, evs, now) {
+  const stamps = [];
+  for (const ev of evs) stamps.push(ev.ts);
+  for (const ts of [r.last_heartbeat_ts, r.last_output_ts, r.shipped_ts,
+    r.created_at, r.started_at, r.ended_at, r.halt && r.halt.ts]) stamps.push(ts);
+  for (const step of releaseWatchSteps(r)) stamps.push(step && step.ts);
+  if (typeof progressTS !== "undefined") stamps.push(progressTS.get(r.run_id) || "");
   let start = 0;
-  let end = 0;
-  for (const ev of evs) {
-    const t = Date.parse(ev.ts);
+  let last = 0;
+  for (const ts of stamps) {
+    const t = Date.parse(ts);
     if (Number.isNaN(t)) continue;
     if (!start || t < start) start = t;
-    if (WORKING_STATES.includes(runStateKey(r))) {
-      end = now;
-      continue;
-    }
-    if (TIMELINE_END_KINDS.includes(ev.kind) && t > end) end = t;
+    if (t > last) last = t;
   }
-  return { start, end };
+  const state = runStateKey(r);
+  const open = WORKING_STATES.includes(runStateKey(r)) || waitsOnOperator(r)
+    || state === "suspended" || state === "new" || state === "waiting"
+    || state === "queued";
+  const end = open ? now : last;
+  return { start, end, open };
 }
 
-// timelineWindow is the one shared span every lane, segment, and mark rides:
-// the earliest journal row the board serves to the latest end any run names,
-// with now inside it so a live lane can reach now (AC1).
-function timelineWindow(spans, now) {
+// Clip a run to the chosen window. Completely old or future runs become an
+// edge indicator instead of stretching the axis or painting outside a track.
+function timelineVisibleSpan(r, evs, win, now) {
+  const full = timelineStartEnd(r, evs, now);
+  if (!full.start) return null;
+  const fullEnd = full.end || full.start;
+  if (fullEnd < win.start) {
+    return { start: win.start, end: win.start, fullStart: full.start,
+      fullEnd, open: full.open, outside: "before" };
+  }
+  if (full.start > win.end) {
+    return { start: win.end, end: win.end, fullStart: full.start,
+      fullEnd, open: full.open, outside: "after" };
+  }
+  return { start: Math.max(full.start, win.start),
+    end: Math.min(fullEnd, win.end), fullStart: full.start,
+    fullEnd, open: full.open, outside: "" };
+}
+
+// The default and bounded choices end at the page clock. Only All reads the
+// global event span; one long-lived run cannot widen the default window.
+function timelineWindow(spans, now, choice) {
+  if (timelineOutcomeMode()) {
+    return timelineAlignedWindow(spans, now, choice);
+  }
+  const selected = TIMELINE_WINDOW_CHOICES.includes(choice) ? choice : timelineWindowChoice;
+  if (selected !== "all") {
+    const days = selected === "7d" ? 7 : selected === "30d" ? 30 : 1;
+    return { start: now - days * 86400000, end: now };
+  }
   let start = now;
   let end = now;
   for (const { start: s, end: e } of spans) {
     if (s && s < start) start = s;
     if (e > end) end = e;
   }
-  return { start, end };
+  return { start, end: Math.max(end, now) };
+}
+
+// Static mockups keep their reference phase segments. Every live render uses
+// one outcome bar per run until CDT-953 supplies the phase contract.
+function timelineOutcomeMode() {
+  return !(window.__conf && window.__conf.fixture && !window.__conf.live);
+}
+
+function timelineAlignedWindow(spans, now, choice) {
+  const hour = 3600000;
+  const day = 86400000;
+  const selected = TIMELINE_WINDOW_CHOICES.includes(choice) ? choice : timelineWindowChoice;
+  if (selected !== "all") {
+    const days = selected === "7d" ? 7 : selected === "30d" ? 30 : 1;
+    // End on the first hour after now, including when now is exactly on an
+    // hour. The exact-duration window then keeps an open bar inside the grid.
+    const end = (Math.floor(now / hour) + 1) * hour;
+    return { start: end - days * day, end };
+  }
+  let start = now;
+  let end = now;
+  for (const span of spans) {
+    if (span.start && span.start < start) start = span.start;
+    if (span.end > end) end = span.end;
+  }
+  const alignedStart = Math.floor(start / hour) * hour;
+  const alignedEnd = Math.floor(Math.max(end, now) / hour) * hour + hour;
+  return { start: alignedStart, end: Math.max(alignedEnd, alignedStart + hour) };
+}
+
+function timelineOverlapsWindow(r, evs, win, now) {
+  const span = timelineVisibleSpan(r, evs, win, now);
+  return !!span && !span.outside;
+}
+
+function timelineOutcome(r) {
+  const key = runStateKey(r);
+  if (WORKING_STATES.includes(key) || key === "running" || key === "claimed") {
+    return "Running";
+  }
+  if (isReleaseEpisode(r)) return canonicalStateWord(r);
+  const version = r.shipped_version || shippedVersionFor(r);
+  if (version && (isShippedHalt(r) || isShippedStop(r))) return `Shipped ${version}`;
+  if (isStoppedByYou(r)) return "Stopped";
+  if (key === "completed") return version ? `Shipped ${version}` : "Completed";
+  if (key === "failed") return "Failed";
+  if (key === "suspended" || key === "new" || key === "waiting" || key === "queued") {
+    return "Suspended";
+  }
+  return canonicalStateWord(r);
+}
+
+function timelinePaintOutcomeBar(track, r, bar, span) {
+  const outcome = timelineOutcome(r);
+  const node = el("u", "", "");
+  node.dataset.outcome = outcome;
+  node.title = outcome;
+  let left = bar.left;
+  let width = bar.width;
+  if (width <= 0) {
+    width = 0.75;
+    left = span && span.open ? Math.max(0, bar.left + bar.width - width)
+      : Math.min(left, 100 - width);
+  }
+  node.style.left = left + "%";
+  node.style.width = width + "%";
+  node.style.right = "auto";
+  node.setAttribute("aria-label", outcome);
+  track.appendChild(node);
+  const label = el("span", "timeline-outcome", outcome);
+  label.dataset.barStart = String(left);
+  label.dataset.barEnd = String(left + width);
+  track.appendChild(label);
+}
+
+function timelinePlaceOutcomeLabels(root) {
+  for (const label of Array.from(root.querySelectorAll(".timeline-outcome"))) {
+    const track = label.parentNode;
+    const width = track && track.clientWidth;
+    if (!width) continue;
+    const labelWidth = label.scrollWidth || label.getBoundingClientRect().width;
+    const end = Math.max(0, Math.min(100, Number(label.dataset.barEnd) || 0)) / 100 * width;
+    const start = Math.max(0, Math.min(100, Number(label.dataset.barStart) || 0)) / 100 * width;
+    let left = end + 4;
+    if (left + labelWidth > width) {
+      left = start - 4 - labelWidth;
+      if (left < 0) left = end - labelWidth;
+    }
+    left = Math.max(0, Math.min(Math.max(0, width - labelWidth), left));
+    label.style.left = left + "px";
+    label.style.right = "auto";
+    label.style.transform = "none";
+    if (labelWidth > width) {
+      label.style.maxWidth = width + "px";
+      label.style.overflow = "hidden";
+      label.style.textOverflow = "ellipsis";
+    }
+  }
 }
 
 // timelinePct places one instant on the shared window as a percentage.
@@ -4671,6 +5481,7 @@ function timelinePct(ms, win) {
 // whose window spans no time at all): a phase box is its own span, and a phase
 // the plot has no room for paints no box rather than crossing its neighbour.
 const TIMELINE_BAR_MIN = 1.5;
+const TIMELINE_BAR_OUTCOME_MIN = 3.5;
 const TIMELINE_SEG_MIN = 2;
 
 // timelineBar is one run's lane geometry (AC1): percentages of the shared
@@ -4680,13 +5491,21 @@ const TIMELINE_SEG_MIN = 2;
 // Ruling T7: the lane never leaves the track. The left clamps into 0..100 and
 // the width into the room the left leaves; the floor keeps a lane a lane, so
 // the left is the clamped one when a run starts inside the last lane's width.
-function timelineBar(r, evs, win, now) {
-  const { start, end } = timelineStartEnd(r, evs, now);
-  if (!start) return null;
-  const left = Math.min(100 - TIMELINE_BAR_MIN, timelinePct(start, win));
+function timelineBar(r, evs, win, now, visibleSpan) {
+  const span = visibleSpan || timelineStartEnd(r, evs, now);
+  if (!span || !span.start) return null;
+  const floor = timelineOutcomeMode() ? TIMELINE_BAR_OUTCOME_MIN : TIMELINE_BAR_MIN;
+  if (span.open && timelineOutcomeMode()) {
+    const end = timelinePct(span.end, win);
+    const start = timelinePct(span.start, win);
+    const left = Math.max(0, Math.min(start, end - floor));
+    const width = Math.max(0, Math.min(100 - left, Math.max(floor, end - left)));
+    return { left, width, outside: span.outside || "" };
+  }
+  const left = Math.min(100 - floor, timelinePct(span.start, win));
   const width = Math.min(100 - left,
-    Math.max(TIMELINE_BAR_MIN, timelinePct(end, win) - left));
-  return { left, width };
+    Math.max(floor, timelinePct(span.end, win) - left));
+  return { left, width, outside: span.outside || "" };
 }
 
 // timelineSegPct places one phase inside its lane: percentages of the lane's
@@ -4725,24 +5544,30 @@ function timelineSegTitle(seg) {
 // lane's word. The whole lane is the page's shared pick.
 function timelineLane(r, evs, win, now) {
   const lane = runLink("timeline-lane", r.run_id);
-  lane.setAttribute("aria-controls", "board-drawer");
   lane.dataset.runPick = r.run_id;
 
   const run = el("span", "timeline-run");
   run.appendChild(stateIconNode(r));
   // The artboard's label (timeline.html): the t2 id at its own 64 px cell,
   // the title clipping on the row's own line. The id prints once.
-  run.appendChild(el("span", "timeline-ticket", runKey(r)));
+  const ticket = el("span", "timeline-ticket", runKey(r));
+  ticket.title = runKey(r);
+  ticket.style.cssText = "width:62px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+  if (timelineOutcomeMode()) {
+    const keyLength = runKey(r).length;
+    const keyWidth = keyLength <= 10 ? 64 : keyLength <= 12 ? 88 : 120;
+    ticket.style.setProperty("width", `${keyWidth}px`, "important");
+    ticket.style.overflow = "visible";
+    ticket.style.textOverflow = "clip";
+  }
+  run.appendChild(ticket);
   run.appendChild(el("span", "timeline-subject", runSubjectLine(r)));
   lane.appendChild(run);
 
   const track = el("span", "timeline-track");
-  const bar = timelineBar(r, evs, win, now);
+  const span = timelineVisibleSpan(r, evs, win, now);
+  const bar = timelineBar(r, evs, win, now, span);
   if (!bar) {
-    const known = timelineEvts.get(r.run_id);
-    track.appendChild(el("span", "timeline-quiet",
-      known === undefined ? TIMELINE_READING
-        : known === null ? TIMELINE_UNREADABLE : TIMELINE_NOT_STARTED));
     lane.appendChild(track);
     return lane;
   }
@@ -4751,7 +5576,15 @@ function timelineLane(r, evs, win, now) {
   strip.dataset.state = runStateKey(r);
   strip.style.left = bar.left + "%";
   strip.style.width = bar.width + "%";
-  const span = timelineStartEnd(r, evs, now);
+  if (span.outside) {
+    lane.appendChild(track);
+    return lane;
+  }
+  if (timelineOutcomeMode()) {
+    timelinePaintOutcomeBar(track, r, bar, span);
+    lane.appendChild(track);
+    return lane;
+  }
   const segs = timelinePhases(r, evs, span, now);
   // AC6: with phase records the lane is cut into its phases, and it is never
   // one state-only bar — the state word rides the lane's bar only where the
@@ -4771,8 +5604,12 @@ function timelineLane(r, evs, win, now) {
     // The open phase runs to now, so it is anchored on the box's own right
     // edge: rounding a 100 % width off the percentage can paint past the
     // plot's edge, and a right anchor lands it on the track exactly.
-    if (seg.open) node.style.right = "0";
-    else node.style.width = at.width + "%";
+    if (seg.open) {
+      node.style.right = "0";
+    } else {
+      node.style.width = at.width + "%";
+      node.style.right = "auto";
+    }
     node.title = timelineSegTitle(seg);
     strip.appendChild(node);
     laid.push({ seg, node });
@@ -4790,79 +5627,122 @@ function timelineLane(r, evs, win, now) {
     const frac = spanMs > 0 ? (mark.at - home.seg.start) / spanMs : 0;
     const node = el("span", "timeline-seg timeline-mark", mark.word);
     node.dataset.mark = mark.kind;
+    node.style.width = "0";
+    node.style.padding = "0";
+    node.style.background = "transparent";
+    node.style.borderWidth = "0";
+    node.style.borderStyle = "dashed";
+    if (frac <= 0.5) node.style.borderLeftWidth = "1px";
+    else node.style.borderRightWidth = "1px";
     if (frac <= 0.5) node.style.left = (frac * 100) + "%";
     else node.style.right = ((1 - frac) * 100) + "%";
     node.title = `${mark.word} · ${timelineMoment(mark.at, true)}`;
     home.node.appendChild(node);
   }
-  if (!laid.length) strip.appendChild(el("span", "timeline-bar", stateForm(r, "triage")));
+  if (!laid.length) {
+    const label = el("span", "timeline-bar", stateForm(r, "triage"));
+    label.title = stateForm(r, "triage");
+    strip.appendChild(label);
+  }
   track.appendChild(strip);
   lane.appendChild(track);
   return lane;
 }
 
-// timelinePlaceWords is ruling T16's label pass, run once the lanes are in the
-// page: a lane narrower than its state word never cuts it. The word rides
-// OUTSIDE the lane — the artboard's 8 px inset belongs to the plot, not to a
-// 12 px box — on the side of the lane the painted plot has room for, and the
-// lane carries the whole word as its tooltip. The lane's own ellipsis is the
-// last resort for a plot too narrow for the word on either side: an ellipsis
-// beside a tooltip reads as clipped, a word cut by the plot's edge reads as a
-// broken page. A phase segment narrower than its word says nothing: the word
-// is the segment's tooltip.
-function timelinePlaceWords(lanesEl) {
-  for (const lane of Array.from(lanesEl.children)) {
-    for (const seg of Array.from(lane.querySelectorAll(".timeline-seg"))) {
-      // A segment narrower than its word says nothing (the word is the
-      // segment's tooltip). Its padding goes with the word: a box's used width
-      // never falls under its own padding, so a 3 % phase that kept 12 px of
-      // padding would paint past its right anchor and past the plot.
-      if (seg.scrollWidth > seg.clientWidth) {
-        seg.textContent = "";
-        seg.classList.add("clip");
-      }
-    }
-    const track = lane.querySelector(".timeline-track");
-    const strip = track && track.querySelector(".timeline-strip");
-    const label = strip && strip.querySelector(".timeline-bar");
-    if (!label) continue;
-    // The word fits its lane: the artboard's inset holds it, nothing moves.
-    if (label.scrollWidth <= strip.clientWidth) continue;
-    const word = label.textContent;
-    // Wherever the word lands, the lane carries the whole word (T16).
-    strip.title = word;
-    const barBox = strip.getBoundingClientRect();
-    const plot = track.getBoundingClientRect();
-    const out = el("span", "timeline-word", word);
-    track.appendChild(out);
-    const width = out.getBoundingClientRect().width;
-    const roomRight = plot.right - barBox.right;
-    const roomLeft = barBox.left - plot.left;
-    if (roomRight < width + 6 && roomLeft < width + 6) {
-      // The lane's own ellipsis is the last resort.
-      out.remove();
-      continue;
-    }
-    label.remove();
-    out.style.left = (roomRight >= width + 6
-      ? barBox.right - plot.left + 6 : barBox.left - plot.left - width - 6) + "px";
+// Paint a label only when its measured word and its text rectangles fit the
+// segment and do not collide with another label in the same track.
+function timelineTextNodes(node) {
+  return Array.from(node.childNodes || []).filter((n) => n.nodeType === 3);
+}
+
+function timelineRememberText(node) {
+  if (node.__timelineTextNodes) return;
+  node.__timelineTextNodes = timelineTextNodes(node)
+    .map((n) => ({ node: n, value: n.nodeValue || "" }));
+}
+
+function timelineRestoreText(node, show) {
+  for (const entry of node.__timelineTextNodes || []) {
+    entry.node.nodeValue = show ? entry.value : "";
   }
 }
 
-// renderRailStatus paints the rail foot's status line (CDT-890 AC4): the day,
-// the runs the page lists, and the node reading — the line the Runs head used to
-// carry, now left-aligned in the sidebar footer on every page. A fact the page
-// has no value for leaves the line (CDT-811 AC4's one joiner).
-function renderRailStatus(rows) {
-  const now = Date.now();
-  $("timeline-count").textContent = factLine([timelineDateWords(now),
-    `${runsRows(rows).length} runs`, $("conn-text").textContent]);
+function timelineDirectText(node) {
+  return timelineTextNodes(node).map((n) => n.nodeValue || "").join("");
+}
+
+function timelineTextWidth(node, word) {
+  const style = getComputedStyle(node);
+  const canvas = document.createElement("canvas").getContext("2d");
+  if (!canvas) return word.length * 7;
+  canvas.font = style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return canvas.measureText(word).width;
+}
+
+function timelineTextRects(node) {
+  const range = document.createRange();
+  const out = [];
+  for (const child of timelineTextNodes(node)) {
+    if (!(child.nodeValue || "").trim()) continue;
+    range.selectNodeContents(child);
+    out.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0));
+  }
+  return out;
+}
+
+function timelinePlaceWords(lanesEl) {
+  const root = lanesEl || document;
+  for (const track of Array.from(root.querySelectorAll(".timeline-track, .tr"))) {
+    const nodes = Array.from(track.querySelectorAll(
+      ".timeline-seg, .timeline-bar, .timeline-word, u"));
+    for (const node of nodes) timelineRememberText(node);
+    for (const node of nodes) timelineRestoreText(node, true);
+    const plot = track.getBoundingClientRect();
+    const kept = [];
+    for (const node of nodes) {
+      const word = timelineDirectText(node).trim();
+      if (!word) continue;
+      const style = getComputedStyle(node);
+      const padLeft = parseFloat(style.paddingLeft) || 0;
+      const padRight = parseFloat(style.paddingRight) || 0;
+      const available = node.clientWidth - padLeft - padRight;
+      const rects = timelineTextRects(node);
+      const box = node.getBoundingClientRect();
+      const contentRight = box.right - (parseFloat(style.borderRightWidth) || 0) - padRight;
+      const outside = rects.some((rect) => rect.left < plot.left - 0.5
+        || rect.right > plot.right + 0.5 || rect.right > contentRight + 0.5);
+      const collision = rects.some((rect) => kept.some((prior) => prior.rects.some((other) =>
+        rect.left < other.right - 0.5 && rect.right > other.left + 0.5
+        && rect.top < other.bottom - 0.5 && rect.bottom > other.top + 0.5)));
+      if (timelineTextWidth(node, word) > Math.max(0, available) + 1 || outside || collision) {
+        timelineRestoreText(node, false);
+        node.classList.add("clip");
+        continue;
+      }
+      node.classList.remove("clip");
+      kept.push({ rects });
+    }
+  }
+}
+
+// renderRailStatus paints the foot's ONE line (CDT-904 AC6, re-cut by
+// DRIVER-RULING-904-RENDER-1 D2): the live status dot — the connection state
+// `setConn` owns — and the served chiefd version, with the node name as the
+// row's tooltip. The day/run summary, the `Now:` counts, the `Open Runs` link,
+// the host clause, and the uptime clause left the foot: they ran together with
+// no separator, wrapped over four lines, and repeated the Today summary and the
+// rail's own Runs row.
+function renderRailStatus() {
+  const reading = nodeLineText();
+  $("conn").title = reading;
+  $("brand-version").title = reading;
 }
 
 // renderTimeline draws the artboard's lanes under the axis (AC1, AC6): one
 // shared window computed once over every run the page's one row set shows, so
 // all the lanes, segments, and marks sit on the same axis.
 function renderTimeline(rows) {
+  ensureTimelineWindowControl(document.querySelector('[data-page-head="runs"]'));
   // CDT-868 AC6: the lane set is the runs page's one row set — one row per
   // ticket, the shared filter, the page's one order — and the head counts the
   // lanes it draws.
@@ -4871,22 +5751,42 @@ function renderTimeline(rows) {
   const lanes = $("timeline-lanes");
   lanes.replaceChildren();
   const none = $("timeline-none");
+  // CDT-904 AC2: an unread lane set words the read and draws no lanes; the
+  // empty line speaks only once a response has landed.
+  if (pageRead.runs !== READ_SERVED) {
+    none.textContent = pageRead.runs === READ_FAILED
+      ? READ_EMPTY.board : READ_WORDS.board;
+    none.hidden = false;
+    return;
+  }
   none.textContent = BOARD_EMPTY;
   none.hidden = list.length > 0;
-  // CDT-763-C7 ruling G5: the head is the board's data line — the day, the
-  // runs the view draws, and the node reading. The board prints "1 node"
-  // (Timeline.html:25); the fixture lane serves no /v1/nodes document, so the
-  // page prints its own live connection line and never invents the count.
-  // CDT-811 AC4: the line composes through the page's one joiner, so a fact the
-  // page has no value for leaves the line — no header ends on a bare separator.
+  // CDT-763-C7 ruling G5's head data line (the day, the runs, the node reading)
+  // retired with DRIVER-RULING-904-RENDER-1 (D2): the rail's foot is one line —
+  // the dot and the version — and a header row prints no data line (the CDT-904
+  // AC6 rule that hid `.page-head .timeline-count` now removes it outright). The
+  // view's count rides the page head's own `#runs-count`.
   const now = Date.now();
-  $("timeline-count").textContent = factLine([timelineDateWords(now),
-    `${list.length} runs`, $("conn-text").textContent]);
   if (!list.length) return;
+  const requestKey = list.map((r) => r.run_id).join("|");
+  if (requestKey !== timelineRequestKey && !timelineLoading) {
+    refreshTimeline();
+    return;
+  }
 
-  const reading = list.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
-  const win = timelineWindow(reading.map((x) => timelineStartEnd(x.r, x.evs, now)), now);
+  const allReading = list.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
+  const win = timelineWindow(allReading.map((x) => timelineStartEnd(x.r, x.evs, now)), now, timelineWindowChoice);
+  const reading = timelineOutcomeMode()
+    ? allReading.filter((x) => timelineOverlapsWindow(x.r, x.evs, win, now)) : allReading;
+  if (!reading.length) {
+    none.textContent = "No runs overlap this window.";
+    none.hidden = false;
+    return;
+  }
   const axis = $("timeline-axis");
+  axis.dataset.windowChoice = timelineWindowChoice;
+  axis.dataset.windowStart = String(win.start);
+  axis.dataset.windowEnd = String(win.end);
   axis.replaceChildren();
   axis.appendChild(el("span", "timeline-axis-run", "Run"));
   const ticks = el("span", "timeline-ticks");
@@ -4907,11 +5807,12 @@ function renderTimeline(rows) {
   // are percentages of the inset plot and both of the plot's edges are painted.
   const rule = [];
   const ruleAt = [];
-  for (let i = 0; i < TIMELINE_TICKS; i++) {
-    const at = win.start + ((win.end - win.start) * i) / TIMELINE_TICKS;
+  for (const tickData of timelineTicks(win)) {
     const tick = el("span", "timeline-tick",
-      timelineMoment(at, win.end - win.start > 86400000));
-    tick.style.left = (i / TIMELINE_TICKS) * 100 + "%";
+      timelineMoment(tickData.at, tickData.withDay));
+    tick.style.left = tickData.pct + "%";
+    tick.style.transform = tickData.pct === 0 ? "none"
+      : tickData.pct >= 90 ? "translateX(-100%)" : "translateX(-50%)";
     ruleAt.push(tick.style.left + " 0");
     rule.push("linear-gradient(var(--border2), var(--border2))");
     ticks.appendChild(tick);
@@ -4932,7 +5833,8 @@ function renderTimeline(rows) {
   }
   markRunsSelection();
   // The lanes are painted; now the words that do not fit in them move outside.
-  timelinePlaceWords(lanes);
+  if (timelineOutcomeMode()) timelinePlaceOutcomeLabels(lanes);
+  else timelinePlaceWords(lanes);
 }
 
 // refreshTimeline fetches the journal rows the timeline draws: one fetch per
@@ -4943,6 +5845,10 @@ function renderTimeline(rows) {
 async function refreshTimeline() {
   if (document.body.dataset.view !== "runs" || runsMode !== "timeline") return;
   const ids = runsRows(runs).map((r) => r.run_id);
+  const requestKey = ids.join("|");
+  if (timelineLoading && requestKey === timelineRequestKey) return;
+  timelineRequestKey = requestKey;
+  timelineLoading = true;
   const docs = await Promise.all(ids.map((id) =>
     getJSON(`/v1/runs/${encodeURIComponent(id)}/events`).catch(() => null)));
   const fetched = new Map();
@@ -4950,19 +5856,8 @@ async function refreshTimeline() {
     fetched.set(ids[i], doc && Array.isArray(doc.events) ? doc.events : null);
   });
   timelineEvts = fetched;
+  timelineLoading = false;
   renderTimeline(runs);
-}
-
-// The board drawer is one element that answers the pick in the view the pick
-// came from, so the view gives it a slot and the drawer docks into it. The
-// slot is display: contents, which keeps the drawer in the layout of the view
-// it rides (CDT-698-C5 AC2). CDT-763-F3 ruling T8 retires the chat slot: the
-// artboard's chat draws no det pane, so the chat's picks open the run page.
-// The kanban, the timeline, and the chat have no slot.
-function dockBoardDrawer() {
-  const slot = $("board-drawer-slot");
-  const drawer = $("board-drawer");
-  if (slot && drawer.parentElement !== slot) slot.appendChild(drawer);
 }
 
 // The console's Halts/Queue/Checks panels retired with CDT-763-F3 ruling T9
@@ -5123,6 +6018,7 @@ function journalNote(ev, hb) {
 
 let chiefdStartedMs = 0;
 let chiefdHostname = "";
+let servedPluginVersion = "";
 
 // nodeLineText is the rail foot's one node reading (CDT-763-F2 driver item R2):
 // the served hostname, with the served uptime beside it when GET /v1/version
@@ -5152,6 +6048,7 @@ let outputTimer = null;
 // so the pane keeps OUTPUT_LINES records on screen.
 let outputES = null;
 let streamedLines = 0;
+let streamedRawLines = [];
 
 function markSelected() {
   markRunsSelection();
@@ -5192,12 +6089,21 @@ async function openDetail(runID, focus = "") {
   // prop and in the Console (L1).
   const picked = runs.find((x) => x.run_id === runID);
   const pickedKey = picked ? runKey(picked) : PROBE_KEY;
+  // CDT-904 AC9: the overlay owns a whole line for the name — the breadcrumb
+  // subject and the content heading carry the journal's title in full and wrap
+  // it, with the key alone where the journal names no title.
+  // DRIVER-RULING-904-RENDER-1 (D4): the overlay names the run once. The
+  // breadcrumb carries "Runs › CDT-867" — the key, the place to go back to — and
+  // the content heading owns the subject in full. The subject used to print in
+  // both, so the same title read twice on one panel.
   $("detail-crumb").textContent = pickedKey;
-  $("detail-crumb-title").textContent = picked ? runSubject(picked) : "";
-  $("detail-run").textContent = picked ? runHeading(picked) : pickedKey;
+  $("detail-run").textContent = picked ? runHeadingFull(picked) : pickedKey;
   $("detail-why").textContent = "";
   hideRefusal();
   gateActions(null);
+  // CDT-904 AC9: the in-flight premise is a plain muted line. The code-box
+  // surface is a served premise's own, so the reading never wears it.
+  $("detail-premise").className = "premise premise-plain";
   $("detail-premise").textContent = "reading…";
   $("detail-fields").replaceChildren();
   $("detail-facts").replaceChildren();
@@ -5212,7 +6118,11 @@ async function openDetail(runID, focus = "") {
   $("output-silent").textContent = "";
   // AC1: the overlay takes the reading, and the page behind it keeps its own
   // scroll — the list is dimmed, never moved.
-  $("detail-close").focus({ preventScroll: true });
+  // CDT-904 AC9 (amends CDT-870 AC1's open focus): the open focus lands on the
+  // overlay's own container, not on Close — a dialog is the reading, and Close
+  // paints no ring until the keyboard reaches it. Tab stays trapped inside the
+  // panel and Close, Esc, and Back hand the focus back to the opener.
+  $("detail").focus({ preventScroll: true });
   // A run the API does not serve answers 404: the overlay renders its named
   // "run not found" state and reads no further (SPEC-050 D5, CDT-870 AC5).
   if (!(await readDetail())) return;
@@ -5341,12 +6251,15 @@ function renderDetail(d) {
   // never invents a title, and the slug reaches the page only as the
   // "Run id" prop this function renders (ruling L1/T1). A title that IS the
   // key reads as no subject (CDT-806 AC3), so the head falls back to the key.
-  $("detail-run").textContent = runHeading(d);
+  // SPEC-064 ### CDT-904 AC11 (the round-1 blocker): the overlay owns a whole
+  // line for the name — the heading carries the title in FULL and wraps it.
+  // The row-bound runHeading (the 80-char clip) stays on the list row; the
+  // overlay never wears it.
+  $("detail-run").textContent = runHeadingFull(d);
   $("detail-crumb").textContent = runKey(d);
-  // The head carries the key and the subject the overlay sits over, the
-  // mockup's "Runs › CDT-854 — subject" line (CDT-870 AC1).
-  $("detail-crumb-title").textContent = runSubject(d)
-    ? `— ${runSubject(d)}` : "";
+  // DRIVER-RULING-904-RENDER-1 (D4): the head names the key alone; the content
+  // heading above owns the subject, once. (CDT-870 AC1's "Runs › CDT-854 —
+  // subject" line printed the title a second time beside the heading.)
   // The why prose is the page's one plain-sentence reader — the same reading
   // the decision pane and the det pane print (T14).
   $("detail-why").textContent = decisionWhy(d);
@@ -5355,12 +6268,16 @@ function renderDetail(d) {
   // on the page's own age ladder. It rides a session the journal still calls
   // running (live, or stalled on the no-progress bound) that has a last-output
   // time; every other session carries no clock.
-  const lastOut = progressTS.get(d.run_id) || "";
+  const lastOut = lastOutputSourceTS(d);
   const silent = stateKey(d.state) === "running" && lastOut
     ? `silent ${fmtAgeShort(lastOut)}` : "";
   $("output-silent").hidden = silent === "";
   $("output-silent").textContent = silent;
-  $("detail-premise").textContent = d.premise || "the journal names no premise for this run.";
+  // CDT-904 AC9: the code-box surface rides a served premise alone. The
+  // absence line is a plain sentence, so it leaves the box.
+  const premise = $("detail-premise");
+  premise.className = d.premise ? "premise" : "premise premise-plain";
+  premise.textContent = d.premise || "the journal names no premise for this run.";
 
   const fields = $("detail-fields");
   fields.replaceChildren();
@@ -5369,14 +6286,17 @@ function renderDetail(d) {
   // names none reads like the page's other unset facts.
   pair(fields, "Title", d.title);
   pair(fields, "State", stateForm(d, "header"));
-  pair(fields, "Phase", d.phase);
+  pair(fields, "Phase", phaseCell(d, false));
   pair(fields, "Ticket", d.ticket, "mono");
   pair(fields, "Host", hostWord(d.host, "full"));
   pair(fields, "Model", d.model);
   pair(fields, "Resume route", d.resume_supported ? "the host has a resume route" : "no resume route");
   pair(fields, "Workflow", d.workflow);
+  // CDT-904 recovery r3 (D3): the budget clause rides a budget — a halt that
+  // names none (the stop you chose) prints its reading alone, never "0/0".
   pair(fields, "Halt", d.halt
-    ? `${haltReading(d)} — retry ${d.halt.retry_remaining}/${d.halt.retry_budget}` : "");
+    ? `${haltReading(d)}${d.halt.retry_budget > 0
+      ? ` — retry ${d.halt.retry_remaining}/${d.halt.retry_budget}` : ""}` : "");
   pair(fields, "Node", d.owner);
   pair(fields, "Queue", queueFact(d));
   pair(fields, "Runner", d.runner_type);
@@ -5682,9 +6602,12 @@ function renderFacts(d) {
   pair(facts, "Model", d.model);
   pair(facts, "Workflow", d.workflow);
   pair(facts, "Stint", d.stint ? String(d.stint) : "");
-  pairIf(facts, "Retries", d.halt
+  // CDT-904 recovery r3 (D3): the Retries row rides a budget. A halt that names
+  // no budget leaves the row out (pairIf drops an empty reading), so the overlay
+  // never reads "Retries 0 of 0 left".
+  pairIf(facts, "Retries", d.halt && d.halt.retry_budget > 0
     ? `${d.halt.retry_remaining} of ${d.halt.retry_budget} left` : "");
-  pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || ""));
+  pair(facts, "Last output", fmtAge(lastOutputSourceTS(d)));
   // The run's own slug reads here and on the Console, under its own label
   // (CDT-763-F3 ruling L1/T6): every list, card, and head carries the key.
   pair(facts, "Run id", d.run_id, "mono");
@@ -5932,6 +6855,32 @@ async function pollOutput(runID) {
   }
 }
 
+function plainOutputText(value) {
+  return String(value == null ? "" : value)
+    .replace(/```[^\n]*\n?/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?])/g, "$1$2")
+    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?])/g, "$1$2")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, "")
+    .replace(/\|/g, " · ");
+}
+
+function plainOutputRows(log) {
+  if (!log) return;
+  const walk = (node) => {
+    for (const child of Array.from(node.childNodes || [])) {
+      if (child.nodeType === 3) child.nodeValue = plainOutputText(child.nodeValue);
+      else walk(child);
+    }
+  };
+  walk(log);
+}
+
 // renderOutput draws the tail in the mode the Raw toggle names. Readable
 // mode decodes each transcript record per host (CDT-674 AC4); raw mode
 // shows the bytes the host wrote, one record per line. The restart markers
@@ -5947,20 +6896,31 @@ function renderOutput(tail) {
   } else if (!lines.length) {
     out.textContent = tail.reason || "— the tail is empty —";
   } else {
-    const marks = transcriptRoadMarks(detailEvents, lines, tail.host);
-    let n = 0;
-    for (const line of lines) {
-      for (const ev of marks.get(n) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
-      for (const part of decodeTranscript(line, tail.host)) {
-        out.appendChild(el("div", "line " + part.cls, part.text));
+    const logical = logicalOutputRows(lines, tail.host, detailEvents);
+    if (logical) {
+      for (const part of logical) out.appendChild(outputRow(part));
+      $("output-meta").textContent = tail.source
+        ? `${hostWord(tail.host, "mono")}: ${logical.length} rows${tail.truncated ? " (bounded)" : ""}`
+        : tail.reason || "";
+    } else {
+      // Records without their own clock keep the legacy decoder rather than
+      // inventing a timestamp. Live snapshots carry recorded host-artifact
+      // times and take the timed path above.
+      const marks = transcriptRoadMarks(detailEvents, lines, tail.host);
+      let n = 0;
+      for (const line of lines) {
+        for (const ev of marks.get(n) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
+        for (const part of decodeTranscript(line, tail.host)) {
+          out.appendChild(el("div", "line " + part.cls, plainOutputText(part.text)));
+        }
+        n += 1;
       }
-      n += 1;
+      for (const ev of marks.get(lines.length) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
+      $("output-meta").textContent = tail.source
+        ? `${hostWord(tail.host, "mono")}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
+        : tail.reason || "";
     }
-    for (const ev of marks.get(lines.length) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
   }
-  $("output-meta").textContent = tail.source
-    ? `${hostWord(tail.host, "mono")}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
-    : tail.reason || "";
 }
 
 // roadMarkerRow is the transcript's restart marker: the time, the road's word,
@@ -5971,6 +6931,7 @@ function roadMarkerRow(ev, road) {
   const row = el("div", "line out-road");
   row.dataset.road = "restart";
   row.appendChild(el("span", "out-road-ts", journalClock(ev.ts)));
+  row.appendChild(document.createTextNode(" "));
   row.appendChild(el("strong", "out-road-word", road.word));
   if (road.cause) row.appendChild(el("span", "out-road-cause", ` · ${road.cause}`));
   row.title = `${road.word}${road.cause ? `, ${road.cause}` : ""} · ${ev.ts}`;
@@ -6033,9 +6994,11 @@ function openOutputStream(runID) {
   }
   streamedLines = 0;
   outputES = new EventSource(`/v1/runs/${encodeURIComponent(runID)}/output/stream`);
+  streamedRawLines = [];
   outputES.onmessage = (ev) => appendStreamedLine(ev.data, runID);
   outputES.addEventListener("session", () => {
     streamedLines = 0;
+    streamedRawLines = [];
     pollOutput(runID);
   });
   // A terminal run's stream ends by the server's design, so the page closes
@@ -6064,13 +7027,16 @@ function appendStreamedLine(data, runID) {
   const out = $("detail-output");
   // The first frame of a stream replaces the polled tail's markup: the pane
   // shows one transcript, never the tail and the stream side by side.
-  if (streamedLines === 0) out.replaceChildren();
+  if (streamedLines === 0) {
+    out.replaceChildren();
+    streamedRawLines = [];
+  }
   if (outputRaw) {
     out.appendChild(el("div", "line", line));
   } else {
-    for (const part of decodeTranscript(line, lastTail ? lastTail.host : "")) {
-      out.appendChild(el("div", "line " + part.cls, part.text));
-    }
+    streamedRawLines.push(line);
+    renderOutput({ lines: streamedRawLines,
+      host: lastTail ? lastTail.host : "", source: true });
   }
   streamedLines += 1;
   while (out.childElementCount > OUTPUT_LINES) out.removeChild(out.firstElementChild);
@@ -6149,8 +7115,18 @@ function resultLine(content, isError) {
   const status = resultStatus(content, isError);
   return {
     cls: status === "ok" ? "out-ok" : "out-bad",
-    text: `→ ${status} · ${clip(firstLine(content), 160)}`,
+    kind: "tool_result",
+    status,
+    text: `tool result · ${status === "ok" ? "exit 0" : status}`,
   };
+}
+
+function summarizeTruncatedTranscript(text) {
+  const type = /"type"\s*:\s*"([^"]+)"/.exec(text);
+  if (!type || type[1] !== "tool_result") return [];
+  const content = /"content"\s*:\s*"([^"]*)/.exec(text);
+  const failed = /"is_error"\s*:\s*true/.test(text);
+  return [resultLine(content ? content[1] : "", failed)];
 }
 
 function decodeTranscript(line, host) {
@@ -6161,7 +7137,7 @@ function decodeTranscript(line, host) {
   try {
     rec = JSON.parse(text);
   } catch (err) {
-    return [{ cls: "out-text", text: clip(text, 240) }];
+    return summarizeTruncatedTranscript(text);
   }
   if (host === "grok") return decodeGrok(rec);
   if (host === "claude-code") return decodeClaudeCode(rec);
@@ -6229,6 +7205,69 @@ function decodeOmp(rec) {
     }
   }
   return out;
+}
+
+function toolResultsText(items) {
+  if (items.length === 1) return items[0].text;
+  const statuses = items.map((item) => item.status || "ok");
+  const counts = new Map();
+  for (const status of statuses) counts.set(status, (counts.get(status) || 0) + 1);
+  let reading;
+  if (statuses.every((status) => status === "ok")) reading = "exit 0";
+  else if (counts.size === 1) reading = statuses[0] === "failed" ? "failed" : statuses[0];
+  else reading = Array.from(counts, ([status, count]) =>
+    `${count} ${status === "ok" ? "exit 0" : status}`).join(", ");
+  return `${items.length} tool results · ${reading}`;
+}
+
+// Fold first, then take the last six logical rows. A missing record clock
+// returns null: the caller keeps the untimed legacy view instead of fabricating
+// a time. Recorded host artifacts supply the times for the live snapshot.
+function logicalOutputRows(lines, host, events) {
+  if (!lines.length) return [];
+  const times = lines.map((line) => transcriptLineTime(line, host));
+  if (times.some((time) => Number.isNaN(time))) return null;
+  const parts = [];
+  const roads = detailRoads(events || []);
+  const marks = transcriptRoadMarks(events || [], lines, host);
+  const addRoad = (ev) => {
+    const road = roads.get(ev.seq);
+    parts.push({ cls: "out-road", kind: "other", time: Date.parse(ev.ts),
+      text: road ? road.word + (road.cause ? ` · ${road.cause}` : "") : "restart" });
+  };
+  for (let n = 0; n < lines.length; n += 1) {
+    for (const ev of marks.get(n) || []) addRoad(ev);
+    for (const part of decodeTranscript(lines[n], host)) {
+      parts.push({ ...part, kind: part.kind || "other", time: times[n] });
+    }
+  }
+  for (const ev of marks.get(lines.length) || []) addRoad(ev);
+  const folded = [];
+  for (const part of parts) {
+    if (part.kind !== "tool_result") {
+      folded.push(part);
+      continue;
+    }
+    const prior = folded[folded.length - 1];
+    if (prior && prior.kind === "tool_result") {
+      prior.items.push(part);
+      prior.cls = prior.items.some((item) => item.status !== "ok") ? "out-bad" : "out-ok";
+      prior.text = toolResultsText(prior.items);
+    } else {
+      folded.push({ ...part, items: [part], text: toolResultsText([part]) });
+    }
+  }
+  return folded.slice(-6);
+}
+
+function outputRow(part) {
+  const d = new Date(part.time);
+  const row = el("div", "line " + part.cls);
+  row.appendChild(el("span", "out-ts t3",
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}`));
+  row.appendChild(document.createTextNode(" " + plainOutputText(part.text)));
+  row.dataset.time = String(part.time);
+  return row;
 }
 
 // --- The poll gates (SPEC-047 M10) -----------------------------------
@@ -6324,72 +7363,80 @@ const VERB_REASON_ORDER = ["answer", "stop", "resume", "suspend", "retry"];
 const verbReasons = new Map();
 
 function setVerbReason(verb, reason) {
-  if (reason) verbReasons.set(verb, `${VERB_WORDS[verb]}: ${reason}`);
+  if (reason) verbReasons.set(verb, reason);
   else verbReasons.delete(verb);
   paintVerbReason();
 }
 
+// paintVerbReason prints the row's ONE reason (SPEC-064 ### CDT-904 AC10,
+// amending SPEC-056 ### CDT-870 AC7). The verbs a run's state, host, and budget
+// refuse share one reading, so that reading prints once — the same sentence
+// beside every verb is the defect this amends. The row carries no reason at all
+// when the state already makes it clear (a terminal run's verb row is dark, and
+// the state badge above it says why).
 function paintVerbReason() {
-  $("verb-reason").textContent = VERB_REASON_ORDER
-    .filter((verb) => verbReasons.has(verb))
-    .map((verb) => verbReasons.get(verb))
-    .join(" · ");
+  const seen = [];
+  for (const verb of VERB_REASON_ORDER) {
+    const reason = verbReasons.get(verb);
+    if (reason && !seen.includes(reason)) seen.push(reason);
+  }
+  $("verb-reason").textContent = seen.length ? seen[0] : "";
 }
 
-// gateActions lands the row's verdict. Every verb stays in the row, visible
-// (AC7): the row's state is the run's, and an absent verb would leave the
-// operator asking where it went. A verb the state, the host's route, or the
-// retry budget refuses is disabled and names the refusal — as its title and as
-// text in the row's own reason line.
+// gateActions lands the row's verdict. DRIVER-RULING-904-RENDER-1 (D4) re-cuts
+// CDT-870 AC7 and SPEC-064 AC10: the row shows ONLY the actions the run's state,
+// the host's route, and the retry budget allow. A verb the state cannot take is
+// absent, not a dark button wearing a validation sentence — a stopped run's row
+// is Retry alone, and the row prints no reason before the operator acts. The
+// refusal a POST answers stays the API's own verbatim line (`#detail-refusal`),
+// which is a reply to an action, never a warning ahead of one.
 function gateActions(detail) {
   const state = detail ? gateState(detail) : "";
+  const terminal = !!detail && TERMINAL_STATES.includes(stateKey(detail.state));
+  const stopped = isStoppedByYou(detail);
+  verbReasons.clear();
   for (const action of ACTIONS) {
     const btn = $(action.id);
-    // The row is the page's own before the run is read: every verb up, every
-    // verb disabled, and one line says why (AC7).
+    // Before the read lands the row has no verdict to show: no verb, no reason.
     if (!state) {
+      btn.hidden = true;
       btn.disabled = true;
-      btn.title = NOT_SETTLED;
-      setVerbReason(action.verb, NOT_SETTLED);
+      btn.title = "";
       continue;
     }
-    const parked = parkedHaltRow(state, detail.halt);
+    const parked = !terminal && parkedHaltRow(state, detail.halt);
     // stalledHalt is the stall the operator owes an answer for: the run the
     // journal halted with reason "stalled", and the run the checks reading
     // stalls — gateState's fold, which carries no halt record (CDT-697 AC5,
     // CDT-763-F3 ruling T4).
-    const stalledHalt = state === "halted"
+    const stalledHalt = !terminal && state === "halted"
       && (!detail.halt || detail.halt.reason === STALLED_HALT);
-    let allowed = action.from.includes(state)
+    let allowed = stopped ? action.verb === "retry" : (action.from.includes(state)
       || (action.parkedHaltToo && parked)
-      || (action.stalledHaltToo && stalledHalt);
+      || (action.stalledHaltToo && stalledHalt));
     if (allowed && action.exceptParkedHalt && parked) {
       allowed = false;
     }
-    // The host's capability matrix is the resume route's own gate: a run whose
-    // state admits Resume, on a host with no route, is refused by the route,
-    // and the row names the route (AC7).
-    const noRoute = allowed && action.needsResumeRoute && detail.resume_supported !== true;
-    if (noRoute) {
+    // The host's capability matrix is the resume route's own gate, and the
+    // retry budget is the row's (CDT-811 AC1): a verb they refuse is not an
+    // action this run can take, so it leaves the row.
+    if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {
       allowed = false;
     }
-    // CDT-811 AC1: the budget rides this same verdict, and the row names it.
-    const spentBudget = action.refusesSpentBudget && retryBudgetSpent(detail);
-    if (allowed && spentBudget) {
+    if (allowed && action.refusesSpentBudget && retryBudgetSpent(detail)) {
       allowed = false;
     }
+    btn.hidden = !allowed;
     btn.disabled = !allowed;
-    btn.title = allowed ? "" : (noRoute ? NO_RESUME_ROUTE : (spentBudget ? NO_RETRIES_LEFT
-      : `${action.verb} is not valid from ${state}`));
-    setVerbReason(action.verb, btn.title);
+    btn.title = "";
   }
+  // Answer is the pane's verb (CDT-813 AC3), and its gate is isGateHalt —
+  // renderDetailAnswer owns its visibility.
   if (!state) {
-    // Answer is the pane's verb, never a gate verb, so it rides the row's own
-    // unsettled reading beside the gate's four (AC7, CDT-813 AC3).
+    $("action-answer").hidden = true;
     $("action-answer").disabled = true;
-    $("action-answer").title = NOT_SETTLED;
-    setVerbReason(ANSWER, NOT_SETTLED);
   }
+  paintVerbReason();
 }
 
 // CDT-870 AC7 retires the pane's refused-Resume reading (CDT-763-C10 ruling J4,
@@ -6408,16 +7455,17 @@ const ANSWER_STEER_HINT = "Write the answer in the steer note below, then send i
 // ### CDT-813 AC3): the Today card already recommends Answer for this state
 // (CDT-809 AC3), so the two screens read the operator the same way. Answer is
 // the pane's verb, never a gate verb (CDT-809 AC3), so it rides no ACTIONS row
-// and gates on the pane's own reading, isGateHalt. CDT-870 AC7 keeps it in the
-// row in every state, disabled with its reason where the run waits on no gate
-// answer — the row shows the operator the verb and says why it is dark.
+// and gates on the pane's own reading, isGateHalt. DRIVER-RULING-904-RENDER-1
+// (D4): a run that waits on no gate answer shows no Answer verb and no
+// "answer is not valid from <state>" sentence — the row states the actions the
+// run can take, and nothing else.
 function renderDetailAnswer(detail) {
   const btn = $("action-answer");
   const gate = isGateHalt(detail);
-  const reason = gate ? "" : `answer is not valid from ${gateState(detail)}`;
+  btn.hidden = !gate;
   btn.disabled = !gate;
-  btn.title = gate ? ANSWER_STEER_HINT : reason;
-  setVerbReason(ANSWER, reason);
+  btn.title = gate ? ANSWER_STEER_HINT : "";
+  setVerbReason(ANSWER, "");
 }
 
 // detailFillVerb is the detail header's one fill reading: the verb that wears the
@@ -6446,11 +7494,15 @@ function renderDetailVerbFill(detail) {
   }
 }
 
-// gateState names the state the action table reads for a run: the stalled
-// fold applies — a run that waits on the operator is gated as halted, the
-// states that carry resume and retry (CDT-697 AC5).
+// gateState names the state the action table reads for a run: the stalled fold
+// applies — a run that waits on the operator is gated as halted, the states that
+// carry resume and retry (CDT-697 AC5) — and so does the operator-halt fold, the
+// same reading the board's bands and allowedActionsFor use. Without it a run the
+// operator stopped read its journal state (suspended) and the row offered Resume
+// beside the body's "Nothing resumes it" (DRIVER-RULING-904-RENDER-1, D4).
 function gateState(r) {
-  return isStalled(r) ? "halted" : stateKey(r.state);
+  return isStalled(r) ? "halted"
+    : (isStoppedByYou(r) ? "stopped" : stateKey(r.state));
 }
 
 function showRefusal(message) {
@@ -6886,7 +7938,9 @@ function rtToggleTheme() {
 }
 
 function rtThemeLabel() {
-  $("rt-theme").textContent = document.body.classList.contains("dark")
+  const button = $("rt-theme");
+  if (!button) return;
+  button.textContent = document.body.classList.contains("dark")
     ? "Switch to the light theme" : "Switch to the dark theme";
 }
 
@@ -6993,7 +8047,8 @@ function chatRunCard(runID) {
   open.type = "button";
   open.setAttribute("aria-controls", "detail");
   open.appendChild(el("strong", "", runKey(r)));
-  open.appendChild(el("span", "chat-card-state", boardStateText(r)));
+  open.appendChild(el("span", "chat-card-state", r.ticket
+    ? boardStateText(r) : factLine([runSubjectLine(r), boardStateText(r)])));
   open.addEventListener("click", () => openDetail(r.run_id));
   card.appendChild(open);
   const page = el("button", "chat-card-page");
@@ -7061,34 +8116,46 @@ function chatRunChip(r) {
   conf(icon, 'data-conf="run-status-dot"');
   chip.appendChild(icon);
   chip.appendChild(el("span", "chat-chip-key", runKey(r)));
-  chip.appendChild(el("span", "chat-chip-why", chatChipWhy(r)));
+  const why = chatChipWhy(r);
+  // A chip with no tail paints its key alone — an empty tail cell is a gap,
+  // not a word.
+  if (why) chip.appendChild(el("span", "chat-chip-why", why));
   return chip;
 }
 
 // chatChipWhy words the chip's tail: the gate a halted run stopped at, the
 // phase a live run is in, and the state word for everything else — the
 // artboard's three chips read "plan-approve", "stopped", "ship".
+//
+// Ticketless chips carry their derived title and real state; ticketed chips
+// use the halt reason, phase, or state word.
 function chatChipWhy(r) {
+  if (!r.ticket) return factLine([ticketlessTitle(r), stateForm(r, "triage")]);
   const k = runStateKey(r);
-  if (isHaltKey(k) && r.halt && r.halt.reason) return r.halt.reason;
-  if (r.phase) return r.phase;
-  return chatStateWord(r);
+  if (isHaltKey(k) && r.halt && r.halt.reason) {
+    return haltReasonWords(r.halt.reason);
+  }
+  return phaseOrElse(r, () => chatStateWord(r));
 }
 
 // renderChatNodeFacts fills the column's fact list from served reads only: the
-// node chiefd answers on, the hosts its runs ride, the slot ledger's grant
-// count, and the models in play. A fact the page has no value for leaves the
-// list (factLine's law, `pair`'s guard).
+// hosts its runs ride, the slot ledger's grant count, and the models in play.
+// A fact the page has no value for leaves the list (factLine's law, `pair`'s
+// guard).
+//
+// CDT-904 AC13: the node is named once. Its word is the column's heading, and
+// the served hostname rides that heading as its value — the list below carries
+// no second "Node" row beside the heading that already says it.
 function renderChatNodeFacts(rows) {
   const dl = $("chat-node-facts");
   dl.replaceChildren();
+  // D7: the node is one row of the same two-column grid every fact in the
+  // column rides, so its label and value sit on the Hosts and Model columns.
   pair(dl, "Node", chiefdHostname);
   const hosts = [...new Set(rows.map((r) => r.host).filter(Boolean))]
     .map((h) => hostWord(h, "title"));
   pair(dl, "Hosts", hosts.join(" · "));
-  const granted = queueSlots.filter((s) => s.granted).length;
-  pair(dl, "Slots", granted
-    ? `${granted} granted · ${queueSlots.length - granted} released` : "");
+  pair(dl, "Slots", slotUseReading());
   const models = [...new Set(rows.map((r) => r.model).filter(Boolean))];
   pair(dl, "Model", models.join(" · "));
 }
@@ -7133,7 +8200,11 @@ function chatRunMeta(r) {
 // the artboard's box does.
 function noticeNarrative(r) {
   const parts = [decisionQuestion(r)];
-  if (r.halt) parts.push(`${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left.`);
+  // CDT-904 recovery r3 (D3): the chat card's budget sentence rides a budget —
+  // the halt that names none prints its question and its age, never "0 of 0".
+  if (r.halt && r.halt.retry_budget > 0) {
+    parts.push(`${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left.`);
+  }
   const age = fmtAge(r.last_heartbeat_ts);
   if (age) {
     const k = runStateKey(r);
@@ -7225,9 +8296,15 @@ async function seedChatView() {
   const rows = (doc && doc.messages) || [];
   if (!rows.length) {
     sayNotice();
+    // The thread's one seeded line is a sentence, not a bare tail: a line of
+    // `run_id · state` reaches the bubble as a chip and the words "· Completed"
+    // (DRIVER-RULING-904-RENDER-1 D7).
     const done = ordered
       .filter((r) => TERMINAL_STATES.includes(stateKey(r.state))).pop();
-    if (done) say("chief", factLine([done.run_id, boardStateText(done)]));
+    if (done) {
+      say("chief", `The newest finished run is ${done.run_id} — `
+        + `${boardStateText(done).toLowerCase()}.`);
+    }
     renderChatContext(boardRows(runs));
     return;
   }
@@ -7403,28 +8480,8 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
   if (action) await postChoiceAction(r, action);
 });
 
-// The board drawer's composer is the artboard's steer note (Main.dc.html:80-84,
-// ruling 3e92aabf class E5): the same C9 corrections verb as the run page's
-// steer note and the chat composer, posted for the picked run. A refusal keeps
-// the note in the field; the drawer's status line carries the API's words.
-$("board-drawer-steer").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const message = $("board-drawer-steer-text").value.trim();
-  if (!message || !boardPick) return;
-  hideBoardRefusal();
-  say("you", `Steer ${boardPick}: ${message}`);
-  const res = await postJSON(`/v1/runs/${encodeURIComponent(boardPick)}/corrections`,
-    { message });
-  if (!res.ok) {
-    // The refusal is the API's verbatim message, read null-body safe: an
-    // answer with no body must not throw here, or Enter drops the note in
-    // silence (CDT-763-F3 ruling T6).
-    showBoardRefusal(apiRefusal(res));
-    return;
-  }
-  say("chief", `Recorded for ${boardPick} — ${res.data.state}.`);
-  $("board-drawer-steer-text").value = "";
-});
+// CDT-904 R5: the board drawer and its composer are gone — the list row opens
+// the run detail overlay, whose own steer note is the page's one composer.
 
 // ticketGroupKey is the runs list's freshest-attempt group key (CDT-789 AC5):
 // the ticket the journal carries, and the run id alone where it carries none.
@@ -7472,13 +8529,17 @@ async function loadVersion() {
     // word. A chief that serves none leaves the bar on its honest fallback.
     chiefdStartedMs = Number.isFinite(v.started_unix_ms) ? v.started_unix_ms : 0;
     chiefdHostname = typeof v.hostname === "string" ? v.hostname : "";
-    // CDT-763-C5 (ruling E4), widened by CDT-789 AC4: the rail's brand row
-    // carries the pair the endpoint serves — the plugin's version (the plugin
-    // updates under a live process, so its version is the read's, never a
-    // stamp) and chiefd's own stamp. An unserved half renders nothing: the
-    // rail shows no version the API did not serve.
-    const plugin = v.plugin_version ? `plugin v${v.plugin_version} · ` : "";
-    $("brand-version").textContent = v.version ? `${plugin}chiefd v${v.version}` : "";
+    servedPluginVersion = typeof v.plugin_version === "string" ? v.plugin_version : "";
+    // CDT-763-C5 (ruling E4), cut by CDT-904 AC6 and re-cut by
+    // DRIVER-RULING-904-RENDER-1 (D2): the foot's one line is chiefd's own stamp
+    // — `chiefd v0.9.66` — and its tooltip is the node reading (the host, with
+    // the served uptime beside it). The plugin's version is not a painted
+    // footer reading: the ruling names the chiefd version and the node, and the
+    // pair the AC6 foot carried retires with it. An unserved version paints
+    // nothing: the rail shows no version the API did not serve.
+    const stamp = v.version ? `chiefd v${v.version}` : "";
+    $("brand-version").textContent = stamp;
+    $("brand-version").title = nodeLineText();
   } catch (err) {
     $("build-version").textContent = "";
     $("brand-version").textContent = "";
@@ -7810,10 +8871,20 @@ $("inbox-list").addEventListener("click", async (ev) => {
 $("mobile-run-ticket").addEventListener("click", () => openRunTicket());
 
 // The decision pane (CDT-763-F3 ruling T5): a card picks the verb and wears
-// the artboard's on-box; the acts row is the pane's one post.
-$("decision-choices").addEventListener("click", (ev) => {
+// the artboard's on-box; the acts row is the pane's one post. CDT-904 recovery
+// r3 (D4): where the answer box stands down — the halt that names no gate, with
+// no ruling to record and no primary beside the cards — the card IS the control:
+// its click posts the verb through the pane's one action call site.
+$("decision-choices").addEventListener("click", async (ev) => {
   const card = ev.target.closest("button.choice-card");
   if (!card || card.disabled) return;
+  if (decisionCardsPost) {
+    const r = runs.find((x) => x.run_id === selectedDecision);
+    const action = r
+      && allowedActionsFor(r).find((a) => a.verb === card.dataset.verb);
+    if (r && action) await postChoiceAction(r, action);
+    return;
+  }
   decisionChoice = card.dataset.verb;
   decisionChoiceRun = selectedDecision;
   renderDecision(runs);
@@ -7885,39 +8956,14 @@ $("summary-working").addEventListener("click", (ev) => {
 // `gotoView` marks the current row. The glass menu's opener and item handlers
 // retired with its markup.
 
-// The board (CDT-698-C4 AC2/AC3): a row picks the run the drawer answers, a
-// drawer verb posts through the shared action call site, the drawer's link
-// opens the run page, and its verb opens the Run a ticket dialog.
+// The board (CDT-698-C4 AC2/AC3, re-cut by SPEC-064 ### CDT-904 R5): a row is
+// the page's one pick, and the pick opens the full-width run detail overlay —
+// the page ships no side panel. The overlay's own action row posts the verbs.
 $("board-rows").addEventListener("click", (ev) => {
   const pick = ev.target.closest("a.board-row");
   if (!pick || !plainClick(ev)) return;
   ev.preventDefault();
-  pickRunsRun(pick.dataset.runPick, RUNS_PICK_DRAWER);
-});
-
-$("board-drawer-actions").addEventListener("click", async (ev) => {
-  const act = ev.target.closest("button.board-act");
-  if (!act || act.disabled) return;
-  const r = runs.find((x) => x.run_id === act.dataset.run);
-  if (!r) return;
-  // The drawer's Answer verb opens the same pane flow the Today card opens
-  // (SPEC-045 ### CDT-809 AC3): one note field posts the correction on every
-  // surface, and no gate verb rides behind it.
-  if (act.dataset.verb === ANSWER) {
-    openAnswerPane(r.run_id);
-    return;
-  }
-  const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
-  if (action) await postChoiceAction(r, action);
-});
-
-$("board-drawer-steer-text").addEventListener("keydown", (ev) => {
-  // The note box submits on Enter (ruling T6: the artboard's composer draws
-  // no send verb); Shift+Enter keeps the newline a longer note needs.
-  if (ev.key === "Enter" && !ev.shiftKey) {
-    ev.preventDefault();
-    $("board-drawer-steer").requestSubmit();
-  }
+  pickRunsRun(pick.dataset.runPick, RUNS_PICK_PAGE);
 });
 
 // The toolbar's Filter control discloses the Filter menu (CDT-890 AC4): one
@@ -8122,4 +9168,1606 @@ openJournalStream();
 // The URL paints on its own, synchronously: a slow board read must not leave
 // the operator on the markup's default view (CDT-819).
 paintBootPath();
+// CDT-904 AC2: the markup ships no collection reading, so the boot paints the
+// in-flight state into every region the first read answers. Without this the
+// operator reads the markup's calm empty words as the journal's answer.
+renderInbox(runs);
+renderDecision(runs);
+renderRailStatus();
+renderSummary(runs);
+paintRunsModes(runs);
 bootRead.then(() => openFromURL());
+const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.now{display:flex;align-items:center;gap:8px;height:34px;padding:0 20px;background:var(--sunk);border-bottom:1px solid var(--line);color:var(--t2);font-size:12px}\n.now a{color:var(--t1);text-decoration:none;border-bottom:1px solid var(--line2)}\n.kv{display:grid;grid-template-columns:104px 1fr;row-gap:9px;margin:0 0 18px;font-size:12.5px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"needs\" data-k=\"needs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>2</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><h1>Needs you</h1><span class=\"t3\">2 open halts</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"needs you\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"now\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> Now: 2 running · 1 suspended · 4 done today<a href=\"/runs?view=list\">Open Runs</a></div>\n<div class=\"body\"><div class=\"inbox\">\n<div class=\"it sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-854</span><span>2h 12m</span></div><div class=\"b1\">A halted run writes its own operator ruling and ships</div><div class=\"c\">Halted at plan-approve · BC1</div></div></div>\n<div class=\"it\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-855</span><span>2h 01m</span></div><div class=\"b1\">A queued driver correction never reaches the run</div><div class=\"c\">Stopped by you · superseded by CDT-855-r2</div></div></div>\n</div><div style=\"flex:1;padding:24px 32px;overflow:hidden\"><div class=\"t2\" style=\"font-size:12px\">CDT-854 · grok · tier-default · orchestrate · stint 2 · phase plan</div>\n<div style=\"font-size:18px;font-weight:600;margin:6px 0 16px\">The plan gate has no consensus. Answer it, resume it, or stop it?</div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt reason</div><div><span class=\"mono\">workflow_halt</span> · gate plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div></div>\n<div style=\"display:flex;gap:10px;margin-bottom:20px\"><div class=\"opt on\"><b>Answer the gate</b><p>Record your ruling as a decision-card, then resume the same session from its last step.</p><i>Recommended</i></div><div class=\"opt\"><b>Resume</b><p>Take over the same session with no ruling recorded.</p><i>The host has a resume route</i></div><div class=\"opt\"><b>Stop</b><p>Stop the run. Nothing resumes later.</p><i>Final</i></div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:12px;line-height:1.5\">The last autopilot card of ticket CDT-854 is a halt: <span class=\"mono\">bc=BC1 gate=plan-approve</span>. Rationale: TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<div class=\"log\" style=\"margin-bottom:16px\"><span class=\"t3\">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class=\"t3\">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class=\"t3\">21:48</span> run_suspended · suspended by the operator · seq 53597<br><span class=\"t3\">21:48</span> side_effect · slot.release · runner CDT-854</div>\n<textarea rows=\"2\" placeholder=\"Write the ruling the run records on its next stint\"></textarea><div class=\"acts\" data-actions=\"halt card\"><span class=\"b p\">Answer</span><span class=\"b\">Resume</span><span class=\"b\">Suspend</span><span class=\"b g\">Stop run</span><a class=\"b g\" href=\"/runs/CDT-854\">Open run</a></div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-list":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — list mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.row{cursor:default}\n.row .ph{width:96px;color:var(--t3);font-size:12px;white-space:nowrap}\n</style></head><body data-mockup=\"runs-list\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<a class=\"row sel\" href=\"/runs/CDT-854\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1 · suspended, slot released · suspended, slot released</span><span class=\"ph\">phase plan</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<a class=\"row\" href=\"/runs/CDT-855\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<a class=\"row\" href=\"/runs/CDT-865\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"ph\">phase implement</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></a>\n<a class=\"row\" href=\"/runs/CDT-855-r2\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<a class=\"row\" href=\"/runs/CDT-850\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job and macOS lane</span><span class=\"m\">Shipped v2.9.54</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></a>\n<a class=\"row\" href=\"/runs/CDT-846\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></a>\n<a class=\"row\" href=\"/runs/CDT-834\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-834</span><span class=\"ti\">Suspend a run: unload the runner and free the slot, then resume later</span><span class=\"m\">Shipped v2.9.56</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">10h</span></a>\n<a class=\"row\" href=\"/runs/devteam-setup-probe\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">probe</span><span class=\"ti\">Setup probe (native runner)</span><span class=\"m\">Completed</span><span class=\"ph\">phase wrap</span><span class=\"chip\">native</span><span class=\"age\">1d</span></a>\n<div style=\"padding:12px 20px;color:var(--t3);font-size:12px\">8 runs · click a row to open the run detail in place · <kbd>↵</kbd> opens the selected row · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-board":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — board mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.card a{color:inherit;text-decoration:none}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px;margin-top:2px}\n.selcard{box-shadow:0 0 0 1px var(--t1) inset}\n</style></head><body data-mockup=\"runs-board\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><span class=\"tab on\">Board</span><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok · urgency order</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"board\" data-region=\"runs-list\" data-view=\"board\">\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></h4>\n<div class=\"card selcard\"><a href=\"/runs/CDT-854\"><div class=\"top\"><span>CDT-854</span><span>grok</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> plan-approve · BC1 · suspended · 2h</div>\n<div class=\"why\">Why it stopped: the plan gate's last card is a halt — TL-IC consensus not reached after the light-tier single rework (2 review rounds), AC2 unproven at 50e6250d. <span class=\"t3\">Answer · Resume · Suspend · Stop</span></div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855\"><div class=\"top\"><span>CDT-855</span><span>grok</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> stopped by you · 2h</div>\n<div class=\"why\">Why it stopped: <span class=\"mono\">operator_halt</span> — stopped by the operator (pid 2022310). Superseded by CDT-855-r2. <span class=\"t3\">Answer · Stop</span></div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-865\"><div class=\"top\"><span>CDT-865</span><span>grok</span></div><div class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> implement · stint 1 · 28m</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855-r2\"><div class=\"top\"><span>CDT-855-r2</span><span>grok</span></div><div class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> ship · stint 1 · 4m</div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-850\"><div class=\"top\"><span>CDT-850</span><span>grok</span></div><div class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in the control-plane job</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.54</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-846\"><div class=\"top\"><span>CDT-846</span><span>grok</span></div><div class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.55</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-834\"><div class=\"top\"><span>CDT-834</span><span>grok</span></div><div class=\"ti\">Suspend a run: unload the runner and free the slot</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.56</div></a></div>\n<div class=\"card\"><a href=\"/runs/devteam-setup-probe\"><div class=\"top\"><span>probe</span><span>native</span></div><div class=\"ti\">Setup probe</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Completed</div></a></div>\n</div>\n<div style=\"position:fixed;left:224px;right:0;bottom:0;padding:10px 20px;background:var(--app);border-top:1px solid var(--line);color:var(--t3);font-size:12px\">8 runs · a card per run · click a card to open the run detail in place · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-timeline":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — timeline mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.axis{display:flex;height:26px;border-bottom:1px solid var(--line);background:var(--sunk);color:var(--t3);font-size:11.5px;position:relative}\n.axis i{position:absolute;top:6px;font-style:normal;transform:translateX(-50%)}\n.lane{display:flex;height:46px;border-bottom:1px solid var(--line);align-items:center;position:relative}\n.lane .who{width:300px;flex:none;display:flex;gap:10px;align-items:center;padding:0 20px}\n.lane .tr{flex:1;position:relative;height:100%}\n.lane .tr u{position:absolute;top:14px;height:20px;display:flex;align-items:center;padding:0 7px;border-radius:5px;background:var(--hover);border:1px solid var(--line2);color:var(--t2);font-size:11.5px;text-decoration:none;white-space:nowrap;overflow:hidden}\n.lane .tr u.cur{background:var(--t1);border-color:var(--t1);color:var(--app)}\n.lane .tr u.susp{background:transparent;border-style:dashed;border-color:var(--line2)}\n.lane.sel{background:var(--hover)}\n</style></head><body data-mockup=\"runs-timeline\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><a class=\"tab\" href=\"/runs?view=board\">Board</a><span class=\"tab on\">Timeline</span></div><span class=\"t3\">All · 12:00 → 00:30 · phases</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\" style=\"flex-direction:column\"><div class=\"axis\" data-region=\"runs-list\" data-view=\"timeline\" style=\"flex:1;display:block;overflow:hidden\"><i style=\"left:300px;margin-left:-300px\"></i><i style=\"left:calc(300px + (100% - 300px) * 0)\">12:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.24)\">15:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.48)\">18:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.72)\">21:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.96)\">00:00</i>\n<div class=\"lane sel\" style=\"margin-top:26px\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-850</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">CI is red since v2.9.53</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:0%;width:2.6%\">plan</u><u style=\"left:2.6%;width:1.4%\">build</u><u style=\"left:4%;width:1.6%\">review</u><u style=\"left:5.6%;width:0%;border-style:dashed\">halt BC7</u><u style=\"left:5.6%;width:0%\">ship</u><u class=\"cur\" style=\"left:5.6%;width:0%\">wrap · v2.9.54</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-834</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Suspend a run: unload the runner and free the slot</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:7.1%;width:3.4%\">plan</u><u style=\"left:10.5%;width:4.2%\">build</u><u style=\"left:14.7%;width:2.6%\">review</u><u style=\"left:17.3%;width:1.4%\">QA</u><u class=\"cur\" style=\"left:18.7%;width:1.2%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-846</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">GET /v1/runs takes 10-21 s, chiefd burns 1.5 cores</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:25.3%;width:3%\">plan</u><u style=\"left:28.3%;width:4%\">build</u><u style=\"left:32.3%;width:2.2%\">review</u><u class=\"cur\" style=\"left:34.5%;width:1.6%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-855</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A queued driver correction never reaches the run</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:52.3%;width:6%\">plan · 4 stints</u><u style=\"left:58.3%;width:11%\">implement</u><u style=\"left:69.3%;width:12%\">review</u><u style=\"left:81.3%;width:9%\">ship · halt BC7</u><u style=\"left:90.3%;width:4.8%;border-style:dashed\">stopped by you 23:53</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-854</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A halted run writes its own operator ruling</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:75.5%;width:2.9%\">plan · halt BC1 21:42</u><u class=\"susp\" style=\"left:78.4%;width:6%\">suspended 21:48 · slot released</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-865</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Chief journey: journeys, navigation model, mockups</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:91.5%;width:2%\">scope</u><u class=\"cur\" style=\"left:93.5%;width:6.5%\">implement · stint 1</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-855-r2</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Corrections reach the run (recovery of CDT-855)</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u class=\"cur\" style=\"left:95.1%;width:4.9%\">ship · gate open</u></div></div>\n<div style=\"position:absolute;left:0;right:0;bottom:0;padding:10px 20px;color:var(--t3);font-size:12px\">7 lanes · one lane per run, one segment per lifecycle phase (CDT-847) · click a lane to open the run detail in place</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-detail-overlay":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run detail overlay (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 9px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.card2{position:fixed;left:50%;top:72px;width:900px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;max-height:760px;overflow:hidden}\n.dark .card2{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.cols{display:grid;grid-template-columns:1fr 320px;gap:22px}\n.grid2{display:grid;grid-template-columns:92px 1fr;row-gap:8px}\n.grid2 div:nth-child(odd){color:var(--t2)}\n.grid2 div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"run-detail-overlay\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket</span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job</span><span class=\"m\">Shipped v2.9.54</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></div>\n</div>\n<div class=\"ov\"></div>\n<div class=\"card2\"><div style=\"display:flex;align-items:center;gap:8px;margin-bottom:8px\"><span class=\"t2\">Runs</span><span class=\"t3\">›</span><span style=\"font-size:15px;font-weight:600\">CDT-854</span><span class=\"t2\">— A halted run writes its own operator ruling and ships</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the overlay and return to the same list, filter, and scroll (Esc)\">✕ Close</span></div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">overview</span><span data-tab=\"output\">output</span><span data-tab=\"stages\">stages</span><span data-tab=\"journal\">journal</span><span data-tab=\"decisions\">decisions</span></div>\n<div class=\"cols\"><div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:14px;line-height:1.5\">TL-IC consensus not reached after the light-tier single rework (2 review rounds). AC2 unproven: the recorded stop fixture shows the boundary <span class=\"mono\">tool_call_update</span> in progress before the cancelled turn end.</p>\n<div class=\"h3\">Session output (last 6 rows)</div>\n<div class=\"log\" style=\"min-height:120px;margin-bottom:14px\"><span class=\"t3\">21:31</span> tool_execution_end edit<br><span class=\"t3\">21:34</span> message: AC2 needs a bounded cancel assertion<br><span class=\"t3\">21:41</span> turn_end<br><span class=\"t3\">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class=\"t3\">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class=\"t3\">21:48</span> run_suspended · suspended by the operator</div>\n<div class=\"h3\">Answer the gate</div><textarea rows=\"2\" placeholder=\"Record the ruling, then resume the same session\"></textarea>\n<div class=\"acts\" data-actions=\"run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span></div>\n<div class=\"t3\" style=\"margin-top:10px;font-size:11.5px\">Close · <kbd>Esc</kbd> · Back → the same list, view mode, filter, and scroll position</div>\n</div><div class=\"grid2\">\n<div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · <span class=\"mono\">slot: released</span></div>\n<div>Halt</div><div><span class=\"mono\">workflow_halt</span> · plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · resume route available</div>\n<div>Model</div><div>tier-default</div>\n<div>Workflow</div><div>orchestrate · stint 2</div>\n<div>Phase</div><div>plan</div>\n<div>Owner</div><div class=\"mono\">node-agent-1315636</div>\n<div>Heartbeat</div><div class=\"mono\">21:48:38Z</div>\n<div>Cap</div><div>86400 s wall-clock</div></div></div></div>\n</div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-ticket-dialog":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run a ticket — dialog (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.dlg{position:fixed;left:50%;top:96px;width:620px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;z-index:2}\n.dark .dlg{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.form{display:grid;grid-template-columns:104px 1fr;gap:10px 12px;align-items:center;margin:14px 0 4px}\n.form label{color:var(--t2);font-size:12px}\n.ch{display:flex;gap:6px;flex-wrap:wrap}\n.pv{background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:Mono,monospace;font-size:12px;color:var(--t1)}\n.msg{display:flex;gap:10px;margin-bottom:14px}\n.bub{max-width:70%;border:1px solid var(--line2);border-radius:10px;padding:8px 12px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n</style></head><body data-mockup=\"run-ticket-dialog\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b p\">Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;padding:22px 32px;overflow:hidden\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">CDT-854 is halted at its plan gate and CDT-855 was stopped by you. Two open halts, <span class=\"mono\">bc=BC1</span> and <span class=\"mono\">operator_halt</span>. <a href=\"/needs\" style=\"color:inherit\">Answer them</a>.</div></div>\n<div class=\"msg\" style=\"justify-content:flex-end\"><div class=\"bub me\">Also start the Timeline stages work.</div></div>\n<div class=\"ov\"></div>\n<div class=\"dlg\"><div style=\"display:flex;align-items:center;gap:8px\"><span style=\"font-size:15px;font-weight:600\">Run a ticket</span><span class=\"t3\">from Chat — the thread stays behind</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Cancel and return to Chat, scroll kept (Esc)\">✕ Cancel</span></div>\n<div class=\"form\"><label>Ticket</label><input class=\"in mono\" value=\"CDT-847\">\n<label>Workflow</label><div class=\"ch\"><span class=\"b\">orchestrate</span><span class=\"b\">kickoff</span><span class=\"b\">epic</span><span class=\"b\">debug</span></div>\n<label>Tier</label><div class=\"ch\"><span class=\"b\">light</span><span class=\"b p\">standard</span><span class=\"b\">full</span></div>\n<label>Host</label><div class=\"ch\"><span class=\"b p\">grok</span><span class=\"b\">claude</span><span class=\"b\">omp</span></div>\n<label>Model</label><div class=\"ch\"><span class=\"b p\">tier-default</span><span class=\"b\">opus</span><span class=\"b\">sonnet</span></div>\n<label>Autopilot</label><div class=\"ch\"><span class=\"b p\">patch</span><span class=\"b\">minor</span><span class=\"b\">off</span></div>\n<label>Premise</label><div class=\"pv\">/orchestrate CDT-847 --tier=standard --autopilot=patch</div></div>\n<div class=\"t3\" style=\"font-size:11.5px;margin:10px 0 2px\">The run starts when capacity is free; otherwise it waits in the queue.</div>\n<div class=\"acts\" data-actions=\"run a ticket\"><span class=\"b p\" data-action=\"run\">Run</span><span class=\"b\" data-action=\"cancel\">Cancel</span></div>\n</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","chat":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Chat — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.thread{flex:1;padding:22px 32px 0;overflow:hidden;display:flex;flex-direction:column}\n.msg{display:flex;gap:10px;margin-bottom:16px}\n.msg.me{justify-content:flex-end}\n.bub{max-width:66%;border:1px solid var(--line2);border-radius:10px;padding:9px 13px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n.bub .meta{color:var(--t3);font-size:11.5px;margin-top:6px}\n.bub.me .meta{color:var(--btn-t);opacity:.7}\n.run{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:1px 8px;font-size:12px;color:var(--t2);text-decoration:none}\n.bub.me .run{border-color:var(--btn-t);color:var(--btn-t)}\n.composer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;align-items:center}\n.ctx{width:300px;flex:none;border-left:1px solid var(--line);padding:16px 18px;overflow:hidden}\n.kv{display:grid;grid-template-columns:88px 1fr;row-gap:8px;font-size:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n</style></head><body data-mockup=\"chat\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">one thread with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b\">Steer a run</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"thread\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854</a> halted at 21:42 — <span class=\"mono\">workflow_halt</span>, gate plan-approve, <span class=\"mono\">bc=BC1</span>. The gate has no consensus after 2 review rounds. It is suspended, so the Slot is free.<div class=\"meta\">21:48 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Leave 854 to me. Why did CDT-855 stop?<div class=\"meta\">21:51</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855</a> — <span class=\"mono\">operator_halt</span> at 23:53: stopped by the operator (pid 2022310), <span class=\"mono\">seq 60206</span>. Its recovery run <a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2</a> is running in phase <span class=\"mono\">ship</span> with the ship gate open (awaiting your answer).<div class=\"meta\">23:54 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Start CDT-847 — the Timeline stages work. Light tier, autopilot patch.<div class=\"meta\">23:56</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">Say <kbd>⌘K</kbd> and I will open the route form with those fields filled in.<div class=\"meta\">23:56</div></div></div>\n<div class=\"composer\"><input class=\"in\" placeholder=\"Tell Chief what to do — Steer lands at a run's next step boundary\"><span class=\"b p\" data-action=\"send\">Send</span></div>\n</div><div class=\"ctx\"><div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">This thread mentions</div>\n<div style=\"display:flex;flex-direction:column;gap:8px;align-items:flex-start\">\n<a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854 · plan-approve</a>\n<a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855 · stopped</a>\n<a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2 · ship</a></div>\n<div class=\"t2\" style=\"font-size:12px;margin:20px 0 10px\">Node</div>\n<div class=\"kv\"><div>Node</div><div>wsl-node</div><div>Hosts</div><div>grok · native</div><div>Slots</div><div>0 in use</div><div>Model</div><div>tier-default</div></div>\n<div class=\"t3\" style=\"margin-top:18px;font-size:11.5px\">Runs has the full list; this panel names only runs in the thread.</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","today":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Today — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.wrap{max-width:820px}\n.counts{display:flex;gap:10px;margin-bottom:6px}\n.count{flex:1;border:1px solid var(--line);border-radius:8px;padding:10px 12px}\n.count b{display:block;font-size:18px;font-weight:600}\n.count span{color:var(--t2);font-size:12px}\n.line{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}\n.line:last-child{border-bottom:0}\n.line .id{width:78px;color:var(--t2);font-variant-numeric:tabular-nums}\n.line .ti{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.tag{border:1px solid var(--line2);border-radius:10px;padding:0 7px;color:var(--t2);font-size:12px}\n</style></head><body data-mockup=\"today\" data-k=\"today\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Today</h1><span class=\"t3\">2026-12-17 · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"today\"><a class=\"b\" href=\"/needs\">Open the halts<em style=\"font-style:normal;margin-left:4px\">2</em></a><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;overflow:hidden\"><div class=\"wrap\" style=\"padding:26px 24px\">\n<div class=\"counts\">\n<div class=\"count\"><b>8</b><span>all runs</span></div>\n<div class=\"count\"><b>2</b><span>open halts</span></div>\n<div class=\"count\"><b>3</b><span>answered today</span></div>\n<div class=\"count\"><b>3</b><span>ships landed</span></div>\n<div class=\"count\"><b>2</b><span>running now</span></div></div>\n<div class=\"sh\">Needs an answer</div><div class=\"box\">\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · BC1 — TL-IC consensus not reached after the light-tier single rework</span><span class=\"tag\">suspended</span><span class=\"t3\">21:42</span></a>\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">operator_halt — stopped by the operator (pid 2022310) · superseded by CDT-855-r2</span><span class=\"tag\">halted</span><span class=\"t3\">23:53</span></a></div>\n<div class=\"sh\">Decisions answered today</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><span class=\"id\">CDT-850</span><span class=\"ti\">ship-choice · approve after <span class=\"mono\">bc=BC7</span> (AC7 CONTRADICTED) — resumed, then shipped</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-855/events\"><span class=\"id\">CDT-855</span><span class=\"ti\">plan-approve · override of the BC5 reroute — iteration cap 25, cap 86400 s</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">18:32</span></a>\n<a class=\"line\" href=\"/runs/CDT-854/events\"><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · halt recorded by the run itself, <span class=\"mono\">bc=BC1</span></span><span class=\"tag\">decided_by auto</span><span class=\"t3\">21:42</span></a></div>\n<div class=\"sh\">Ships that landed</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.54</span><span class=\"ti\">CDT-850 — CI is red since v2.9.53: CDT-840 tests fail in the control-plane job and macOS lane</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-846/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.55</span><span class=\"ti\">CDT-846 — GET /v1/runs took 10-21 s, chiefd burned 1.5 cores</span><span class=\"t3\">16:31</span></a>\n<a class=\"line\" href=\"/runs/CDT-834/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.56</span><span class=\"ti\">CDT-834 — Suspend a run: unload the runner and free the Slot, then resume the same session</span><span class=\"t3\">14:29</span></a></div>\n<div class=\"sh\">Working now</div><div class=\"box\" style=\"padding:12px 14px;color:var(--t2)\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> 2 runs working now: CDT-865 in phase <span class=\"mono\">implement</span>, CDT-855-r2 in phase <span class=\"mono\">ship</span> · <a href=\"/runs?view=timeline\" style=\"color:var(--t1)\">see the day in Timeline</a></div>\n<div class=\"t3\" style=\"margin-top:16px;font-size:11.5px\">Today names ships, decisions, and open halts. The full runs list is on the Runs page.</div>\n</div></div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:18px 16px 12px}\n.ph-h h1{font-size:20px;font-weight:600}\n.card{background:var(--chip);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin:0 16px 10px}\n.card .top{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12px;margin-bottom:6px}\n.card .ti{line-height:1.4;margin-bottom:8px}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px}\n\n\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 calc(6px + env(safe-area-inset-bottom, 0))}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.gap{height:120px}\n</style></head><body data-mockup=\"phone-needs\" data-k=\"needs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Needs you</h1><span class=\"t3\">2</span><span class=\"sp\"></span><span class=\"chip\">wsl-node</span><span class=\"b p\" data-mockup-action=\"ticket\" role=\"button\" aria-label=\"Run a ticket\" title=\"Run a ticket\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg></span></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span>CDT-854</span><span>·</span><span>2h 12m</span><span class=\"sp\"></span><span>suspended</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\">plan-approve · <span class=\"mono\">bc=BC1</span> · no TL-IC consensus after 2 review rounds</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span>CDT-855</span><span>·</span><span>2h 01m</span><span class=\"sp\"></span><span>halted</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\"><span class=\"mono\">operator_halt</span> · stopped by you · superseded by CDT-855-r2</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\" style=\"display:flex;align-items:center;gap:8px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><div style=\"flex:1;font-size:12.5px\">2 running · 1 suspended · 3 ships landed</div><span class=\"t2\" style=\"font-size:12px\">Runs ›</span></div>\n<div class=\"gap\"></div>\n\n<div class=\"rail\"><a class=\"on\" aria-current=\"page\" href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-run-detail":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — run detail — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}\n.ph-h h1{font-size:17px;font-weight:600}\n.sheet{position:fixed;left:0;right:0;top:104px;bottom:74px;background:var(--app);border-top:1px solid var(--line2);box-shadow:0 -12px 40px rgba(10,10,12,.28);padding:12px 16px;overflow:hidden;z-index:2}\n.dark .sheet{box-shadow:0 -12px 40px rgba(0,0,0,.55)}\n.sh-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}\n.tabs{display:flex;gap:2px;overflow:hidden;border-bottom:1px solid var(--line);margin-bottom:12px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 8px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px;white-space:nowrap}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.kv{display:grid;grid-template-columns:84px 1fr;row-gap:8px;font-size:12px;margin-bottom:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:6px}\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 10px;z-index:3}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.dim{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(10,10,12,.28)}\n.dark .dim{background:rgba(0,0,0,.55)}\n</style></head><body data-mockup=\"phone-run-detail\" data-k=\"runs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Runs</h1><span class=\"t3\">list</span><span class=\"sp\"></span><span class=\"chip\">2 need you</span></div>\n<div class=\"grp\" style=\"padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\" data-region=\"runs-list\" data-view=\"list\" style=\"height:48px;padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div style=\"flex:1;min-width:0\"><div style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\"><span class=\"t2\">CDT-854</span>&nbsp; A halted run writes its own operator ruling</div><div class=\"t2\" style=\"font-size:12px\">plan-approve · BC1 · 2h</div></div></div>\n<div class=\"dim\"></div>\n<div class=\"sheet\"><div class=\"sh-h\"><a class=\"b g\" data-back href=\"/runs\">‹ Runs</a><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the panel and return to the same list, filter, and scroll\">✕ Close</span></div>\n<div style=\"font-size:15px;font-weight:600;margin-bottom:2px\">CDT-854</div>\n<div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">A halted run writes its own operator ruling and ships</div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">overview</span><span data-tab=\"output\">output</span><span data-tab=\"stages\">stages</span><span data-tab=\"journal\">journal</span><span data-tab=\"decisions\">decisions</span></div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt</div><div><span class=\"mono\">workflow_halt</span> · plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · resume route available</div>\n<div>Workflow</div><div>orchestrate · tier-default · stint 2</div>\n<div>Phase</div><div>plan · node-agent-1315636</div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"font-size:12px;line-height:1.5;margin-bottom:10px\">TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<textarea rows=\"2\" placeholder=\"Record the ruling\"></textarea>\n<div class=\"acts\" data-actions=\"phone run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span><span class=\"b g\" data-action=\"stop\">Stop</span></div>\n<div class=\"t3\" style=\"margin-top:10px;font-size:11px\">Close · Back → the same list, filter, and scroll</div></div>\n<div class=\"rail\"><a href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a class=\"on\" aria-current=\"page\" href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n"};
+/* CDT-904: approved journey templates are the visible application. The legacy
+ * DOM stays connected for its routes, API reads, and action handlers. */
+(() => {
+  "use strict";
+
+  const templates = (window.__conf && window.__conf.fixture
+    && window.__conf.fixture.mockup_screens) || MOCKUP_TEMPLATES;
+  const mockupStatic = !!(window.__conf && window.__conf.fixture
+    && window.__conf.fixture.mockup_static);
+  boardFilter = "all";
+  const body = document.body;
+  const root = body;
+  const legacyRoots = Array.from(body.children).filter((child) => child.tagName !== "SCRIPT");
+  for (const node of legacyRoots) {
+    node.__cdt904Legacy = true;
+    node.hidden = true;
+    node.style.display = "none";
+    node.setAttribute("aria-hidden", "true");
+  }
+  let currentMockup = "";
+  const isLegacy = (node) => {
+    for (let at = node; at && at !== body; at = at.parentNode) {
+      if (at.__cdt904Legacy) return true;
+    }
+    return false;
+  };
+  const visibleNodes = (selector, scope) => Array.from((scope || body).querySelectorAll(selector))
+    .filter((node) => !isLegacy(node));
+
+  let queued = false;
+  let signature = "";
+  let rendering = false;
+
+  const viewForPath = (path) => {
+    if (path === "/chat") return "chat";
+    if (path === "/today") return "summary";
+    if (path === "/runs" || path.startsWith("/runs/")) return "runs";
+    return "triage";
+  };
+  const phone = () => document.body.dataset.screen === "mobile"
+    || window.matchMedia("(max-width: 640px)").matches;
+  const rows = () => Array.isArray(runs) ? runs : [];
+  const needsRows = () => rows().filter((r) => waitsOnOperator(r));
+  const visibleRows = () => runsRows(rows());
+  const snapshotRows = () => visibleRows();
+  const runByID = (id) => rows().find((r) => r.run_id === id) || null;
+  const selected = () => runByID(selectedRun) || detailRun
+    || runByID(selectedDecision) || needsRows()[0] || visibleRows()[0] || rows()[0] || null;
+  const clock = () => (window.__live && window.__live.provenance
+    && window.__live.provenance.clock) || (window.__conf && window.__conf.live
+    && window.__conf.live.provenance && window.__conf.live.provenance.clock) || "";
+  const day = () => clock() ? clock().slice(0, 10) : digestDayStamp(new Date());
+  const host = () => chiefdHostname || "wsl-node";
+  const text = (node, value) => { if (node) node.textContent = value == null ? "" : String(value); };
+  const one = (selector, scope = root) => visibleNodes(selector, scope)[0] || null;
+  const all = (selector, scope = root) => visibleNodes(selector, scope);
+  const scrollPositions = new Map();
+  const scrollSelectors = [".inbox", ".thread", ".list", ".board", ".wrap", ".sheet", ".card2"];
+  const captureScroll = () => {
+    if (!currentMockup) return;
+    for (const selector of scrollSelectors) {
+      const values = all(selector).map((node) => node.scrollTop);
+      if (values.length) scrollPositions.set(`${currentMockup}:${selector}`, values);
+    }
+  };
+  const restoreScroll = (screen) => {
+    for (const selector of scrollSelectors) {
+      const values = scrollPositions.get(`${screen}:${selector}`);
+      if (!values) continue;
+      all(selector).forEach((node, index) => {
+        if (index < values.length) node.scrollTop = values[index];
+      });
+    }
+  };
+  const remove = (node) => { if (node && node.parentNode) node.parentNode.removeChild(node); };
+  const clear = (node) => { if (node) node.replaceChildren(); };
+  const clone = (node) => node ? node.cloneNode(true) : null;
+  const icon = (r) => {
+    const node = stateIconNode(r);
+    return node ? document.importNode(node, true) : null;
+  };
+  const replaceIcon = (node, r) => {
+    swapIcon(node, icon(r));
+  };
+  const action = (node, name, value) => {
+    if (!node) return;
+    node.setAttribute("data-mockup-action", name);
+    if (value !== undefined) node.setAttribute("data-mockup-value", value);
+    node.setAttribute("role", "button");
+    node.tabIndex = 0;
+  };
+  const runAction = (node, r) => {
+    if (!node || !r) return;
+    node.setAttribute("data-mockup-run", r.run_id);
+    if (node.tagName === "A") node.href = runHref(r.run_id);
+  };
+  const quiet = (hostNode, message) => {
+    clear(hostNode);
+    if (message) hostNode.appendChild(el("p", "t3", message));
+  };
+  const copyChildren = (from, to) => {
+    if (!from || !to) return;
+    clear(to);
+    for (const child of Array.from(from.childNodes)) to.appendChild(clone(child));
+    to.removeAttribute("hidden");
+  };
+  const boundOutputRows = (log) => {
+    if (!log) return;
+    if (!log.children.length && log.textContent.includes("\n")) {
+      const lines = log.textContent.split("\n");
+      clear(log);
+      for (const line of lines) log.appendChild(el("div", "line", line));
+    }
+    log.style.overflowWrap = "normal";
+    for (const row of Array.from(log.children)) {
+      row.style.display = "block";
+      row.style.whiteSpace = "nowrap";
+      row.style.overflow = "hidden";
+      row.style.textOverflow = "ellipsis";
+      row.style.minWidth = "0";
+    }
+  };
+  const fact = (list, label, value) => {
+    if (value === "" || value == null) return;
+    list.appendChild(el("div", "", label));
+    list.appendChild(el("div", "", String(value)));
+  };
+  const runFacts = (r) => {
+    const out = [];
+    if (!r) return out;
+    out.push(["State", haltFactState(r)]);
+    if (r.halt) {
+      out.push(["Halt", factLine([r.halt.reason, r.halt.gate, r.halt.seq ? `seq ${r.halt.seq}` : ""])]);
+      out.push(["Blocking", factLine([r.halt.blocking_condition,
+        r.halt.retry_budget > 0 ? `retry ${r.halt.retry_remaining} of ${r.halt.retry_budget}` : ""])]);
+    }
+    out.push(["Host", factLine([hostWord(r.host, "title"), r.runner_type || r.host_type || "",
+      allowedActionsFor(r).some((action) => action.verb === "resume") ? "resume route available" : ""])]);
+    out.push(["Model", r.model || r.tier || ""]);
+    out.push(["Workflow", factLine([r.workflow, `stint ${stintNumber(r)}`])]);
+    out.push(["Phase", phaseCell(r, false)]);
+    out.push(["Owner", r.owner || r.runner || ""]);
+    out.push(["Heartbeat", heartbeatClock(r.last_heartbeat_ts) || ""]);
+    out.push(["Cap", r.wall_clock ? `${r.wall_clock} s wall-clock` : ""]);
+    return out;
+  };
+  const fillFacts = (list, r) => {
+    clear(list);
+    for (const [label, value] of runFacts(r)) fact(list, label, value);
+  };
+  const fillRunRow = (row, r, selectedRow = false) => {
+    runAction(row, r);
+    row.classList.toggle("sel", selectedRow);
+    replaceIcon(row, r);
+    const id = one(".id", row);
+    if (id) { text(id, runKey(r)); id.title = runKey(r); }
+    const title = one(".ti", row); if (title) {
+      text(title, runHeadingFull(r) || runKey(r));
+      title.title = runHeadingFull(r);
+    }
+    const meta = one(".m", row); if (meta) text(meta, runRowReason(r) || "\u00a0");
+    const phase = one(".ph", row); if (phase) text(phase, phaseCell(r) || "\u00a0");
+    const chip = one(".chip", row);
+    if (chip) {
+      const host = hostWord(r.host, "title");
+      text(chip, host || "\u00a0");
+      chip.style.borderColor = host ? "" : "transparent";
+      chip.style.background = host ? "" : "transparent";
+    }
+    const age = one(".age", row); if (age) text(age, fmtAgeShort(runAgeReadTS(r)) || "\u00a0");
+    return row;
+  };
+  const appendCardActions = (why, r) => {
+    if (!why || runGroupKey(r) !== "needs-you") return;
+    const verbs = cardActionVerbs(r);
+    if (verbs.length) why.appendChild(document.createTextNode(" "));
+    verbs.forEach((verb, index) => {
+      const choice = CHOICES.find((item) => item.verb === verb);
+      const link = el("a", "t3", (choice && choice.label) || verb);
+      link.href = runHref(r.run_id);
+      action(link, "action", verb);
+      why.appendChild(link);
+      if (index < verbs.length - 1) why.appendChild(document.createTextNode(" · "));
+    });
+  };
+  const fillCard = (card, r, selectedCard = false) => {
+    runAction(card, r);
+    const link = one("a", card); if (link) runAction(link, r);
+    card.classList.toggle("selcard", selectedCard);
+    const top = all(".top span", card);
+    if (top[0]) text(top[0], runKey(r));
+    if (top[1]) text(top[1], hostWord(r.host, "title"));
+    const title = one(".ti", card); if (title) {
+      text(title, runSubject(r) || runKey(r)); title.title = runHeadingFull(r);
+    }
+    const bot = one(".bot", card);
+    if (bot) {
+      replaceIcon(bot, r);
+      const old = Array.from(bot.childNodes).filter((n) => n.nodeType === 3);
+      for (const n of old) n.remove();
+      bot.appendChild(document.createTextNode(` ${boardCardStatus(r)}`));
+    }
+    const why = one(".why", card);
+    if (why) {
+      clear(why);
+      const reason = runRowReason(r);
+      why.appendChild(document.createTextNode(`Why it stopped: ${reason}`));
+      why.title = reason;
+      appendCardActions(why, r);
+    }
+    return card;
+  };
+  const fillShell = (name) => {
+    const isPhone = name.startsWith("phone-");
+    const currentView = body.dataset.view || viewForPath(location.pathname);
+    const source = snapshotRows();
+    const needs = source.filter((r) => runGroupKey(r) === "needs-you").length;
+    const active = ticketRows(source).filter((r) => isActiveRow(r)).length;
+    for (const link of all("aside nav a[data-k]")) {
+      const count = one("em", link);
+      if (count) text(count, link.dataset.k === "needs" ? needs
+        : link.dataset.k === "runs" ? active : "");
+      const currentKey = { triage: "needs", runs: "runs", chat: "chat", summary: "today" }[currentView];
+      if (link.dataset.k === currentKey) {
+        link.classList.add("on"); link.setAttribute("aria-current", "page");
+      } else { link.classList.remove("on"); link.removeAttribute("aria-current"); }
+    }
+    const currentKey = { triage: "needs", runs: "runs", chat: "chat", summary: "today" }[currentView];
+    for (const link of all(".rail a[href]")) {
+      const key = { "/needs": "needs", "/runs": "runs", "/chat": "chat", "/today": "today" }[link.getAttribute("href")];
+      if (key === currentKey) { link.classList.add("on"); link.setAttribute("aria-current", "page"); }
+      else { link.classList.remove("on"); link.removeAttribute("aria-current"); }
+    }
+    for (const link of all(".modes a[href*='view=']")) {
+      const mode = new URL(link.href, location.origin).searchParams.get("view");
+      if (mode) action(link, "mode", mode);
+    }
+    for (const link of all("a[href^='/runs?view=']")) {
+      const mode = new URL(link.href, location.origin).searchParams.get("view");
+      if (mode) action(link, "mode", mode);
+    }
+    for (const node of all("main > header [data-back]")) action(node, "back");
+    for (const node of all(".card2 [data-back], .sheet [data-back]")) action(node, "close-detail");
+    for (const node of all(".fab")) action(node, "ticket");
+    const railToggle = one("aside .foot svg"); if (railToggle) action(railToggle, "rail-toggle");
+    for (const node of all("main > header .acts a[href='/needs'] em")) text(node, String(needs));
+    const version = one("aside .ws i");
+    const versionText = servedPluginVersion ? `v${servedPluginVersion}` : "";
+    if (version) { text(version, versionText); version.hidden = !versionText; }
+    const foot = one("aside .foot");
+    if (foot) {
+      foot.title = host();
+      for (const node of Array.from(foot.childNodes)) {
+        if (node.nodeType === 3 && node.textContent.trim()) node.textContent = host();
+      }
+    }
+    if (name === "runs-timeline") ensureTimelineWindowControl(one("main > header"));
+    const headerCount = one("main > header > .t3");
+    if (headerCount && name === "needs") text(headerCount, `${needs} open halts`);
+    // U1: the Runs header counts the same ticket-folded set as Today's tile
+    // (T3's one-row-per-ticket rule), so the two counts never disagree.
+    if (headerCount && name.startsWith("runs")) text(headerCount, `All · ${ticketRows(source).length} runs`);
+    if (isPhone) {
+      const title = one(".ph-h h1");
+      const titles = { triage: "Needs you", runs: "Runs", chat: "Chat", summary: "Today" };
+      text(title, titles[currentView] || "Chief");
+      const count = one(".ph-h .t3"); if (count) text(count, currentView === "triage" ? String(needs) : currentView === "runs" ? "list" : "");
+      const chip = one(".ph-h .chip");
+      if (chip) {
+        text(chip, host());
+        chip.hidden = !chiefdHostname;
+      }
+      if (name === "phone-run-detail" && !one(".ph-h [data-mockup-action='ticket']")) {
+        const phoneDoc = new DOMParser().parseFromString(templates["phone-needs"], "text/html");
+        const ticketTemplate = phoneDoc.body.querySelector(".ph-h [data-mockup-action='ticket']");
+        const phoneHead = one(".ph-h");
+        if (ticketTemplate && phoneHead) phoneHead.appendChild(document.importNode(ticketTemplate, true));
+      }
+      const ticketButton = one(".ph-h [data-mockup-action='ticket']");
+      if (ticketButton) {
+        ticketButton.setAttribute("aria-label", "Run a ticket");
+        action(ticketButton, "ticket");
+      }
+    }
+    for (const node of all("main > header .acts .b.p")) {
+      if (/Run a ticket/.test(node.textContent)) action(node, "ticket");
+    }
+    for (const node of all("[data-action]")) action(node, node.dataset.action, node.dataset.action);
+    for (const link of all("a[href^='/runs/']")) {
+      const match = link.getAttribute("href").match(/^\/runs\/([^/]+)/);
+      if (match) link.setAttribute("data-mockup-run", match[1]);
+    }
+  };
+  const mount = (name, preserve = false) => {
+    if (name === "run-detail-overlay" && !preserve) {
+      mount("runs-list", preserve);
+      const doc = new DOMParser().parseFromString(templates[name], "text/html");
+      const nodes = Array.from(doc.body.querySelectorAll(".body > .ov, .body > .card2"));
+      const host = one("main > .body");
+      for (const node of nodes) host.appendChild(document.importNode(node, true));
+      currentMockup = name;
+      all("[id]").forEach((n) => n.removeAttribute("id"));
+      if (!preserve) fillShell(name);
+      return;
+    }
+    for (const child of Array.from(body.children)) {
+      if (child.tagName !== "SCRIPT" && !isLegacy(child)) remove(child);
+    }
+    const doc = new DOMParser().parseFromString(templates[name], "text/html");
+    const nodes = Array.from(doc.body.children).filter((n) => n.tagName !== "SCRIPT");
+    const firstLegacy = legacyRoots.find((node) => node.parentNode === body);
+    for (const node of nodes) body.insertBefore(document.importNode(node, true), firstLegacy || null);
+    currentMockup = name;
+    all("[id]").forEach((n) => n.removeAttribute("id"));
+    if (!preserve) fillShell(name);
+  };
+
+  const fillNeeds = () => {
+    mount("needs");
+    const inbox = one(".inbox");
+    const rowTemplate = one(".it", inbox);
+    all(".it", inbox).forEach(remove);
+    const list = snapshotRows().filter((r) => runGroupKey(r) === "needs-you");
+    if (pageRead.runs === READ_FLIGHT) quiet(inbox, "Loading…");
+    else if (pageRead.runs === READ_FAILED) quiet(inbox, "Could not load.");
+    else if (!list.length) quiet(inbox, "Nothing needs you.");
+    else {
+      for (const r of list) {
+        const row = clone(rowTemplate);
+        row.classList.toggle("sel", r.run_id === selectedDecision);
+        fillRunRow(row, r, r.run_id === selectedDecision);
+        row.removeAttribute("href");
+        row.setAttribute("data-mockup-run", r.run_id);
+        const a = all(".a span", row);
+        if (a[0]) text(a[0], runKey(r));
+        if (a[1]) text(a[1], fmtAgeShort(r.last_heartbeat_ts));
+        const title = one(".b1", row); if (title) { text(title, runHeadingFull(r)); title.title = runHeadingFull(r); }
+        const meta = one(".c", row); if (meta) text(meta, runRowReason(r) || canonicalStateWord(r));
+        inbox.appendChild(row);
+      }
+    }
+    const now = one(".now");
+    if (now) {
+      const summary = Array.from(now.childNodes).find((node) => node.nodeType === 3
+        && node.textContent.includes("Now:"));
+      if (summary) summary.textContent = ` ${needsNowLine(snapshotRows())}`;
+      else text(one("span", now), needsNowLine(snapshotRows()));
+      const link = one("a", now); if (link) text(link, "Open Runs");
+    }
+    const pane = all(".body > div", root).find((n) => !n.classList.contains("inbox"));
+    if (!pane) return;
+    if (pageRead.runs !== READ_SERVED) {
+      quiet(pane, pageRead.runs === READ_FLIGHT ? "Loading…" : "Could not load.");
+      return;
+    }
+    const r = list.find((x) => x.run_id === selectedDecision) || list[0] || null;
+    if (!r) {
+      quiet(pane, DECISION_EMPTY);
+      return;
+    }
+    let refusal = one(".mockup-refusal", pane);
+    if (!refusal) {
+      refusal = el("p", "t3 mockup-refusal");
+      refusal.setAttribute("role", "status");
+      pane.insertBefore(refusal, one(".h3", pane) || null);
+    }
+    text(refusal, $("decision-refusal") ? $("decision-refusal").textContent : "");
+    refusal.hidden = !refusal.textContent;
+    text(one(":scope > div.t2", pane) || one(".t2", pane), factLine([
+      runKey(r), hostWord(r.host, "title"), r.tier || "tier-default", r.workflow || "",
+      `stint ${stintNumber(r)}`, phaseCell(r),
+    ]));
+    text(one("div[style*='font-size:18px']", pane), decisionQuestion(r));
+    const facts = one(".kv", pane);
+    if ($("decision-facts") && $("decision-facts").children.length) {
+      copyChildren($("decision-facts"), facts);
+    } else {
+      clear(facts);
+      for (const [label, value] of runFacts(r).slice(0, 3)) fact(facts, label, value);
+    }
+    const choices = one("div[style*='display:flex;gap:10px']", pane);
+    const choiceTemplates = all(".opt", choices);
+    const choiceData = decisionChoices(r).slice(0, 3);
+    choiceTemplates.forEach(remove);
+    for (const c of choiceData) {
+      const card = clone(choiceTemplates[choiceData.indexOf(c)] || choiceTemplates[0]);
+      if (!card) continue;
+      card.dataset.verb = c.verb;
+      action(card, "decision-choice", c.verb);
+      const allowed = choiceAllowed(r, c.verb);
+      card.disabled = !allowed;
+      if (!allowed) {
+        card.setAttribute("aria-disabled", "true");
+        card.title = `${c.verb} is not valid for a ${runStateKey(r)} run`;
+      }
+      card.classList.toggle("on", decisionChosenVerb(r) === c.verb);
+      text(one("b", card), c.label);
+      text(one("p", card), choiceEffect(r, c));
+      text(one("i", card), choiceTag(r, c, choiceAllowed(r, c.verb), recommendedVerb(r) === c.verb));
+      choices.appendChild(card);
+    }
+    text(one(".h3", pane), "Why it stopped");
+    const why = one("p.t2", pane); text(why, decisionWhy(r)); why.title = decisionWhy(r);
+    const log = one(".log", pane);
+    const legacyOutput = $("decision-output");
+    if (legacyOutput && legacyOutput.children.length && !legacyOutput.hidden) {
+      copyChildren(legacyOutput, log);
+    } else {
+      clear(log);
+      if (log) log.hidden = true;
+    }
+    const standDown = answerGateStandsDown(r);
+    const ta = one("textarea", pane);
+    if (ta && $("decision-steer-text")) {
+      ta.placeholder = $("decision-steer-text").placeholder;
+      ta.value = $("decision-steer-text").value;
+      ta.hidden = standDown || $("decision-steer-text").hidden;
+    }
+    const acts = one(".acts", pane);
+    if (acts) {
+      acts.hidden = standDown;
+      const labels = ["Answer", "Resume", "Suspend", "Stop run", "Open run"];
+      const verbs = ["answer", "resume", "suspend", "stop", "open"];
+      all(".b", acts).forEach((node, i) => {
+        text(node, labels[i] || node.textContent);
+        action(node, verbs[i] || "action", verbs[i] || "");
+      });
+    }
+  };
+
+  const fillList = () => {
+    const list = one(".list");
+    if (!list) return;
+    const groups = all(".grp", list);
+    const rowTemplates = groups.map((group) => {
+      let node = group.nextElementSibling;
+      while (node && !node.classList.contains("row")) node = node.nextElementSibling;
+      return node;
+    });
+    const footer = Array.from(list.children).find((n) => !n.classList.contains("grp") && !n.classList.contains("row"));
+    groups.forEach(remove); all(".row", list).forEach(remove);
+    if (footer) footer.style.display = "none";
+    if (pageRead.runs === READ_FLIGHT) { quiet(list, "Loading…"); return; }
+    if (pageRead.runs === READ_FAILED) { quiet(list, "Could not load."); return; }
+    const visible = visibleRows();
+    if (!visible.length) { quiet(list, "Nothing has run yet."); return; }
+    const sets = [
+      visible.filter((r) => runGroupKey(r) === "needs-you"),
+      visible.filter((r) => runGroupKey(r) === "running"),
+      visible.filter((r) => runGroupKey(r) === "suspended"),
+      visible.filter((r) => runGroupKey(r) === "done"),
+    ];
+    list.style.overflowY = "auto";
+    for (let gi = 0; gi < sets.length; gi += 1) {
+      if (!sets[gi].length) continue;
+      const templateIndex = gi === 2 ? 1 : gi === 3 ? 2 : gi;
+      const group = clone(groups[templateIndex] || groups[0]);
+      if (!group) continue;
+      if (gi === 2) {
+        replaceIcon(group, { state: "suspended", needs_operator: false });
+        setBandWord(group, "Suspended");
+      }
+      text(one(".n", group), String(sets[gi].length));
+      if (footer) list.insertBefore(group, footer); else list.appendChild(group);
+      const template = rowTemplates[templateIndex] || rowTemplates[0];
+      for (const r of sets[gi]) {
+        const row = clone(template);
+        fillRunRow(row, r, r.run_id === boardPick || r.run_id === selectedRun);
+        if (footer) list.insertBefore(row, footer); else list.appendChild(row);
+      }
+    }
+    if (footer) {
+      footer.style.display = "";
+      if ($("runs-foot") && $("runs-foot").children.length) copyChildren($("runs-foot"), footer);
+      else text(footer, `${visible.length} runs · click a row to open the run detail in place · ↵ opens the selected row · ⌘K runs a ticket`);
+    }
+  };
+
+  const fillBoard = () => {
+    mount("runs-board");
+    const board = one(".board");
+    let columns = all(".col", board);
+    let templatesByColumn = columns.map((c) => one(".card", c));
+    const visible = visibleRows();
+    board.style.overflowY = "auto";
+    const sets = [
+      visible.filter((r) => runGroupKey(r) === "needs-you"),
+      visible.filter((r) => runGroupKey(r) === "running"),
+      visible.filter((r) => runGroupKey(r) === "suspended"),
+      visible.filter((r) => runGroupKey(r) === "done"),
+    ];
+    if (columns.length === 3) {
+      const suspended = clone(columns[1]);
+      const head = suspended && one("h4", suspended);
+      if (head) {
+        replaceIcon(head, { state: "suspended", needs_operator: false });
+        setBandWord(head, "Suspended");
+      }
+      if (suspended) {
+        board.insertBefore(suspended, columns[2]);
+        columns = all(".col", board);
+        templatesByColumn = columns.map((c) => one(".card", c));
+      }
+    }
+    columns.forEach((col, i) => {
+      all(".card", col).forEach(remove);
+      text(one(".n", col), String(sets[i].length));
+      if (!sets[i].length) col.appendChild(el("p", "t3", i === 3 ? "No run has finished." : "No run in this band."));
+      for (const r of sets[i]) {
+        const card = clone(templatesByColumn[i] || templatesByColumn[0]);
+        if (card) { fillCard(card, r, r.run_id === boardPick || r.run_id === selectedRun); col.appendChild(card); }
+      }
+    });
+    const foot = Array.from(board.children).find((n) => n.style && n.style.position === "fixed");
+    if (foot && board.scrollHeight > board.clientHeight + 1) {
+      foot.style.position = "static";
+      foot.style.flex = "0 0 100%";
+      board.style.flexWrap = "wrap";
+    }
+    if (foot) text(foot, `${visible.length} runs · a card per run · click a card to open the run detail in place · ⌘K runs a ticket`);
+    if (pageRead.runs === READ_FLIGHT) quiet(board, "Loading…");
+    else if (pageRead.runs === READ_FAILED) quiet(board, "Could not load.");
+  };
+
+  const fillTimeline = () => {
+    mount("runs-timeline");
+    const axis = one(".axis");
+    const laneTemplates = all(".lane", axis);
+    const foot = Array.from(axis.children).find((n) => n.style && n.style.position === "absolute"
+      && (n.style.bottom === "0" || n.style.bottom === "0px"));
+    laneTemplates.forEach(remove);
+    const visible = visibleRows();
+    if (pageRead.runs === READ_FLIGHT) { quiet(axis, "Loading…"); return; }
+    if (pageRead.runs === READ_FAILED) { quiet(axis, "Could not load."); return; }
+    if (!visible.length) { quiet(axis, "Nothing has run yet."); return; }
+    axis.style.overflowY = "auto";
+    const now = Date.now();
+    const allReading = visible.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
+    const win = timelineWindow(allReading.map((x) => timelineStartEnd(x.r, x.evs, now)), now, timelineWindowChoice);
+    const reading = timelineOutcomeMode()
+      ? allReading.filter((x) => timelineOverlapsWindow(x.r, x.evs, win, now)) : allReading;
+    if (!reading.length) { quiet(axis, "No runs overlap this window."); return; }
+    axis.dataset.windowChoice = timelineWindowChoice;
+    axis.dataset.windowStart = String(win.start);
+    axis.dataset.windowEnd = String(win.end);
+    all("i", axis).forEach(remove);
+    for (const tickData of timelineTicks(win)) {
+      const tick = el("i", "", timelineMoment(tickData.at, tickData.withDay));
+      tick.style.left = `calc(300px + (100% - 300px) * ${tickData.pct / 100})`;
+      tick.style.transform = tickData.pct === 0 ? "none"
+        : tickData.pct >= 90 ? "translateX(-100%)" : "translateX(-50%)";
+      axis.appendChild(tick);
+    }
+    const headerCount = one("main > header > .t3");
+    if (headerCount) text(headerCount, `All · ${ticketRows(rows()).length} runs · ${timelineMoment(win.start, true)} → ${timelineMoment(win.end, true)} · ${timelineOutcomeMode() ? "outcomes" : "phases"}`);
+    reading.forEach(({ r, evs }, i) => {
+      const lane = clone(laneTemplates[i % laneTemplates.length]);
+      if (!lane) return;
+      lane.style.marginTop = i === 0 ? "26px" : "0";
+      runAction(lane, r);
+      lane.classList.toggle("sel", r.run_id === boardPick || r.run_id === selectedRun);
+      const who = one(".who", lane);
+      if (who) {
+        replaceIcon(who, r);
+        const spans = all("span", who);
+        if (spans[0]) {
+          text(spans[0], runKey(r)); spans[0].title = runKey(r);
+        }
+        if (spans[1]) { text(spans[1], runSubject(r)); spans[1].title = runHeadingFull(r); }
+        if (timelineOutcomeMode() && spans[0]) {
+          const keyLength = runKey(r).length;
+          const keyWidth = keyLength <= 10 ? 64 : keyLength <= 12 ? 88 : 120;
+          spans[0].style.setProperty("width", `${keyWidth}px`, "important");
+        }
+      }
+      const track = one(".tr", lane);
+      if (track) {
+        clear(track);
+        const span = timelineVisibleSpan(r, evs, win, now);
+        const bar = timelineBar(r, evs, win, now, span);
+        if (bar && !span.outside && timelineOutcomeMode()) {
+          timelinePaintOutcomeBar(track, r, bar, span);
+        } else if (bar && !span.outside) {
+          const segs = timelinePhases(r, evs, span, now);
+          for (const seg of segs) {
+            const at = timelineSegPct(seg, span);
+            if (at.width <= 0) continue;
+            const node = el("u", seg.current ? "cur" : "", seg.word);
+            node.dataset.phase = seg.word;
+            node.style.left = `${bar.left + (at.left * bar.width) / 100}%`;
+            // The open phase ends at now (the track's right edge): anchor it
+            // on the right so rounding never paints past the plot's edge.
+            if (seg.open) {
+              node.style.right = "0";
+            } else {
+              node.style.width = `${(at.width * bar.width) / 100}%`;
+              node.style.right = "auto";
+            }
+            node.title = timelineSegTitle(seg);
+            track.appendChild(node);
+          }
+        }
+      }
+      if (foot) axis.insertBefore(lane, foot); else axis.appendChild(lane);
+    });
+    if (foot) {
+      const lastLane = all(".lane", axis).slice(-1)[0];
+      const axisRect = axis.getBoundingClientRect();
+      const footHeight = foot.getBoundingClientRect().height || 40;
+      if (axis.scrollHeight > axis.clientHeight + 1
+        || (lastLane && lastLane.getBoundingClientRect().bottom > axisRect.bottom - footHeight))
+        foot.style.position = "static";
+    }
+    if (!timelineOutcomeMode()) for (const track of all(".tr", axis)) {
+      const tr = track.getBoundingClientRect();
+      for (const node of all("u", track)) {
+        let rect = node.getBoundingClientRect();
+        if (rect.left >= tr.left - 0.5 && rect.right <= tr.right + 0.5) continue;
+        node.style.padding = "0";
+        rect = node.getBoundingClientRect();
+        if (rect.left >= tr.left - 0.5 && rect.right <= tr.right + 0.5) continue;
+        const left = Math.max(tr.left, Math.min(rect.left, tr.right - 2));
+        const open = Number.isFinite(parseFloat(node.style.right))
+          && parseFloat(node.style.right) === 0;
+        node.style.left = `${left - tr.left}px`;
+        node.style.right = open ? "0" : "auto";
+        node.style.width = "0px";
+      }
+    }
+    if (timelineOutcomeMode()) timelinePlaceOutcomeLabels(axis);
+    else timelinePlaceWords(axis);
+    if (foot) text(foot, timelineOutcomeMode()
+      ? `${reading.length} lanes · one outcome bar per run · click a lane to open the run detail in place`
+      : `${visible.length} lanes · one lane per run, one segment per lifecycle phase · click a lane to open the run detail in place`);
+  };
+
+  const makeChatMessage = (messageTemplates, templateIndex, r, mine, words, meta, opts = {}) => {
+    const msg = clone(messageTemplates[templateIndex % messageTemplates.length]);
+    if (!msg) return null;
+    msg.classList.toggle("me", mine);
+    const bub = one(".bub", msg);
+    if (!bub) return msg;
+    clear(bub);
+    const runList = !mine ? (Array.isArray(r) ? r.filter(Boolean) : (r ? [r] : [])) : [];
+    if (runList.length) {
+      if (opts.prefix) bub.appendChild(document.createTextNode(opts.prefix));
+      runList.forEach((run, index) => {
+        if (index) bub.appendChild(document.createTextNode(opts.sep || " · "));
+        const chip = el("a", "run");
+        chip.href = runHref(run.run_id); chip.setAttribute("data-mockup-run", run.run_id);
+        const glyph = icon(run); if (glyph) chip.appendChild(glyph);
+        chip.appendChild(document.createTextNode(` ${runKey(run)}`));
+        bub.appendChild(chip);
+      });
+      if (opts.nowrap) bub.style.whiteSpace = "nowrap";
+      if (words) bub.appendChild(document.createTextNode(` ${words}`));
+    } else {
+      bub.appendChild(document.createTextNode(words || ""));
+    }
+    if (meta) bub.appendChild(el("div", "meta", meta));
+    return msg;
+  };
+
+  // U4: the thread carries only real messages (the served /v1/chat rows and
+  // the operator's own sends). When there are none, one live status line
+  // from Chief stands in, with the empty-state hint above the composer.
+  const chatDoc = () => {
+    if (window.__live && typeof window.__live.lookup === "function") {
+      try { return window.__live.lookup("/v1/chat") || null; } catch (err) { return null; }
+    }
+    const docs = window.__conf && window.__conf.live && window.__conf.live.docs;
+    return docs && docs["/v1/chat"] || null;
+  };
+  const realChatRows = () => {
+    const doc = chatDoc();
+    const rows = doc && Array.isArray(doc.messages) ? doc.messages : [];
+    return rows.filter((m) => m && typeof m.text === "string" && m.text.trim()
+      && m.kind !== "notice");
+  };
+  const chatLiveStatus = () => {
+    const visible = visibleRows();
+    const openHalt = visible.find((r) => runGroupKey(r) === "needs-you") || null;
+    const running = summaryTodayWorkingRows(rows()).filter((r) => runGroupKey(r) === "running");
+    const liveRunning = running.length ? running : visible.filter((r) => runGroupKey(r) === "running");
+    const count = liveRunning.length;
+    const haltWords = openHalt
+      ? `${openHalt.halt ? openHalt.halt.reason : "halted"} · ${openHalt.halt && openHalt.halt.gate ? openHalt.halt.gate : "operator halt"}. ${runSubject(openHalt)}`
+      : (count
+        ? `No open halt. ${count} ${count === 1 ? "run is" : "runs are"} running.`
+        : "No open halt. No run is running.");
+    return { openHalt, liveRunning, haltWords,
+      statusMeta: openHalt || count === 1 ? "current run" : "current runs" };
+  };
+  const chatEmptyHint = (phone) => `No messages yet. ${phone ? "Tap +" : "Press ⌘K"} to run a ticket, or type below.`;
+  const chatEmptyMessages = (messageTemplates, phone) => {
+    const status = chatLiveStatus();
+    const out = [makeChatMessage(messageTemplates, 0, status.openHalt, false,
+      status.haltWords, status.statusMeta)];
+    if (status.liveRunning.length) {
+      out.push(makeChatMessage(messageTemplates, 2, status.liveRunning, false, "",
+        "", { prefix: "Running: ", sep: " ", nowrap: true }));
+    }
+    if (!phone) {
+      const hint = el("p", "chat-empty", chatEmptyHint(false));
+      hint.style.cssText = "color:var(--t3);font-size:12px;margin:2px 0 12px";
+      out.push(hint);
+    }
+    return out.filter(Boolean);
+  };
+  const chatRealMessages = (messageTemplates) => realChatRows().map((m) => {
+    const mine = m.author === "operator";
+    return makeChatMessage(messageTemplates, mine ? 1 : 0, null, mine, m.text, "");
+  }).filter(Boolean);
+
+  const fillChat = () => {
+    mount("chat");
+    const thread = one(".thread");
+    const composer = one(".composer", thread);
+    const messageTemplates = all(".msg", thread);
+    messageTemplates.forEach(remove);
+    const visible = visibleRows();
+    if (pageRead.runs === READ_FLIGHT) quiet(thread, "Loading…");
+    else if (pageRead.runs === READ_FAILED) quiet(thread, "Could not load.");
+    else {
+      const real = chatRealMessages(messageTemplates);
+      if (real.length) {
+        for (const msg of real) thread.insertBefore(msg, composer);
+      } else {
+        const messages = chatEmptyMessages(messageTemplates, false);
+        for (const msg of messages) thread.insertBefore(msg, composer);
+        const hint = one(".chat-empty", thread);
+        if (hint && composer) thread.insertBefore(hint, composer);
+      }
+    }
+    if (composer) {
+      const input = one("input", composer);
+      if (input && $("chat-message")) input.placeholder = $("chat-message").placeholder;
+      const send = one(".b.p", composer); if (send) action(send, "send");
+    }
+    const ctx = one(".ctx");
+    const nodeHeading = ctx && Array.from(ctx.children).find((n) => n.textContent.trim() === "Node");
+    if (nodeHeading) nodeHeading.remove();
+    const chatSub = one("main > header > .t3");
+    if (chatSub) text(chatSub, `one thread with Chief · ${host()}`);
+    const mentionHost = all("div", ctx).find((n) => n.style && n.style.display === "flex" && n.style.flexDirection === "column");
+    if (mentionHost) {
+      const mentionTemplate = one("a.run", mentionHost);
+      mentionHost.replaceChildren();
+      const mentioned = (chatMentionOrder.length ? chatMentionOrder : [])
+        .map(runByID).filter(Boolean);
+      const fallback = visible.slice(0, 3);
+      const chosen = mentioned.length ? mentioned : fallback;
+      for (const r of chosen) {
+        const chip = clone(mentionTemplate);
+        if (!chip) continue;
+        runAction(chip, r); replaceIcon(chip, r);
+        for (const node of Array.from(chip.childNodes)) {
+          if (node.nodeType === 3) node.remove();
+        }
+        const key = runKey(r);
+        const why = chatChipWhy(r);
+        chip.appendChild(document.createTextNode(` ${key}${why ? ` · ${why}` : ""}`));
+        mentionHost.appendChild(chip);
+      }
+    }
+    const kv = one(".kv", ctx);
+    if (kv) {
+      clear(kv);
+      fact(kv, "Node", host());
+      fact(kv, "Hosts", Array.from(new Set(rows().map((r) => hostWord(r.host, "title")).filter(Boolean))).join(" · "));
+      fact(kv, "Slots", slotUseReading());
+      fact(kv, "Model", rows().map((r) => r.model || r.tier).filter(Boolean)[0] || "");
+    }
+  };
+
+  const paintTodayDigest = (wrap) => {
+    if (pageRead.digest === READ_FLIGHT) { quiet(wrap, "Loading…"); return; }
+    if (pageRead.digest === READ_FAILED) { quiet(wrap, "Could not load."); return; }
+    const todayRows = todayDigestRows || snapshotRows();
+    if (!todayRows.length) { quiet(wrap, "Nothing to show."); return; }
+    const needs = summaryNeedsRows(todayRows);
+    const working = summaryTodayWorkingRows(rows());
+    const ships = todayShipRows(todayRows, day());
+    const decisions = todayDecisionRows(todayRows, day());
+    const counts = all(".count", wrap);
+    const values = [ticketRows(todayRows).length, needs.length, decisions.length, ships.length, working.length];
+    counts.forEach((box, i) => {
+      text(one("b", box), String(values[i] || 0));
+    });
+    const boxes = all(".box", wrap);
+    const lineTemplates = boxes.map((box) => one(".line", box));
+    const fillLines = (box, template, items, kind) => {
+      if (!box) return;
+      all(".line", box).forEach(remove);
+      if (!items.length) {
+        box.appendChild(el("p", "t3", kind === "needs" ? "Nothing needs you." : "No rows today."));
+        return;
+      }
+      for (const item of items) {
+        const line = clone(template);
+        if (!line) continue;
+        const r = item[0] || item;
+        runAction(line, r);
+        replaceIcon(line, r);
+        if (kind === "decisions") {
+          const statusIcon = line.querySelector("svg");
+          if (statusIcon) statusIcon.remove();
+        }
+        const id = one(".id", line); if (id) text(id, kind === "ships" && r.shipped_version ? r.shipped_version : runKey(r));
+        const title = one(".ti", line);
+        if (title) {
+          const value = kind === "decisions" ? factLine([item[1].gate, item[1].decision])
+            : kind === "needs" ? runRowReason(r)
+              : kind === "ships" ? todayShipTitle(r) : runSubject(r);
+          text(title, value); title.title = runHeadingFull(r);
+        }
+        const tag = one(".tag", line);
+        if (tag) text(tag, kind === "decisions" ? decidedByWords(item[1].decided_by) : canonicalStateWord(r));
+        const at = one(".t3", line); if (at) text(at, item[1] && item[1].ts ? item[1].ts.slice(11, 16) : (r.shipped_ts || runAgeSourceTS(r) || "").slice(11, 16));
+        box.appendChild(line);
+      }
+    };
+    fillLines(boxes[0], lineTemplates[0], needs.map((r) => [r]), "needs");
+    const decisionShown = todayDecisionsExpanded
+      ? decisions : decisions.slice(0, TODAY_FINISHED_ROWS);
+    fillLines(boxes[1], lineTemplates[1], decisionShown, "decisions");
+    if (boxes[1] && decisions.length > TODAY_FINISHED_ROWS) {
+      const more = el("a", "today-show-all",
+        todayDecisionsExpanded ? "Show fewer" : `Show all ${decisions.length}`);
+      more.href = "#";
+      more.dataset.conf = "today-show-all";
+      more.style.cssText = "display:inline-block;margin:4px 14px 6px;padding:0;color:var(--t1);font-size:12px;text-decoration:underline";
+      more.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        todayDecisionsExpanded = !todayDecisionsExpanded;
+        schedule();
+      });
+      boxes[1].appendChild(more);
+    }
+    fillLines(boxes[2], lineTemplates[2], ships.map((r) => [r]), "ships");
+    const workingBox = boxes[3];
+    if (workingBox) {
+      clear(workingBox);
+      if (working.length) {
+        const glyph = icon(working[0]); if (glyph) workingBox.appendChild(glyph);
+        workingBox.appendChild(document.createTextNode(` ${working.length} ${working.length === 1 ? "run" : "runs"} working now: `));
+        workingBox.appendChild(document.createTextNode(working.map(runPhaseLabel).join(", ")));
+        workingBox.appendChild(document.createTextNode(" · "));
+        const link = el("a", "", "see the day in Timeline"); link.href = "/runs?view=timeline"; link.style.color = "var(--t1)"; link.setAttribute("data-mockup-mode", "timeline"); workingBox.appendChild(link);
+      } else workingBox.appendChild(el("p", "t3", "No run is working now."));
+    }
+  };
+
+  const fillToday = () => {
+    mount("today");
+    const wrap = one(".wrap");
+    paintTodayDigest(wrap);
+    const sub = one("main > header > .t3");
+    if (sub) text(sub, `${day()} · ${host()}`);
+  };
+
+  const fillDetailActions = (acts) => {
+    if (!acts) return;
+    clear(acts);
+    const row = $("detail-foot") && $("detail-foot").querySelector(".actions");
+    const buttons = row ? Array.from(row.querySelectorAll("button")) : [];
+    for (const button of buttons) {
+      if (button.hidden || button.disabled) continue;
+      const verb = button.id.replace(/^action-/, "");
+      const node = el("span", button.classList.contains("p") ? "b p" : "b", button.textContent.trim());
+      if (verb && verb !== button.id) {
+        node.dataset.action = verb;
+        action(node, "detail-action", verb);
+      } else action(node, "detail-legacy", button.id);
+      acts.appendChild(node);
+    }
+  };
+
+  const fillDetail = () => {
+    mount("run-detail-overlay");
+    fillList();
+    const card = one(".card2");
+    if (!card) return;
+    const reading = !!selectedRun;
+    const r = reading ? detailRun : selected();
+    const head = card.firstElementChild;
+    if (head) {
+      const spans = all("span", head);
+      if (spans[2]) text(spans[2], r ? runKey(r) : selectedRun);
+      if (spans[3]) text(spans[3], r ? `— ${runHeadingFull(r)}` : "Loading…");
+      const close = one("[data-action='close']", head); if (close) action(close, "close-detail");
+    }
+    const tab = detailTab || "overview";
+    for (const node of all(".tabs [data-tab]", card)) {
+      const on = node.dataset.tab === tab;
+      node.classList.toggle("on", on); node.setAttribute("aria-selected", String(on));
+      action(node, "detail-tab", node.dataset.tab);
+    }
+    const cols = one(".cols", card);
+    const left = cols && cols.firstElementChild;
+    const right = cols && cols.lastElementChild;
+    if (reading && !r) {
+      if (left) {
+        clear(left);
+        left.appendChild(el("p", "t2 premise premise-plain", "reading…"));
+      }
+      if (right) clear(right);
+    } else if (r && left && right) {
+      const why = one("p.t2", left);
+      if (why) {
+        text(why, decisionWhy(r)); why.title = decisionWhy(r);
+        why.className = r.premise ? "t2 premise" : "t2 premise premise-plain";
+      }
+      const log = one(".log", left);
+      const outputHeading = left ? Array.from(left.querySelectorAll(".h3"))
+        .find((node) => /Session output/.test(node.textContent)) : null;
+      if (log) {
+        let source = null;
+        if (tab === "journal") source = $("detail-events");
+        else if (tab === "stages") source = $("run-pane-stages");
+        else if (tab === "decisions") source = $("run-pane-decisions");
+        else if (tab === "output" || tab === "overview") source = $("detail-output");
+        const hasRows = source && source.children.length > 0;
+        if (hasRows) {
+          copyChildren(source, log);
+          if (tab === "output" || tab === "overview") plainOutputRows(log);
+          boundOutputRows(log);
+          log.hidden = false;
+          if (outputHeading) outputHeading.hidden = false;
+          if (tab === "journal") {
+            for (const clock of all(".ts", log)) {
+              clock.style.cssText = "display:inline-block;width:64px;white-space:nowrap;flex:none";
+            }
+          }
+        } else {
+          clear(log); log.hidden = true;
+          if (outputHeading) outputHeading.hidden = true;
+        }
+      }
+      const ta = one("textarea", left);
+      const gateAnswer = isGateHalt(r);
+      const answerHeading = left ? Array.from(left.querySelectorAll(".h3"))
+        .find((node) => /Answer the gate/.test(node.textContent)) : null;
+      if (answerHeading) answerHeading.hidden = !gateAnswer;
+      if (ta) ta.hidden = !gateAnswer;
+      if (ta && $("steer-text")) { ta.placeholder = $("steer-text").placeholder; ta.value = $("steer-text").value; }
+      const acts = one(".acts", left);
+      if (acts) {
+        fillDetailActions(acts);
+        let reason = one(".mockup-verb-reason", left);
+        if (!reason) {
+          reason = el("p", "t3 mockup-verb-reason");
+          reason.setAttribute("role", "status");
+          acts.parentNode.insertBefore(reason, acts.nextSibling);
+        }
+        const legacyReason = $("verb-reason");
+        text(reason, legacyReason ? legacyReason.textContent : "");
+        reason.hidden = !reason.textContent;
+      }
+      fillFacts(right, r);
+    }
+    card.tabIndex = -1;
+    const active = document.activeElement;
+    if (active === document.body || active === $("detail")) card.focus({ preventScroll: true });
+  };
+
+  const fillPhoneActions = (acts, r) => {
+    if (!acts) return;
+    clear(acts);
+    const verbs = cardActionVerbs(r);
+    for (const verb of verbs) {
+      const choice = CHOICES.find((item) => item.verb === verb);
+      const look = verb === "stop" ? "b g" : verb === "answer" || verb === "resume" ? "b p" : "b";
+      const node = el("span", look, (choice && choice.label) || verb);
+      action(node, "phone-need-action", verb);
+      acts.appendChild(node);
+    }
+    acts.hidden = !verbs.length;
+  };
+  const phoneSummaryText = (source, digestSource = source) => {
+    const liveSource = rows();
+    const working = summaryTodayWorkingRows(liveSource);
+    const suspended = summaryGroupRows(ticketRows(liveSource), ["suspended"]).length;
+    return `${working.length} running · ${suspended} suspended · ${todayShipRows(digestSource, day()).length} ships landed`;
+  };
+  const makePhoneSummary = (source, digestSource = source) => {
+    const doc = new DOMParser().parseFromString(templates["phone-needs"], "text/html");
+    const template = Array.from(doc.body.querySelectorAll(".card"))
+      .find((card) => card.style.display === "flex" && /running/.test(card.textContent));
+    if (!template) return null;
+    const card = document.importNode(template, true);
+    const working = summaryTodayWorkingRows(rows());
+    const runningRow = working[0] || rows().find((r) => runGroupKey(r) === "running");
+    if (runningRow) replaceIcon(card, runningRow);
+    const copy = all("div", card).find((node) => node.style && node.style.fontSize === "12.5px");
+    if (copy) text(copy, phoneSummaryText(source, digestSource));
+    const link = all("span", card).pop();
+    if (link) { text(link, "  Runs ›"); action(link, "mode", "list"); }
+    return card;
+  };
+
+  const fillPhoneNeeds = () => {
+    mount("phone-needs");
+    const cards = all(".card");
+    const haltTemplate = cards[0];
+    const runningTemplate = cards[2] || cards[cards.length - 1];
+    const running = runningTemplate ? clone(runningTemplate) : null;
+    cards.forEach(remove);
+    const gap = one(".gap");
+    if (running && gap) gap.parentNode.insertBefore(running, gap);
+    else if (running) root.insertBefore(running, one(".rail"));
+    const quietPhone = (message) => {
+      const line = el("p", "t3", message);
+      line.style.cssText = "padding:0 16px";
+      if (running) root.insertBefore(line, running); else root.appendChild(line);
+    };
+    const list = snapshotRows().filter((r) => runGroupKey(r) === "needs-you");
+    if (pageRead.runs === READ_FLIGHT) quietPhone("Loading…");
+    else if (pageRead.runs === READ_FAILED) quietPhone("Could not load.");
+    else if (!list.length) quietPhone("Nothing needs you.");
+    else {
+      for (const r of list) {
+        const card = clone(haltTemplate);
+        if (!card) continue;
+        runAction(card, r);
+        replaceIcon(card, r);
+        const top = all(".top span", card);
+        const age = fmtAgeShort(runAgeReadTS(r) || r.last_heartbeat_ts);
+        if (top[0]) text(top[0], runKey(r));
+        if (top[1]) text(top[1], age ? "·" : "");
+        if (top[2]) text(top[2], age);
+        if (top[1]) top[1].style.display = age ? "" : "none";
+        const state = all(".top span", card).pop(); if (state) text(state, canonicalStateWord(r));
+        text(one(".ti", card), runHeadingFull(r));
+        const meta = all("div", card).find((n) => n.style && n.style.fontSize === "12px" && n !== one(".top", card));
+        if (meta) { text(meta, runRowReason(r)); meta.hidden = !runRowReason(r); }
+        const acts = all("div", card).find((n) => n.style && n.style.display === "flex" && n.style.gap === "6px");
+        fillPhoneActions(acts, r);
+        if (running) root.insertBefore(card, running); else root.appendChild(card);
+      }
+    }
+    if (running) {
+      const working = summaryTodayWorkingRows(rows());
+      const runningRow = working[0] || rows().find((r) => runGroupKey(r) === "running") || rows()[0];
+      const glyph = one("svg", running);
+      if (glyph && runningRow) replaceIcon(running, { ...runningRow, state: "running", needs_operator: false });
+      const copy = one("div", running);
+      if (copy) text(copy, phoneSummaryText(rows()));
+      const link = all("span", running).pop(); if (link) text(link, "Runs ›");
+      action(link, "mode", "list");
+    }
+  };
+
+  const phoneRow = (r, selectedRow = false) => {
+    const doc = new DOMParser().parseFromString(templates["phone-needs"], "text/html");
+    const template = doc.body.querySelector(".card");
+    const card = template ? document.importNode(template, true) : el("div", "card");
+    all("[id]", card).forEach((n) => n.removeAttribute("id"));
+    runAction(card, r);
+    card.classList.toggle("sel", selectedRow);
+    replaceIcon(card, r);
+    const top = all(".top span", card);
+    if (top[0]) text(top[0], runKey(r));
+    const age = fmtAgeShort(runAgeReadTS(r) || r.last_heartbeat_ts);
+    if (top[1]) text(top[1], age ? "·" : "");
+    if (top[2]) text(top[2], age);
+    const state = all(".top span", card).pop();
+    if (state) text(state, canonicalStateWord(r));
+    const title = one(".ti", card);
+    if (title) { text(title, runHeadingFull(r)); title.title = runHeadingFull(r); }
+    const meta = all("div", card).find((n) => n.style && n.style.fontSize === "12px" && n !== one(".top", card));
+    const reason = runRowReason(r);
+    if (meta) { text(meta, reason); meta.hidden = !reason; }
+    if (top[1]) top[1].style.display = top[2] && top[2].textContent ? "" : "none";
+    const acts = all("div", card).find((n) => n.style && n.style.display === "flex" && n.style.gap === "6px");
+    fillPhoneActions(acts, r);
+    return card;
+  };
+
+  function fillPhoneChat(thread, composer) {
+    const doc = new DOMParser().parseFromString(templates["chat"], "text/html");
+    const source = doc.body.querySelector(".thread");
+    const messageTemplates = source ? Array.from(source.querySelectorAll(".msg")) : [];
+    if (!messageTemplates.length) return;
+    const real = chatRealMessages(messageTemplates);
+    if (real.length) {
+      for (const msg of real) thread.appendChild(msg);
+    } else {
+      for (const msg of chatEmptyMessages(messageTemplates, true)) thread.appendChild(msg);
+      const hint = el("p", "chat-empty", chatEmptyHint(true));
+      hint.style.cssText = "color:var(--t3);font-size:12px;margin:10px 0 8px";
+      thread.appendChild(hint);
+    }
+    const input = one("input", composer);
+    if (input && $("chat-message")) input.placeholder = $("chat-message").placeholder;
+    const send = one(".b.p", composer);
+    if (send) action(send, "send");
+  }
+
+  const fillPhoneOther = (view) => {
+    mount("phone-needs");
+    all(".card").forEach(remove);
+    const gap = one(".gap"); if (gap) gap.remove();
+    const actions = one("[data-actions='phone needs you']"); if (actions) actions.remove();
+    const rail = one(".rail");
+    const hostNode = el("div", "");
+    hostNode.setAttribute("data-phone-scroll", "");
+    const railH = rail ? Math.max(44, Math.ceil(rail.getBoundingClientRect().height)) : 44;
+    hostNode.style.cssText = `position:fixed;left:0;right:0;top:58px;bottom:${railH}px;overflow-y:auto;padding:0 0 20px`;
+    const quietPhone = (message) => {
+      const line = el("p", "t3", message); line.style.cssText = "padding:0 16px"; hostNode.appendChild(line);
+    };
+    if (pageRead.runs === READ_FLIGHT) quietPhone("Loading…");
+    else if (pageRead.runs === READ_FAILED) quietPhone("Could not load.");
+    else if (view === "runs") {
+      const visible = visibleRows();
+      if (!visible.length) quietPhone("Nothing has run yet.");
+      for (const r of visible) hostNode.appendChild(phoneRow(r, r.run_id === boardPick));
+    } else if (view === "chat") {
+      const railH = rail ? Math.ceil(rail.getBoundingClientRect().height) : 0;
+      hostNode.style.cssText = `position:fixed;left:0;right:0;top:58px;bottom:${Math.max(railH, 44)}px;overflow:hidden;padding:0;display:flex;flex-direction:column`;
+      const thread = el("div", "thread");
+      thread.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:10px 16px 16px";
+      const composer = el("div", "card composer");
+      composer.style.cssText = "display:flex;gap:8px;align-items:center;padding:10px 16px;margin:0;flex:none;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--app);width:100%";
+      const input = el("input", "in");
+      if ($("chat-message")) input.placeholder = $("chat-message").placeholder;
+      const send = el("span", "b p", "Send"); action(send, "send");
+      composer.appendChild(input); composer.appendChild(send);
+      fillPhoneChat(thread, composer);
+      hostNode.appendChild(thread); hostNode.appendChild(composer);
+    } else {
+      const doc = new DOMParser().parseFromString(templates["today"], "text/html");
+      const wrapTemplate = doc.body.querySelector(".wrap");
+      const wrap = wrapTemplate ? document.importNode(wrapTemplate, true) : el("div", "wrap");
+      wrap.style.maxWidth = "none";
+      wrap.style.padding = "16px";
+      hostNode.appendChild(wrap);
+      paintTodayDigest(wrap);
+    }
+    if (rail) root.insertBefore(hostNode, rail); else root.appendChild(hostNode);
+    if (view === "chat") {
+      const thread = one(".thread", hostNode);
+      if (thread) thread.scrollTop = thread.scrollHeight;
+    }
+    const title = one(".ph-h h1"); text(title, view === "runs" ? "Runs" : view === "chat" ? "Chat" : "Today");
+    const count = one(".ph-h .t3");
+    if (count) {
+      const label = view === "runs" ? "list" : view === "chat" ? "thread" : "";
+      text(count, label);
+      count.hidden = !label;
+    }
+    if (rail) {
+      const current = view === "runs" ? "/runs" : view === "chat" ? "/chat" : "/today";
+      for (const link of all("a", rail)) {
+        const on = link.getAttribute("href") === current;
+        link.classList.toggle("on", on);
+        if (on) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+    }
+  };
+
+  const fillPhoneDetail = () => {
+    mount("phone-run-detail");
+    const r = selected();
+    if (!r) return;
+    const band = one(".grp");
+    if (band) {
+      const key = runGroupKey(r);
+      const groupDef = RUNS_GROUPS.find(([k]) => k === key);
+      const bandWord = groupDef?.[1] || "";
+      const bandIcon = iconNode(STATE_ICON[groupDef?.[2]]);
+      swapIcon(band, bandIcon);
+      setBandWord(band, bandWord);
+      text(one(".n", band), String(groupCount(snapshotRows(), key)));
+    }
+    const row = one(".row");
+    if (row) {
+      runAction(row, r); row.classList.toggle("sel", true); replaceIcon(row, r);
+      const inner = one("div", row);
+      const lines = inner ? all("div", inner) : [];
+      if (lines[0]) {
+        const id = one(".t2", lines[0]); if (id) text(id, runKey(r));
+        for (const node of Array.from(lines[0].childNodes)) {
+          if (node.nodeType === 3) node.remove();
+        }
+        lines[0].appendChild(document.createTextNode(`  ${runSubjectLine(r)}`));
+      }
+      if (lines[1]) text(lines[1], factLine([r.halt && r.halt.gate, r.halt && r.halt.blocking_condition, fmtAgeShort(r.last_heartbeat_ts)]));
+    }
+    const sheet = one(".sheet");
+    if (!sheet) return;
+    const title = all("div", sheet).find((n) => n.style && n.style.fontSize === "15px");
+    if (title) text(title, runKey(r));
+    const subject = all("div", sheet).find((n) => n.style && n.style.fontSize === "12px" && n.classList.contains("t2"));
+    if (subject) text(subject, runSubject(r));
+    const tab = detailTab || "overview";
+    for (const node of all(".tabs [data-tab]", sheet)) {
+      const on = node.dataset.tab === tab; node.classList.toggle("on", on); action(node, "detail-tab", node.dataset.tab);
+    }
+    const kv = one(".kv", sheet); fillFacts(kv, r);
+    const why = one("p.t2", sheet); if (why) text(why, decisionWhy(r));
+    const ta = one("textarea", sheet);
+    const gateAnswer = isGateHalt(r);
+    if (ta) ta.hidden = !gateAnswer;
+    if (ta && $("steer-text")) { ta.placeholder = $("steer-text").placeholder; ta.value = $("steer-text").value; }
+    const acts = one(".acts", sheet);
+    const sectionGap = acts ? getComputedStyle(acts).marginTop : "10px";
+    let outputHeading = Array.from(sheet.querySelectorAll(".h3"))
+      .find((node) => /Session output/.test(node.textContent));
+    if (outputHeading) outputHeading.style.marginTop = sectionGap;
+    let outputLog = one(".log", sheet);
+    if (!outputLog && (tab === "output" || tab === "overview")) {
+      outputHeading = el("div", "h3", "Session output");
+      outputHeading.style.marginTop = sectionGap;
+      outputLog = el("div", "log");
+      const anchor = acts ? acts.nextSibling : ta ? ta.nextSibling : one(".rail", sheet);
+      sheet.insertBefore(outputHeading, anchor);
+      sheet.insertBefore(outputLog, anchor);
+    }
+    if (outputLog) {
+      const source = $("detail-output");
+      if (source && source.children.length) {
+        copyChildren(source, outputLog);
+        if (tab === "output" || tab === "overview") plainOutputRows(outputLog);
+        boundOutputRows(outputLog);
+        outputLog.hidden = false;
+        if (outputHeading) outputHeading.hidden = false;
+      } else {
+        outputLog.hidden = true;
+        if (outputHeading) outputHeading.hidden = true;
+      }
+    }
+    fillDetailActions(acts);
+    const close = one("[data-action='close']", sheet); if (close) action(close, "close-detail");
+  };
+
+  const addTicket = () => {
+    if (body.dataset.runTicket !== "open") return;
+    const host = one(".body", root) || one("main", root) || root;
+    let ov = one(".ov[data-cdt904-ticket='backdrop']");
+    let dlg = one(".dlg[data-cdt904-ticket='dialog']");
+    const isNew = !dlg;
+    if (!ov) {
+      ov = el("div", "ov");
+      ov.dataset.cdt904Ticket = "backdrop";
+      host.appendChild(ov);
+    }
+    if (!dlg) {
+      const doc = new DOMParser().parseFromString(templates["run-ticket-dialog"], "text/html");
+      const dialog = doc.body.querySelector(".dlg");
+      if (!dialog) return;
+      dlg = document.importNode(dialog, true);
+      dlg.dataset.cdt904Ticket = "dialog";
+      all("[id]", dlg).forEach((n) => n.removeAttribute("id"));
+      dlg.setAttribute("role", "dialog");
+      dlg.setAttribute("aria-modal", "true");
+      dlg.setAttribute("aria-labelledby", "run-ticket-title");
+      const title = Array.from(dlg.querySelectorAll("span"))
+        .find((n) => n.textContent.trim() === "Run a ticket");
+      if (title) title.id = "run-ticket-title";
+      host.appendChild(dlg);
+    }
+    const from = one(".t3", dlg);
+    if (from && $("rt-from")) text(from, $("rt-from").textContent);
+    const form = one(".form", dlg);
+    if (!form) return;
+    const input = one("input", form);
+    if (input && $("rt-ticket")) {
+      input.value = $("rt-ticket").value;
+      input.placeholder = $("rt-ticket").placeholder;
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-controls", "run-ticket-suggest");
+    }
+    for (const field of ["workflow", "tier", "host", "model", "autopilot"]) {
+      const group = one(`.ch[data-field='${field}']`, dlg) || all(".ch", form)[["workflow", "tier", "host", "model", "autopilot"].indexOf(field)];
+      if (!group) continue;
+      const existing = all(".b", group).map((n) => [n.dataset.value || n.textContent,
+        n.textContent, n.classList.contains("p")]);
+      group.dataset.field = field; clear(group);
+      const source = $(`rt-${field}`) ? all("button", $(`rt-${field}`)) : [];
+      const values = source.length ? source.map((n) => [n.dataset.value, n.textContent, n.getAttribute("aria-checked") === "true"])
+        : existing.length ? existing : [["patch", "patch", false]];
+      for (const [value, label, on] of values) {
+        const chip = el("span", on ? "b p" : "b", label); chip.dataset.value = value;
+        action(chip, "ticket-field", `${field}:${value}`); group.appendChild(chip);
+      }
+    }
+    const preview = one(".pv", dlg);
+    if (preview && $("rt-preview")) text(preview, $("rt-preview").textContent);
+    const acts = one(".acts", dlg);
+    let status = one(".mockup-rt-status", dlg);
+    if (!status && acts) {
+      status = el("p", "t3 mockup-rt-status");
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      acts.parentNode.insertBefore(status, acts);
+    }
+    if (status && $("rt-status")) {
+      text(status, $("rt-status").textContent);
+      status.hidden = $("rt-status").hidden || !status.textContent;
+      status.dataset.state = $("rt-status").dataset.state || "";
+    }
+    let suggest = one(".rt-suggest", dlg);
+    if (!suggest && input) {
+      suggest = el("div", "rt-suggest");
+      suggest.setAttribute("role", "listbox");
+      suggest.setAttribute("aria-label", "Matching tickets");
+      suggest.style.cssText = "grid-column:2;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto";
+      input.parentNode.insertBefore(suggest, input.nextSibling);
+    }
+    if (suggest) {
+      suggest.id = "run-ticket-suggest";
+      clear(suggest);
+      const matches = typeof rtShown !== "undefined" ? rtShown : [];
+      if (input) input.setAttribute("aria-expanded", String(matches.length > 0));
+      suggest.hidden = !matches.length;
+      suggest.style.display = matches.length ? "flex" : "none";
+      for (const ticket of matches) {
+        const row = el("button", "rt-opt", `${ticket.id} ${ticket.title} ${ticket.state}`);
+        row.type = "button";
+        row.setAttribute("role", "option");
+        row.style.cssText = "display:flex;gap:8px;text-align:left;padding:6px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--app);color:var(--t1);font:500 12px Inter";
+        action(row, "ticket-suggest", ticket.id);
+        suggest.appendChild(row);
+      }
+    }
+    if (acts) {
+      for (const node of all(".b", acts)) {
+        const label = node.textContent.trim().toLowerCase();
+        action(node, label === "run" ? "ticket-run" : label === "cancel" ? "ticket-cancel" : "ticket-action", label);
+      }
+    }
+    const close = one("[data-action='close']", dlg); if (close) action(close, "ticket-cancel");
+    if (isNew && input) input.focus({ preventScroll: true });
+  };
+
+  const screenName = () => {
+    if (mockupStatic && window.__conf && window.__conf.screen) return window.__conf.screen;
+    if (body.dataset.runDetail === "open") return phone() ? "phone-run-detail" : "run-detail-overlay";
+    const view = body.dataset.view || viewForPath(location.pathname);
+    if (phone()) {
+      const ownPhone = Object.keys(NO_MOCKUP_PHONE_VIEWS)
+        .find((screen) => NO_MOCKUP_PHONE_VIEWS[screen] === view);
+      return ownPhone || "phone-needs";
+    }
+    if (view === "runs") return `runs-${runsMode || "list"}`;
+    if (view === "chat") return "chat";
+    if (view === "summary") return "today";
+    return "needs";
+  };
+
+  const currentSignature = () => JSON.stringify({
+    screen: screenName(), view: body.dataset.view, mode: runsMode, detail: body.dataset.runDetail,
+    ticket: body.dataset.runTicket, tab: detailTab, decision: selectedDecision, run: selectedRun,
+    ticketState: JSON.stringify({
+      value: $("rt-ticket") ? $("rt-ticket").value : "",
+      preview: $("rt-preview") ? $("rt-preview").textContent : "",
+      status: $("rt-status") ? $("rt-status").textContent + $("rt-status").hidden : "",
+      from: $("rt-from") ? $("rt-from").textContent : "",
+      suggestions: typeof rtShown !== "undefined" ? rtShown.map((t) => t.id) : [],
+    }),
+    pick: boardPick, filter: boardFilter, values: runsValues, todayExpanded: todayDecisionsExpanded, read: pageRead.runs,
+    digest: pageRead.digest, chat: pageRead.chat,
+    rows: rows(), detailRow: detailRun, tail: lastTail, events: detailEvents,
+    chatMentions: chatMentionOrder, theme: body.className, path: location.pathname + location.search,
+    timelineWindowChoice,
+    timeline: Array.from(timelineEvts.entries()).map(([id, events]) => [id, events === null ? null : events.length]),
+  });
+
+  const render = () => {
+    if (rendering) return;
+    rendering = true;
+    try {
+      body.classList.toggle("light", !body.classList.contains("dark"));
+      const next = currentSignature();
+      if (next === signature) return;
+      signature = next;
+      captureScroll();
+      const screen = screenName();
+      const ownPhoneScreen = NO_MOCKUP_PHONE_SCREENS.has(screen);
+      body.dataset.cdt904Live = mockupStatic && !ownPhoneScreen ? "" : "true";
+      if (mockupStatic && !ownPhoneScreen) {
+        const fixtureView = { needs: "triage", "runs-list": "runs",
+          "runs-board": "runs", "runs-timeline": "runs",
+          "run-detail-overlay": "runs", "run-ticket-dialog": "chat",
+          chat: "chat", today: "summary", "phone-needs": "triage",
+          "phone-run-detail": "runs" }[screen] || "triage";
+        body.dataset.screen = screen.startsWith("phone-") ? "mobile" : "desktop";
+        body.dataset.view = fixtureView;
+        body.dataset.runsMode = screen === "runs-board" ? "board"
+          : screen === "runs-timeline" ? "timeline" : "list";
+        body.dataset.runDetail = screen === "run-detail-overlay"
+          || screen === "phone-run-detail" ? "open" : "";
+        body.dataset.runTicket = screen === "run-ticket-dialog" ? "open" : "";
+        mount(screen, true);
+      } else {
+        if (ownPhoneScreen && mockupStatic) {
+          body.dataset.screen = "mobile";
+          body.dataset.view = NO_MOCKUP_PHONE_VIEWS[screen];
+          body.dataset.runsMode = "list";
+        }
+        if (screen === "needs") fillNeeds();
+        else if (screen === "runs-list") { mount("runs-list"); fillList(); }
+        else if (screen === "runs-board") fillBoard();
+        else if (screen === "runs-timeline") fillTimeline();
+        else if (screen === "chat") fillChat();
+        else if (screen === "today") fillToday();
+        else if (screen === "run-detail-overlay") fillDetail();
+        else if (screen === "phone-needs") fillPhoneNeeds();
+        else if (screen === "phone-run-detail") fillPhoneDetail();
+        else fillPhoneOther(screen.replace("phone-", ""));
+        addTicket();
+      }
+      restoreScroll(screen);
+      for (const sheet of document.styleSheets) {
+        let rules; try { rules = sheet.cssRules; } catch (err) { continue; }
+        for (const rule of rules || []) {
+          if (rule.type === CSSRule.FONT_FACE_RULE && rule.style.src) {
+            const fontBase = location.protocol === "file:" ? "fonts/" : "/static/fonts/";
+            rule.style.src = rule.style.src.replaceAll("../chief-ui-canvas/reference/fonts/", fontBase);
+          }
+        }
+      }
+    } finally { rendering = false; }
+  };
+  const schedule = () => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => { queued = false; render(); }, 0);
+  };
+  window.__cdt904Schedule = schedule;
+
+  const openRun = (id, tab = "") => {
+    if (!id) return;
+    if (typeof openDetail === "function") openDetail(id, tab);
+    schedule();
+  };
+  const closeOverlay = () => {
+    if (body.dataset.runTicket === "open") closeRunTicket();
+    else if (body.dataset.runDetail === "open") closeDetail();
+    schedule();
+  };
+  const mirrorDecision = (id) => {
+    selectedDecision = id;
+    if (typeof renderDecision === "function") renderDecision(rows());
+    schedule();
+  };
+  const visibleAction = (name, value, node) => {
+    const r = runByID(node && node.dataset.mockupRun) || selected();
+    const mockupVerb = name;
+    if (["answer", "resume", "suspend", "stop", "stop run", "open", "open run"].includes(name)) {
+      name = "action"; value = mockupVerb;
+    }
+    if (name === "close") name = "close-detail";
+    if (name === "cancel") name = "ticket-cancel";
+    if (name === "rail-toggle") {
+      const collapsed = body.dataset.rail === "collapsed";
+      applyRail(!collapsed); rememberRail(!collapsed); schedule(); return;
+    }
+    if (name === "ticket") { openRunTicket(); schedule(); return; }
+    if (name === "open-run") { if (r) openRun(r.run_id); schedule(); return; }
+    if (name === "back") { gotoView("triage"); schedule(); return; }
+    if (name === "close-detail" || name === "ticket-cancel") { closeOverlay(); return; }
+    if (name === "ticket-theme") { rtToggleTheme(); schedule(); return; }
+    if (name === "ticket-suggest") {
+      const ticket = (typeof rtShown !== "undefined" ? rtShown : [])
+        .find((item) => item.id === value);
+      if (ticket && typeof rtAcceptRow === "function") rtAcceptRow(ticket);
+      schedule(); return;
+    }
+    if (name === "ticket-run") {
+      if ($("rt-ticket") && node && one("input", root)) $("rt-ticket").value = one("input", root).value;
+      if ($("rt-form")) $("rt-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      schedule(); return;
+    }
+    if (name && name.startsWith("ticket-field")) {
+      const [field, fieldValue] = value.split(":");
+      if (typeof rtChoose === "function") rtChoose(field, fieldValue);
+      schedule(); return;
+    }
+    if (name === "send") {
+      const input = one(".composer input", root);
+      if (input && $("chat-message")) {
+        $("chat-message").value = input.value;
+        $("chat-composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        input.value = "";
+      }
+      schedule(); return;
+    }
+    if (name === "detail-tab") { showRunTab(value); schedule(); return; }
+    if (name === "detail-action") {
+      const map = { answer: "action-answer", stop: "action-stop", resume: "action-resume", suspend: "action-suspend", retry: "action-retry" };
+      if ($("steer-text") && one("textarea", root)) $("steer-text").value = one("textarea", root).value;
+      const id = map[value]; if (id && $(id)) $(id).click();
+      schedule(); return;
+    }
+    if (name === "detail-legacy") {
+      if (value && $(value)) $(value).click();
+      schedule(); return;
+    }
+    if (name === "decision-choice") {
+      if (!r) return;
+      mirrorDecision(r.run_id);
+      if (decisionCardsPost) {
+        const choice = allowedActionsFor(r).find((item) => item.verb === value);
+        if (choice) postChoiceAction(r, choice);
+      } else if (choiceAllowed(r, value)) {
+        decisionChoice = value;
+        decisionChoiceRun = r.run_id;
+        renderDecision(rows());
+      }
+      schedule(); return;
+    }
+    if (name === "phone-need-action" || name === "need-action") {
+      if (!r) return;
+      mirrorDecision(r.run_id);
+      if (value === "retry") {
+        const choice = ACTIONS.find((item) => item.verb === "retry");
+        if (choice) postChoiceAction(r, choice);
+        schedule(); return;
+      }
+      const verb = value === "answer" ? "decision-answer" : value === "resume" ? "decision-act" : value === "stop" ? "decision-stop" : value === "suspend" ? "decision-suspend" : "";
+      if (verb && $(verb)) $(verb).click();
+      schedule(); return;
+    }
+    if (name === "action" && r) {
+      mirrorDecision(r.run_id);
+      const verb = value || node.textContent.trim().toLowerCase();
+      if (verb === "retry") {
+        const choice = ACTIONS.find((item) => item.verb === "retry");
+        if (choice) postChoiceAction(r, choice);
+        schedule(); return;
+      }
+      const id = verb === "answer" ? "decision-answer" : verb === "resume" ? "decision-act" : verb === "stop run" || verb === "stop" ? "decision-stop" : verb === "suspend" ? "decision-suspend" : verb === "open" || verb === "open run" ? "decision-open-run" : "";
+      if (id && $(id)) $(id).click();
+      schedule(); return;
+    }
+    if (name === "mode") { setRunsMode(value); schedule(); return; }
+    if (name === "view") { gotoView(value); schedule(); return; }
+  };
+
+  root.addEventListener("click", (ev) => {
+    const target = ev.target.closest("[data-mockup-action], [data-mockup-run], [data-mockup-mode], aside nav a[data-k], .rail a[href]");
+    if (!target || !root.contains(target)) return;
+    if (target.dataset.mockupAction) {
+      ev.preventDefault(); ev.stopPropagation();
+      visibleAction(target.dataset.mockupAction, target.dataset.mockupValue || target.textContent.trim().toLowerCase(), target);
+      return;
+    }
+    if (target.dataset.mockupMode) {
+      ev.preventDefault(); ev.stopPropagation(); setRunsMode(target.dataset.mockupMode); schedule(); return;
+    }
+    const nav = target.closest("aside nav a[data-k], .rail a[href]");
+    if (nav) {
+      ev.preventDefault(); ev.stopPropagation();
+      const key = nav.dataset.k || { "/needs": "needs", "/runs": "runs", "/chat": "chat", "/today": "today" }[nav.getAttribute("href")];
+      const view = { needs: "triage", runs: "runs", chat: "chat", today: "summary" }[key];
+      if (view) gotoView(view); schedule(); return;
+    }
+    const runNode = target.closest("[data-mockup-run]");
+    if (runNode && runNode.dataset.mockupRun) {
+      ev.preventDefault(); ev.stopPropagation();
+      const id = runNode.dataset.mockupRun;
+      if (currentMockup === "needs" && target.closest(".it")) mirrorDecision(id);
+      else openRun(id);
+    }
+  }, true);
+  root.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const target = ev.target.closest("[data-mockup-action]");
+    if (!target) return;
+    ev.preventDefault(); target.click();
+  }, true);
+  root.addEventListener("input", (ev) => {
+    if (ev.target.matches(".dlg input")) {
+      if ($("rt-ticket")) { $("rt-ticket").value = ev.target.value; $("rt-ticket").dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+    if (ev.target.matches(".composer input") && $("chat-message")) $("chat-message").value = ev.target.value;
+    if (ev.target.matches("textarea") && $("steer-text")) $("steer-text").value = ev.target.value;
+  }, true);
+
+  for (const node of legacyRoots) {
+    new MutationObserver(schedule).observe(node, { subtree: true, childList: true, attributes: true });
+  }
+  new MutationObserver(schedule).observe(body, { attributes: true, attributeFilter: ["class", "data-view", "data-screen", "data-runs-mode", "data-run-detail", "data-run-ticket"] });
+  window.addEventListener("load", schedule);
+  window.addEventListener("resize", schedule);
+  render();
+  if (typeof bootRead !== "undefined") bootRead.then(schedule).catch(schedule);
+})();

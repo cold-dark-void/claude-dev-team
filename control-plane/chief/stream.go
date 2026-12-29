@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -614,6 +615,29 @@ type outputLineFrame struct {
 	Line string `json:"line"`
 }
 
+// stampGrokOutputFrames clocks line data after the raw reader has produced its
+// byte-offset frames. The cursor still indexes the untouched transcript.
+func stampGrokOutputFrames(frames []outputEvent, path string) {
+	updates, err := readGrokOutputUpdates(path)
+	if err != nil {
+		return
+	}
+	for i := range frames {
+		if frames[i].name != "" {
+			continue
+		}
+		var frame outputLineFrame
+		if jsonUnmarshal(frames[i].data, &frame) != nil {
+			continue
+		}
+		stamped := stampGrokOutputLine(frame.Line, updates)
+		if stamped == frame.Line {
+			continue
+		}
+		frames[i].data, _ = json.Marshal(outputLineFrame{Line: stamped})
+	}
+}
+
 // outputSessionFrame is the session boundary's data document (SPEC-047 M4).
 type outputSessionFrame struct {
 	SessionID string `json:"session_id"`
@@ -900,6 +924,9 @@ func (c *Chief) apiRunOutputStream(w http.ResponseWriter, r *http.Request) {
 		terminal := state.IsTerminal()
 		if terminal {
 			frames = append(frames, rd.drainTerminal(path)...)
+		}
+		if host == hostadapter.HostGrok && len(frames) > 0 {
+			stampGrokOutputFrames(frames, path)
 		}
 		for _, fr := range frames {
 			if err := fr.write(w, flusher); err != nil {

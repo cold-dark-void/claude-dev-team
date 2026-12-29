@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
@@ -57,6 +58,123 @@ type OutputTail struct {
 // every host writes its session state) and the working directory the node's
 // host sessions run in (the transcript trees are keyed by it). Package seams:
 // the tests point them at a fixture home, and the service reads the real ones.
+// grokOutputUpdate is the recorded ACP update frame used to clock a Grok
+// transcript record. TimestampUs stays optional: an update without the host's
+// microsecond stamp cannot supply a time.
+type grokOutputUpdate struct {
+	TimestampUs *int64 `json:"timestamp_us"`
+	Params      struct {
+		Update struct {
+			SessionUpdate string `json:"sessionUpdate"`
+			ToolCallID    string `json:"toolCallId"`
+			Status        string `json:"status"`
+			Content       struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"update"`
+	} `json:"params"`
+}
+
+type grokOutputRecord struct {
+	Type       string `json:"type"`
+	ToolCallID string `json:"tool_call_id"`
+	ToolCalls  []struct {
+		ID string `json:"id"`
+	} `json:"tool_calls"`
+	Summary []struct {
+		Text string `json:"text"`
+	} `json:"summary"`
+	Content   json.RawMessage `json:"content"`
+	Timestamp json.RawMessage `json:"timestamp"`
+}
+
+// readGrokOutputUpdates reads the update stream beside a Grok transcript. The
+// file is the host's record, not a clock synthesized by chiefd.
+func readGrokOutputUpdates(transcriptPath string) ([]grokOutputUpdate, error) {
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(transcriptPath), sessionUpdatesFile))
+	if err != nil {
+		return nil, err
+	}
+	var updates []grokOutputUpdate
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var update grokOutputUpdate
+		if jsonUnmarshal([]byte(line), &update) == nil {
+			updates = append(updates, update)
+		}
+	}
+	return updates, nil
+}
+
+// grokOutputTimestamp applies make-snapshot.py's correlation: tool-call id
+// first, then the exact reasoning/assistant text for chunk updates. The last
+// matching host update wins, and no timestamp is invented when none matches.
+func grokOutputTimestamp(record grokOutputRecord, updates []grokOutputUpdate) string {
+	toolID := record.ToolCallID
+	if toolID == "" && len(record.ToolCalls) > 0 {
+		toolID = record.ToolCalls[0].ID
+	}
+	wantedText := ""
+	if record.Type == "reasoning" && len(record.Summary) > 0 {
+		wantedText = record.Summary[0].Text
+	} else if record.Type == "assistant" && toolID == "" && len(record.Content) > 0 {
+		_ = jsonUnmarshal(record.Content, &wantedText)
+	}
+	var chosen *grokOutputUpdate
+	for i := range updates {
+		update := &updates[i]
+		params := update.Params.Update
+		matched := false
+		if toolID != "" && params.ToolCallID == toolID {
+			if record.Type == "tool_result" {
+				matched = params.SessionUpdate == "tool_call_update" && params.Status == "completed"
+			} else {
+				matched = params.SessionUpdate == "tool_call"
+			}
+		} else if wantedText != "" &&
+			(params.SessionUpdate == "agent_thought_chunk" || params.SessionUpdate == "agent_message_chunk") &&
+			params.Content.Text == wantedText {
+			matched = true
+		}
+		if matched {
+			chosen = update
+		}
+	}
+	if chosen == nil || chosen.TimestampUs == nil {
+		return ""
+	}
+	return time.UnixMicro(*chosen.TimestampUs).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+func stampGrokOutputLine(line string, updates []grokOutputUpdate) string {
+	var record grokOutputRecord
+	if jsonUnmarshal([]byte(line), &record) != nil || record.Timestamp != nil {
+		return line
+	}
+	stamp := grokOutputTimestamp(record, updates)
+	if stamp == "" {
+		return line
+	}
+	trimmed := strings.TrimRight(line, " \t\r\n")
+	if !strings.HasSuffix(trimmed, "}") {
+		return line
+	}
+	return trimmed[:len(trimmed)-1] + `,"timestamp":"` + stamp + `"}`
+}
+
+func stampGrokOutputLines(transcriptPath string, lines []string) []string {
+	updates, err := readGrokOutputUpdates(transcriptPath)
+	if err != nil {
+		return lines
+	}
+	for i, line := range lines {
+		lines[i] = stampGrokOutputLine(line, updates)
+	}
+	return lines
+}
+
 type transcriptRoots struct {
 	home func() (string, error)
 	cwd  func() (string, error)
@@ -108,6 +226,9 @@ func (c *Chief) RunOutput(ctx context.Context, runID string, lines int) (OutputT
 	}
 	if host == hostadapter.HostOmp {
 		got = decodeOmp(got)
+	}
+	if host == hostadapter.HostGrok {
+		got = stampGrokOutputLines(path, got)
 	}
 	return OutputTail{
 		Host: string(host), SessionID: sessionID, Source: path,

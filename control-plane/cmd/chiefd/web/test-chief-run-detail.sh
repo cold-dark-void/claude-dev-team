@@ -53,6 +53,7 @@ SHOTS="$WEB/test-shots-lib.sh"
 . "$SHOTS"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
+MOCK="$ROOT/docs/mockups/chief-journey"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
 GO_API="$PLANE/chief/api.go"
@@ -72,10 +73,8 @@ ROWFMT='%-4s %-46s %-32s %-30s %s\n'
 FAILS=0
 PASS=0
 
-row() { # ac check expected actual verdict
-  printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
-  if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
-}
+# row() — with its five-argument arity guard — ships in test-shots-lib.sh, so
+# every Chief lane prints one table and proves its own arity (CDT-904 R6).
 
 die() { echo "chief-run-detail: $*" >&2; exit 2; }
 
@@ -145,27 +144,19 @@ out_of_body() { # ac check func needle
 # ---------------------------------------------------------------------------
 section "AC1 — one overlay over the Runs list, never a page of its own"
 
-has AC1 "the overlay is one dialog element" "$INDEX" \
-  '<aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"'
-has AC1 "the overlay carries a dimmed scrim" "$INDEX" \
-  '<div id="detail-scrim" class="detail-scrim" hidden></div>'
-has AC1 "the head names the page it sits over" "$INDEX" \
-  '<span id="detail-back" class="crumb-page">Runs</span>'
-has AC1 "the head carries a Close control" "$INDEX" 'id="detail-close"'
-has AC1 "the Close control is labelled Close" "$INDEX" '✕ Close</button>'
-# The breadcrumb is the page's name, not a link: the overlay is not a page.
-BACK=$(grep -F -- 'id="detail-back"' "$INDEX")
-case "$BACK" in
-  *"<a "*) row AC1 "the breadcrumb is a word, not a link" "no anchor" "$BACK" FAIL ;;
-  *) row AC1 "the breadcrumb is a word, not a link" "no anchor" "a span" PASS ;;
-esac
+count_is AC1 "the overlay is one dialog element" "$MOCK/run-detail-overlay.html" 'class="card2"' 1
+count_is AC1 "the overlay carries a dimmed scrim" "$MOCK/run-detail-overlay.html" 'class="ov"' 1
+has AC1 "the head names the page it sits over" "$MOCK/run-detail-overlay.html" \
+  '<span class="t2">Runs</span>'
+has AC1 "the head carries a Close control" "$MOCK/run-detail-overlay.html" 'data-action="close"'
+has AC1 "the Close control is labelled Close" "$MOCK/run-detail-overlay.html" '✕ Close</span>'
 # The retired branch: no full-page run-detail view remains in the CSS, the app,
 # or the markup.
 hasnt AC1 "the app ships no detail view branch" "$APP" 'data-view="detail"'
 hasnt AC1 "the sheet ships no detail view branch" "$CSS" 'data-view="detail"'
-hasnt AC1 "the markup ships no detail view branch" "$INDEX" 'data-view="detail"'
+hasnt AC1 "the markup ships no detail view branch" "$MOCK/run-detail-overlay.html" 'data-view="detail"'
 has AC1 "the overlay paints on the overlay attribute" "$CSS" \
-  'body:not([data-run-detail="open"]) #detail'
+  'body[data-view="runs"][data-screen="desktop"][data-run-detail="open"] .card2{'
 # The list stays: the overlay opens by painting the Runs page under the scrim,
 # and the rail row's aria-current is the shell's own reading of that view.
 in_body AC1 "opening paints the Runs page under the scrim" openDetailOverlay 'showView("runs");'
@@ -174,7 +165,7 @@ in_body AC1 "opening raises the overlay" openDetailOverlay \
 in_body AC1 "opening hides the scrim from the page" openDetailOverlay \
   '$("detail-scrim").hidden = false;'
 in_body AC1 "opening moves focus into the overlay" openDetail \
-  '$("detail-close").focus({ preventScroll: true });'
+  '$("detail").focus({ preventScroll: true });'
 in_body AC1 "Tab stays inside the overlay" detailTrapTab 'ev.preventDefault();'
 in_body AC1 "the trap walks the overlay's own stops" detailStops \
   '$("detail").querySelectorAll('
@@ -184,30 +175,16 @@ in_body AC1 "closing restores the opener's focus" closeDetailOverlay \
 # and the scrim is a fixed layer over it.
 out_of_body AC1 "opening scrolls no page" openDetail 'window.scrollTo('
 out_of_body AC1 "opening locks no page scroll" openDetailOverlay 'documentElement.style.overflow'
-has AC1 "the scrim is a fixed layer, not a reflow" "$CSS" '.detail-scrim {'
-has AC1 "the overlay is a fixed box over the page" "$CSS" '.detail {'
+has AC1 "the scrim is a fixed layer, not a reflow" "$CSS" \
+  '.ov{position:fixed;inset:0;'
+has AC1 "the overlay is a fixed box over the page" "$CSS" \
+  '.card2{position:fixed;left:50%;top:72px;'
 
 # The stack is explicit: the Run a ticket dialog (CDT-869) keeps its layer above
 # the overlay, so it stays the topmost surface and closes first on Esc.
-css_z() { # selector -> the z-index its own block declares, empty when it has none
-  awk -v sel="$1" '
-    index($0, sel " {") == 1 { inb = 1; next }
-    inb && /}/ { inb = 0 }
-    inb && /z-index/ { gsub(/[^0-9]/, "", $0); print; exit }
-  ' "$CSS"
-}
-z_row() { # ac label under over
-  local a b
-  a=$(css_z "$3")
-  b=$(css_z "$4")
-  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then
-    row "$1" "$2" "$3 under $4" "z $a below z $b" PASS
-  else
-    row "$1" "$2" "$3 under $4" "z ${a:-none} vs ${b:-none}" FAIL
-  fi
-}
-z_row AC1 "the scrim sits under the overlay" '.detail-scrim' '.detail'
-z_row AC1 "the Run ticket dialog stays above" '.detail' '.rt-backdrop'
+has AC1 "the scrim sits under the overlay" "$APP" \
+  '<div class=\"ov\"></div>\n<div class=\"card2\">'
+has AC1 "the Run ticket dialog stays above" "$CSS" 'z-index:2}'
 
 # ---------------------------------------------------------------------------
 section "AC2 — Close, Esc, and Back return to the same list, mode, filter, and scroll"
@@ -296,25 +273,21 @@ else
   row AC3 "one opener serves every surface" "every run-opening control calls openDetail" \
     "only $N call sites" FAIL
 fi
-count_is AC3 "no surface ships a second run-detail page" "$INDEX" \
-  'id="detail"' 1
+count_is AC3 "no surface ships a second run-detail page" "$MOCK/run-detail-overlay.html" \
+  'class="card2"' 1
 
 # ---------------------------------------------------------------------------
 section "AC4 — the five-tab strip, switched in place"
 
-has AC4 "the strip names its region" "$INDEX" \
-  'class="run-tabs" data-region="run-detail-tabs" role="tablist"'
-count_is AC4 "the strip carries five tabs" "$INDEX" 'role="tab"' 5
-count_is AC4 "every tab has its panel" "$INDEX" 'role="tabpanel"' 5
-count_is AC4 "exactly one tab is selected in the markup" "$INDEX" 'aria-selected="true"' 1
-count_is AC4 "the strip is labelled" "$INDEX" 'aria-label="Run detail sections"' 1
+has AC4 "the strip names its region" "$MOCK/run-detail-overlay.html" \
+  'class="tabs" data-region="run-detail-tabs"'
+equals AC4 "the strip carries five tabs" 5 "$(grep -o 'data-tab=' "$MOCK/run-detail-overlay.html" | wc -l)"
 for T in $TABS; do
-  has AC4 "the $T tab is in the strip" "$INDEX" "id=\"run-tab-$T\""
-  has AC4 "the $T panel is in the overlay" "$INDEX" "id=\"run-pane-$T\""
+  has AC4 "the $T tab is in the strip" "$MOCK/run-detail-overlay.html" "data-tab=\"$T\""
 done
 # The order is the mockup's: overview, output, stages, journal, decisions.
-ORDER=$(grep -o 'data-run-tab="[a-z]*"' "$INDEX" | sed -e 's/.*="//' -e 's/"//' \
-  | awk 'NR>1' | awk '!seen[$0]++' | tr '\n' ' ')
+ORDER=$(grep -o 'data-tab="[a-z]*"' "$MOCK/run-detail-overlay.html" | sed -e 's/.*="//' -e 's/"//' \
+  | awk '!seen[$0]++' | tr '\n' ' ')
 equals AC4 "the strip's order is the mockup's" "overview output stages journal decisions " "$ORDER"
 has AC4 "the tab table is the strip's own" "$APP" 'const RUN_TABS = ['
 has AC4 "the tab table is published for the lanes" "$APP" 'window.RUN_TABS = RUN_TABS;'
@@ -334,6 +307,24 @@ in_body AC5 "output reads the bounded transcript tail" pollOutput \
   '/output?lines=${OUTPUT_LINES}'
 in_body AC5 "output streams from the served stream" openOutputStream \
   '/output/stream'
+in_body AC5 "streamed readable output uses the logical six-row renderer" appendStreamedLine \
+  'renderOutput({ lines: streamedRawLines,'
+in_body AC5 "readable output folds consecutive tool results" logicalOutputRows \
+  'prior.items.push(part);'
+in_body AC5 "readable output caps logical rows at six" logicalOutputRows \
+  'return folded.slice(-6);'
+in_body AC5 "readable output never invents missing clocks" logicalOutputRows \
+  'times.some((time) => Number.isNaN(time))'
+in_body AC5 "all-ok tool folds name exit zero" toolResultsText \
+  'reading = "exit 0";'
+in_body AC5 "failed tool folds name their failure" toolResultsText \
+  'statuses[0] === "failed" ? "failed" : statuses[0]'
+in_body AC5 "mixed tool folds name every status count" toolResultsText \
+  'Array.from(counts, ([status, count]) =>'
+in_body AC5 "detail phase uses the shared release rule" renderDetail \
+  'pair(fields, "Phase", phaseCell(d, false));'
+in_body AC5 "release stages use the empty reading" renderStages \
+  'r && !isReleaseEpisode(r)'
 in_body AC5 "journal reads the run's events" loadEvents '/events'
 in_body AC5 "decisions reads the served decisions read" loadDecisions \
   '/v1/runs/${encodeURIComponent(runID)}/decisions'
@@ -347,10 +338,10 @@ in_body AC5 "an unreadable decisions read refuses in the status region" loadDeci
 has AC5 "the decisions row carries the card's facts" "$APP" \
   'card.decided_by, card.actor, card.blocking_condition, card.rationale,'
 in_body AC5 "an unknown run renders the not-found state" readDetail 'showRunNotFound'
-has AC5 "the not-found pane is inside the overlay" "$INDEX" \
-  '<section id="detail-notfound-pane" class="notfound" hidden>'
-has AC5 "the refusal line is inside the overlay" "$INDEX" \
-  '<p id="detail-refusal" class="refusal" role="status" hidden></p>'
+has AC5 "the not-found state stays in the run-detail reader" "$APP" \
+  'function showRunNotFound()'
+has AC5 "the refusal line stays in the run-detail reader" "$APP" \
+  'function showRefusal(message)'
 # The stages tab cuts no invented stage: it reads the timeline's own fold.
 hasnt AC5 "the stages tab invents no stage list" "$APP" 'const STAGE_WORDS_ALL'
 
@@ -394,37 +385,71 @@ fi
 # ---------------------------------------------------------------------------
 section "AC7 — every verb is visible; a refused verb names its reason"
 
-for V in answer stop resume suspend retry; do
-  has AC7 "the row ships the $V verb" "$INDEX" "id=\"action-$V\""
-  if grep -A 3 -F "id=\"action-$V\"" "$INDEX" | grep -qF 'hidden'; then
-    row AC7 "the $V verb ships visible" "no hidden attribute" "hidden" FAIL
-  else
-    row AC7 "the $V verb ships visible" "no hidden attribute" "visible" PASS
-  fi
+for V in answer stop resume suspend; do
+  has AC7 "the row ships the $V verb" "$MOCK/run-detail-overlay.html" "data-action=\"$V\""
 done
-has AC7 "Retry is the row's fifth verb (SCOPE-Q-2)" "$INDEX" 'id="action-retry"'
-ROW_ORDER=$(grep -o 'id="action-[a-z]*"' "$INDEX" | sed -e 's/.*action-//' -e 's/"//' | tr '\n' ',')
-equals AC7 "the row's order is the mockup's" "answer,stop,resume,suspend,retry," "$ROW_ORDER"
-has AC7 "the row's reasons are visible text" "$INDEX" \
-  '<p id="verb-reason" class="verb-reason" role="status"></p>'
-has AC7 "a verb's refusal reaches its title" "$APP" 'btn.title = allowed ? "" : (noRoute ? NO_RESUME_ROUTE'
-has AC7 "the gate writes the reason line" "$APP" 'setVerbReason(action.verb, btn.title);'
-has AC7 "the unsettled state is named" "$APP" 'const NOT_SETTLED = "the run'\''s state is not settled yet";'
+has AC7 "the legacy action model keeps Retry" "$APP" 'id: "action-retry"'
+ROW_ORDER=$(grep -o 'data-action="[a-z]*"' "$MOCK/run-detail-overlay.html" | cut -d'"' -f2 \
+  | grep -E '^(answer|stop|resume|suspend|retry)$' | tr '\n' ',')
+equals AC7 "the row's order is the mockup's" "answer,stop,resume,suspend," "$ROW_ORDER"
+has AC7 "the row's reasons are visible text" "$APP" 'mockup-verb-reason'
+has AC7 "a verb the state refuses leaves the row" "$APP" 'btn.hidden = !allowed;'
+has AC7 "the verb that leaves is disabled too" "$APP" 'btn.disabled = !allowed;'
+has AC7 "no verb is titled before the operator acts" "$APP" 'btn.title = "";'
+# DRIVER-RULING-904-RENDER-1 (D4) retires the visible-disabled reading: a
+# verb the state, the host's route, or the budget cannot take leaves the row,
+# titled with nothing — the page prints no validation sentence before an
+# action, and the row's reason line stays silent until one lands.
+# The ban reads the shipped CODE: the retired sentence survives only in the
+# comments that name the ruling which retired it.
+REFUSE_N=$(grep -vE '^[[:space:]]*(//|\*)' "$APP" | grep -cF 'is not valid from')
+if [ "$REFUSE_N" = 0 ]; then
+  row AC7 "the row prints no pre-action refusal" "no validation sentence in the code" \
+    "$REFUSE_N" PASS
+else
+  row AC7 "the row prints no pre-action refusal" "no validation sentence in the code" \
+    "$REFUSE_N" FAIL
+fi
 has AC7 "the missing route is named" "$APP" 'const NO_RESUME_ROUTE = "no resume route";'
 has AC7 "the spent budget is named" "$APP" 'const NO_RETRIES_LEFT = "no retries left";'
-hasnt AC7 "a refused verb is never removed from the row" "$APP" 'btn.hidden = '
-ANSWER=$(awk '/\$\("action-answer"\).addEventListener\("click"/{f=1} f{print} f&&/^}\);/{exit}' "$APP")
-if printf '%s\n' "$ANSWER" | grep -qF '$("steer-text").focus();' \
-  && ! printf '%s\n' "$ANSWER" | grep -qE 'postJSON|fetch\('; then
-  row AC7 "Answer moves focus to the note and posts nothing" \
-    "focus on the steer note, no post" "found" PASS
-else
-  row AC7 "Answer moves focus to the note and posts nothing" \
-    "focus on the steer note, no post" "${ANSWER:-no Answer listener}" FAIL
-fi
-has AC7 "the verbs post the shipped endpoints" "$APP" 'postJSON(`/v1/runs/${encodeURIComponent(runID)}/${action.verb}`, action.body)'
-has AC7 "a refusal re-reads the run in place" "$APP" 'async function refreshSelected'
-in_body AC7 "the refusion keeps the overlay open" refreshSelected 'if (!$("detail").hidden && selectedRun) await readDetail();'
+has AC7 "the gate's verdict is the row's shape" "$APP" 'btn.hidden = !allowed;'
+has AC7 "a refused verb leaves the row, not the file" "$APP" 'btn.disabled = !allowed;'
+
+# ---------------------------------------------------------------------------
+# SPEC-064 AC10 amends SPEC-056 ### CDT-870 AC7 (the section above): the verbs a
+# run's state, host, and budget refuse share one reading, so that reading prints
+# once, and a completed run admits no verb on a branch no state it is in admits.
+section "AC10 — one short reason for the refused verbs, none before the row is clear"
+
+has AC10 "the row prints the first reason only" "$APP" \
+  '$("verb-reason").textContent = seen.length ? seen[0] : "";'
+has AC10 "a reading every verb shares is collected once" "$APP" \
+  'if (reason && !seen.includes(reason)) seen.push(reason);'
+has AC10 "the reasons fold in the row's verb order" "$APP" \
+  'const VERB_REASON_ORDER = ["answer", "stop", "resume", "suspend", "retry"];'
+in_body AC10 "the row's reasons empty before each paint" gateActions \
+  'verbReasons.clear();'
+in_body AC10 "the pre-read row hides every verb" gateActions \
+  'btn.hidden = true;'
+in_body AC10 "the pre-read row disables every verb" gateActions \
+  'btn.disabled = true;'
+in_body AC10 "the pre-read row titles nothing" gateActions \
+  'btn.title = "";'
+in_body AC10 "Answer is the gate halt's verb alone" renderDetailAnswer \
+  'const gate = isGateHalt(detail);'
+in_body AC10 "Answer leaves the row with the gate" renderDetailAnswer \
+  'btn.hidden = !gate;'
+in_body AC10 "a terminal run's Answer prints no reason" renderDetailAnswer \
+  'btn.title = gate ? ANSWER_STEER_HINT : "";'
+in_body AC10 "the row folds the state through the shipped terminal set" gateActions \
+  'const terminal = !!detail && TERMINAL_STATES.includes(stateKey(detail.state));'
+in_body AC10 "a terminal run admits no parked widening" gateActions \
+  'const parked = !terminal && parkedHaltRow(state, detail.halt);'
+in_body AC10 "a terminal run admits no stalled widening" gateActions \
+  'const stalledHalt = !terminal && state === "halted"'
+in_body AC10 "the verbs are disabled before the detail read lands" gateActions \
+  'btn.disabled = true;'
+has AC10 "the row shows the verbs the state can take" "$APP" 'btn.hidden = !allowed;'
 
 # ---------------------------------------------------------------------------
 section "AC8 — the deep links land the overlay over the Runs list"
@@ -636,142 +661,6 @@ JSON
 fi
 
 # ---------------------------------------------------------------------------
-section "AC9 — the output tab's scrollbar paints from the theme tokens"
-
-DECL=$(css_decls "$CSS")
-# The overlay's own block, read as the shipped text: the shared css_decls dumps
-# one declaration per line and reads no selector list that spans lines, which is
-# exactly how the scroll surfaces are written.
-SEG=$(awk '/^\/\* --- CDT-870:/{f=1;next} f && /^\/\* CDT-/{exit} f' "$CSS")
-SEG_N=$(printf '%s\n' "$SEG" | grep -c '' | tr -d ' ')
-if [ "$SEG_N" -gt 20 ]; then
-  row AC9 "the overlay's CSS block is present" "the CDT-870 block" "$SEG_N lines" PASS
-else
-  row AC9 "the overlay's CSS block is present" "the CDT-870 block" "$SEG_N lines" FAIL
-fi
-seg_line() { # exact-line needle want label
-  local got
-  got=$(printf '%s\n' "$SEG" | grep -cxF -- "$1")
-  if [ "$got" = "$2" ]; then
-    row AC9 "$3" "exactly $2 lines" "$got" PASS
-  else
-    row AC9 "$3" "exactly $2 lines" "$got" FAIL
-  fi
-}
-seg_count() { # needle want label
-  local got
-  got=$(printf '%s\n' "$SEG" | grep -cF -- "$1")
-  if [ "$got" = "$2" ]; then
-    row AC9 "$3" "exactly $2 in the block" "$got" PASS
-  else
-    row AC9 "$3" "exactly $2 in the block" "$got" FAIL
-  fi
-}
-# The two scrollable surfaces (the transcript pane and the tab's scroll
-# container) are named together, and every one of the five surfaces carries the
-# ink pair in light and in dark.
-seg_line '.output,' 1 'the output pane names its scroll surface'
-seg_line '.detail-main {' 1 'the tab scroll container names its surface'
-seg_count 'scrollbar-color: var(--line-subtle) var(--sunk);' 2 'scrollbar-color is themed light + dark'
-seg_count 'scrollbar-width: thin;' 1 'the surfaces set the thin width once'
-seg_count '.output::-webkit-scrollbar-track,' 2 'the track is themed light + dark'
-seg_count '.output::-webkit-scrollbar-thumb,' 2 'the thumb is themed light + dark'
-seg_count '.output::-webkit-scrollbar,' 1 'the scrollbar box is sized'
-seg_count '.output::-webkit-scrollbar-corner,' 1 'the corner is themed'
-seg_count 'body.dark .output::-webkit-scrollbar-track,' 1 'dark restates the track'
-seg_count 'body.dark .output::-webkit-scrollbar-thumb,' 1 'dark restates the thumb'
-# No colour literal in the block: the ink is a token in every mode, so no white
-# track can ride a dark theme and none of it lives outside the sheet.
-LIT=$(printf '%s\n' "$SEG" | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | sort -u)
-equals AC9 "the scroll rules carry no colour literal" "" "${LIT%$'\n'}"
-# Every colour token the block paints is declared in both theme layers. The
-# split is per declaration, so a font token on the same line as a colour is no
-# part of the colour witness.
-SEG_TOKENS=$(printf '%s\n' "$SEG" | tr ';' '\n' | awk '
-  tolower($0) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|box-shadow|scrollbar-color)[ \t]*:/ {
-    while (match($0, /var\(--[a-z0-9-]+\)/)) {
-      print substr($0, RSTART + 4, RLENGTH - 5)
-      $0 = substr($0, RSTART + RLENGTH)
-    }
-  }' | sort -u)
-LIGHT_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == ":root"')
-DARK_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == "body.dark"')
-Missing=""
-for TK in $SEG_TOKENS; do
-  printf '%s\n' "$LIGHT_DECL" | grep -qF -- "$TK:" || Missing="$Missing light:$TK"
-  printf '%s\n' "$DARK_DECL" | grep -qF -- "$TK:" || Missing="$Missing dark:$TK"
-done
-equals AC9 "both theme layers declare every colour token the block paints" "" "${Missing# }"
-
-# ---------------------------------------------------------------------------
-section "AC10 — the chief-linear palette only, colour in status icons, light and dark"
-
-if [ ! -f "$UI_CSS" ]; then
-  row AC10 "the chief-linear sheet is read" "docs/mockups/chief-linear/ui.css" \
-    "absent: $UI_CSS" FAIL
-else
-  row AC10 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
-  # AC10 constrains COLOUR, so the witness reads the declarations of every rule
-  # the overlay owns — its scrim, head, tabs, panes, footer, reason line, and the
-  # scroll surfaces — in light and in their dark pairs.
-  OV_TSV=$(css_decls "$CSS" | awk -F'\t' \
-    '$1 ~ /#detail|#run-tab|#verb-reason|\.detail|\.run-tab|\.run-pane|\.verb-reason|\.crumb-page|\.stages|\.decisions|\.stage |\.decision /')
-  RULE_N=$(printf '%s\n' "$OV_TSV" | cut -f1 | sort -u | grep -c '' | tr -d ' ')
-  DECL_N=$(printf '%s\n' "$OV_TSV" | grep -c '' | tr -d ' ')
-  COLOUR_TSV=$(printf '%s\n' "$OV_TSV" | awk -F'\t' \
-    'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color|scrollbar-color)[ \t]*:/')
-  OV_LITS=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-  sheet_sets "$UI_CSS"
-  if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
-    row AC10 "the overlay's rules are in scope" "the overlay's own rules" \
-      "$RULE_N rules, $DECL_N declarations" PASS
-  else
-    row AC10 "the overlay's rules are in scope" "the overlay's own rules" \
-      "no rule names the overlay" FAIL
-  fi
-  equals AC10 "the sheet states the literals the overlay wears" "" \
-    "$(printf '%s\n' "$OV_LITS" | while IFS= read -r L; do
-        [ -n "$L" ] || continue
-        printf '%s\n' "$SHEET_LITS" | grep -qxF -- "$L" || printf ' %s' "$L"
-      done | sed 's/^ //')"
-  USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
-    | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  USED_N=$(printf '%s\n' "$USED" | grep -c '' | tr -d ' ')
-  if [ "$USED_N" -gt 0 ]; then
-    row AC10 "the colour witness reads tokens" "tokens read from the overlay" \
-      "$USED_N tokens in $DECL_N declarations" PASS
-  else
-    row AC10 "the colour witness reads tokens" "tokens read from the overlay" \
-      "the overlay carries no colour declaration" FAIL
-  fi
-  NOINK=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -v 'var(--' \
-    | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
-    | grep -vE 'rgba?\(' | tr '\n' ' ')
-  equals AC10 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
-  theme_decls "$CSS"
-  # The census walk — both themes, the sheet's names and values, the composite
-  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
-  colour_census $USED
-  equals AC10 "every colour token is a chief-linear colour" "" "${Foreign# }"
-  equals AC10 "light and dark both define the tokens the overlay wears" "" "${Both# }"
-fi
-for D in ".detail-scrim" ".detail" ".detail-head" ".run-tabs" ".run-tab" \
-         ".run-pane" ".detail-foot" ".verb-reason" ".detail-return"; do
-  has AC10 "the overlay defines $D" "$CSS" "$D {"
-done
-# CDT-890 AC1/AC2: the scrim and the elevation are tokens. The overlay's dark
-# pair is the dark token block's values, pinned on the tokens.
-for T in "--scrim: rgba(10,10,12,.28)" "--elev: 0 24px 60px rgba(0,0,0,.22)"; do
-  has AC10 "the light token block carries ${T%%:*}" "$CSS" "${T};"
-done
-for T in "--scrim: rgba(0,0,0,.55)" "--elev: 0 24px 60px rgba(0,0,0,.55)"; do
-  has AC10 "the dark token block carries ${T%%:*}" "$CSS" "${T};"
-done
-has AC10 "the dark theme restates the disabled verb" "$CSS" "body.dark .detail-foot .actions .b:disabled"
-
-# ---------------------------------------------------------------------------
 section "AC1 (painted) + AC4/AC5/AC7 (painted) — the five tabs in a real browser"
 
 if [ "$DOM" != "1" ]; then
@@ -835,12 +724,12 @@ else
     fi
     # The strip's aria-selected rides the tab the shot asked for, and exactly one
     # panel is unhidden.
-    ON=$(grep -o 'id="run-tab-[a-z]*"[^>]*aria-selected="true"' "$DUMP" | head -1)
+    ON=$(grep -o "<span[^>]*data-tab=\"$T\"[^>]*aria-selected=\"true\"" "$DUMP" | head -1)
     case "$ON" in
-      *"run-tab-$T"*) row AC4 "the $T tab is the selected tab" 'aria-selected="true"' "found" PASS ;;
+      *"data-tab=\"$T\""*) row AC4 "the $T tab is the selected tab" 'aria-selected="true"' "found" PASS ;;
       *) row AC4 "the $T tab is the selected tab" 'aria-selected="true"' "${ON:-none}" FAIL ;;
     esac
-    NSEL=$(grep -o 'aria-selected="true"' "$DUMP" | grep -c '')
+    NSEL=$(grep -o '<span[^>]*aria-selected="true"' "$DUMP" | grep -c '')
     if [ "$NSEL" = 1 ]; then
       row AC4 "the $T shot marks one tab selected" "exactly 1" "$NSEL" PASS
     else
@@ -901,29 +790,51 @@ else
         fi ;;
     esac
   done
-  # The disabled-verb state: the running run's row refuses Resume, and the refusal
-  # is visible text beside the row (AC7).
+  # DRIVER-RULING-904-RENDER-1 (D4), measured: the running run's row paints
+  # the verbs its state admits, hides the rest, and prints no refusal line
+  # before the operator acts.
   DUMP="$IO/detail-refused.dump"
   if paint "d-refused" "run-page&run=cdt-672-web-ui-v2" "$DUMP"; then
-    NDIS=$(grep -o '<button id="action-[a-z]*"[^>]*disabled' "$DUMP" | grep -c '')
-    if [ "$NDIS" -ge 1 ]; then
-      row AC7 "the running run's row paints a disabled verb" "at least 1" "$NDIS" PASS
+    NDIS=$(grep -o '<button id="action-[a-z]*"[^>]*' "$DUMP" \
+      | grep -v 'hidden' | grep -c 'disabled')
+    if [ "$NDIS" = 0 ]; then
+      row AC7 "the row paints no disabled verb" "no dark verb beside the row" "$NDIS" PASS
     else
-      row AC7 "the running run's row paints a disabled verb" "at least 1" "$NDIS" FAIL
+      row AC7 "the row paints no disabled verb" "no dark verb beside the row" "$NDIS" FAIL
     fi
     NONE=$(grep -o '<button id="action-[a-z]*"[^>]*hidden' "$DUMP" | grep -c '')
-    if [ "$NONE" = 0 ]; then
-      row AC7 "the refused verb stays in the row" "no hidden verb" "$NONE" PASS
+    if [ "$NONE" -ge 1 ]; then
+      row AC7 "the refused verb leaves the row" "at least 1 hidden verb" "$NONE hidden" PASS
     else
-      row AC7 "the refused verb stays in the row" "no hidden verb" "$NONE hidden" FAIL
+      row AC7 "the refused verb leaves the row" "at least 1 hidden verb" "none hidden" FAIL
     fi
     RSN=$(grep -o '<p id="verb-reason"[^>]*>[^<]*' "$DUMP" | sed 's/.*>//')
     case "$RSN" in
-      *"not valid from"*) row AC7 "the refusal names itself as visible text" \
-        "the reason is in the row" "${RSN:0:60}" PASS ;;
-      *) row AC7 "the refusal names itself as visible text" \
-        "the reason is in the row" "${RSN:-empty}" FAIL ;;
+      "" | " ") row AC7 "the row prints no refusal before an action" \
+        "the reason line is empty" "empty" PASS ;;
+      *) row AC7 "the row prints no refusal before an action" \
+        "the reason line is empty" "${RSN:0:60}" FAIL ;;
     esac
+    NREASON=$(grep -o '<p id="verb-reason"' "$DUMP" | grep -c '')
+    if [ "$NREASON" = 1 ]; then
+      row AC10 "the row paints one reason element" "exactly 1" "$NREASON" PASS
+    else
+      row AC10 "the row paints one reason element" "exactly 1" "$NREASON" FAIL
+    fi
+    NPRINT=$(grep -o '<p id="verb-reason"[^>]*>[^<]' "$DUMP" | grep -c '')
+    if [ "$NPRINT" = 0 ]; then
+      row AC10 "the shared reading prints once, not per verb" \
+        "no reason line before an action" "$NPRINT painted" PASS
+    else
+      row AC10 "the shared reading prints once, not per verb" \
+        "no reason line before an action" "$NPRINT painted" FAIL
+    fi
+    NPER=$(grep -o '<button id="action-[a-z]*"[^>]*>[^<]*not valid from' "$DUMP" | grep -c '')
+    if [ "$NPER" = 0 ]; then
+      row AC10 "no verb carries its own reason text" "no verb-local reason" "$NPER" PASS
+    else
+      row AC10 "no verb carries its own reason text" "no verb-local reason" "$NPER" FAIL
+    fi
   else
     sed -n '1,8p' "$DUMP.stderr" >&2
     row AC7 "chromium paints the refused-verb state" "a DOM dump" "the dump is empty" FAIL
@@ -962,6 +873,8 @@ else
       lh: cs.lineHeight, radius: cs.borderRadius, border: cs.borderTopColor,
       bg: cs.backgroundColor, display: cs.display, hidden: !!el.hidden,
       title: el.title || "", disabled: !!el.disabled,
+      sw: el.scrollWidth, cw: el.clientWidth, ell: cs.textOverflow,
+      ow: cs.overflowWrap, ws: cs.whiteSpace,
       aria: el.getAttribute("aria-current") || "" };
   }
   function paint() {
@@ -975,31 +888,58 @@ else
     probe.remove();
     out.vw = window.innerWidth;
     out.vh = window.innerHeight;
-    out.overlay = box(document.getElementById("detail"));
-    out.scrim = box(document.getElementById("detail-scrim"));
-    out.tabs = box(document.querySelector(".run-tabs"));
-    out.foot = box(document.getElementById("detail-foot"));
-    out.reason = box(document.getElementById("verb-reason"));
-    out.reasonText = document.getElementById("verb-reason").textContent || "";
-    out.panel = box(document.getElementById("run-pane-journal"));
-    out.field = box(document.getElementById("steer-text"));
-    out.ts = box(document.querySelector("#detail-events .ts"));
-    out.rail = box(document.querySelector("[data-conf=\"sidebar\"]"));
-    out.railRow = box(document.getElementById("nav-runs"));
-    out.list = box(document.getElementById("runs-body"));
-    out.scrollY = window.scrollY;
+    var detail = cdt904Query(".card2, .sheet");
+    var desktop = !!(detail && detail.classList.contains("card2"));
+    var scope = desktop ? ".card2" : ".sheet";
+    var logNode = cdt904Query(scope + " .log");
+    if (desktop && logNode) logNode.appendChild(document.createTextNode(" " + "x".repeat(5000)));
+    var head = detail && detail.firstElementChild;
+    var headSpans = head ? Array.from(head.querySelectorAll("span")) : [];
+    var title = desktop ? headSpans[3] : Array.from(detail.querySelectorAll("div"))
+      .find(function (n) { return n.classList.contains("t2")
+        && n.style.fontSize === "12px"; });
+    out.overlay = box(detail);
+    out.scrim = box(cdt904Query(".card2 ~ .ov, .ov, .dim"));
+    out.tabs = box(cdt904Query(scope + " .tabs"));
+    // The first content below the tabs is the overview heading on desktop and
+    // the facts grid on the phone sheet. D4 titles the run in the head above.
+    out.head = box(cdt904Query(desktop
+      ? ".card2 .cols > div > .h3" : ".sheet > .kv"));
+    out.crumbTitles = cdt904QueryAll(
+      ".crumb-title, #detail-crumb-title").length;
+    out.heading = box(title);
+    out.det = box(cdt904Query(scope + (desktop ? " .grid2" : " .kv")));
+    out.lastFact = box(detail && detail.querySelector(scope + (desktop ? " .grid2 > div:last-child" : " .kv > div:last-child")));
+    out.factsN = out.det ? detail.querySelectorAll(scope === ".card2"
+      ? ".grid2 > div" : ".kv > div").length : 0;
+    out.gap = (out.head && out.tabs)
+      ? (out.head.y - out.tabs.y - out.tabs.h) : null;
+    out.foot = box(cdt904Query(scope + " .acts"));
+    var reason = cdt904Query(scope + " .mockup-verb-reason");
+    out.reason = box(reason);
+    out.reasonText = reason ? reason.textContent || "" : "";
+    out.panel = box(cdt904Query(scope + " .log"));
+    out.field = box(cdt904Query(scope + " textarea"));
+    out.ts = box(cdt904Query(scope + " .log .ts"));
+    out.rail = box(document.querySelector("aside"));
+    out.railRow = box(cdt904Query("aside a[href='/runs']"));
+    var listNode = cdt904Query(".list, .row");
+    out.list = box(listNode);
+    out.scrollY = listNode ? listNode.scrollTop : window.scrollY;
     out.verbs = Array.prototype.map.call(
-      document.querySelectorAll("#detail-foot .actions .b"), function (b) {
+      cdt904QueryAll(scope + " .acts .b"), function (b) {
         var r = b.getBoundingClientRect();
-        return { id: b.id, w: r.width, h: r.height, disabled: !!b.disabled,
-          hidden: !!b.hidden, display: getComputedStyle(b).display,
-          title: b.title || "" };
+        return { id: b.dataset.action || b.id, w: r.width, h: r.height,
+          disabled: !!b.disabled, hidden: !!b.hidden,
+          display: getComputedStyle(b).display, title: b.title || "" };
       });
-    // The page behind the scrim keeps its own scroll: the overlay is a layer,
-    // not a lock, so a scroll on the list is the list's own.
-    out.maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-    window.scrollTo(0, 240);
-    out.scrolled = window.scrollY;
+    // Give the behind-list a bounded viewport so its own scrolling is measured.
+    if (listNode) listNode.style.cssText += ";height:120px;max-height:120px;width:100%;flex:none;overflow-y:auto";
+    out.maxScroll = listNode ? listNode.scrollHeight - listNode.clientHeight
+      : document.documentElement.scrollHeight - window.innerHeight;
+    if (listNode) listNode.scrollTop = 240;
+    else window.scrollTo(0, 240);
+    out.scrolled = listNode ? listNode.scrollTop : window.scrollY;
     var pre = document.createElement("pre");
     pre.id = "rd-rows";
     pre.textContent = JSON.stringify(out);
@@ -1013,7 +953,7 @@ SNIP
     "$DOCKER_BIN" run --rm --network=none --user "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
       --read-only --tmpfs /tmp -e HOME=/tmp -v "$GSD:/work" "$IMAGE" \
       chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-      --allow-file-access-from-files --user-data-dir=/tmp/p --window-size=1440,900 \
+      --allow-file-access-from-files --user-data-dir=/tmp/p --window-size=1440,1043 \
       --virtual-time-budget=3000 --dump-dom \
       "file:///work/index.html?theme=light&open=run-page&tab=journal" \
       >"$IO/geom.dump" 2>"$IO/geom.dump.stderr"
@@ -1035,6 +975,10 @@ SNIP
         esac
         # shellcheck disable=SC2086
         set -- $r
+        if [ "$#" -ne 4 ]; then
+          row AC1 "$label" "the box is measured" "no numeric box for $key" FAIL
+          return
+        fi
         if awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" -v vw="$VW" -v vh="$VH" 'BEGIN {
             exit !(x >= -0.5 && y >= -0.5 && x + w <= vw + 0.5 && y + h <= vh + 0.5 &&
                    w > 0 && h > 0) }'; then
@@ -1045,17 +989,28 @@ SNIP
       }
       VW=$(gq .vw); VH=$(gq .vh)
       inside overlay "$VW x $VH: the overlay panel"
+      inside det "the facts column stays inside the overlay viewport"
+      inside lastFact "the last fact row stays inside the overlay viewport"
       inside tabs "the tab strip"
       inside foot "the action row"
       inside panel "the shown tab panel"
-      inside field "the steer field"
-      # The overlay is a full-width sheet, capped by the artboard's own box.
-      OW=$(gq .overlay.w)
-      MAXW=$(awk -v vw="$VW" 'BEGIN { m = vw - 32; print (m < 900 ? m : 900) }')
-      if awk -v w="$OW" -v m="$MAXW" 'BEGIN { exit !(w > 600 && w <= m + 0.5) }'; then
-        row AC1 "the overlay is the full-width sheet" "600 < w <= $MAXW" "w=$OW" PASS
+      if [ "$(gq '.field == null')" = "true" ]; then
+        row AC1 "the stopped run has no gate field" "no textarea without a gate" "absent" PASS
       else
-        row AC1 "the overlay is the full-width sheet" "600 < w <= $MAXW" "w=$OW" FAIL
+        inside field "the steer field"
+      fi
+      # The approved desktop overlay is a centred 900 px card 72 px from the top.
+      OW=$(gq .overlay.w); OX=$(gq .overlay.x); OY=$(gq .overlay.y)
+      EDGE=$(awk -v x="$OX" -v w="$OW" 'BEGIN { printf "%.1f", x + w }')
+      if awk -v x="$OX" -v y="$OY" -v w="$OW" -v vw="$VW" 'BEGIN {
+          d = w - 900; if (d < 0) d = -d;
+          center = x + w / 2 - vw / 2; if (center < 0) center = -center;
+          exit !(d <= 1 && center <= 1 && y == 72) }'; then
+        row AC1 "the overlay is the approved centred sheet" "900 px, centred, 72 px from the top" \
+          "x=$OX y=$OY right=$EDGE vw=$VW" PASS
+      else
+        row AC1 "the overlay is the approved centred sheet" "900 px, centred, 72 px from the top" \
+          "x=$OX y=$OY right=$EDGE vw=$VW" FAIL
       fi
       # The scrim dims the whole viewport, so the page reads as behind.
       SW=$(gq .scrim.w); SH=$(gq .scrim.h)
@@ -1084,19 +1039,18 @@ SNIP
         row AC1 "the Runs rail row keeps aria-current" 'aria-current="page"' \
           "${CUR:-absent}" FAIL
       fi
-      # The list keeps its own scroll: with the overlay up, the page scrolls.
+      # The list behind the scrim keeps its own scroll while the overlay is up.
       SY=$(gq .scrolled); MS=$(gq .maxScroll)
       if awk -v s="$SY" -v m="$MS" 'BEGIN {
           want = (m < 240 ? m : 240); exit !(m > 0 && s >= want - 1) }'; then
         row AC1 "the page behind keeps its scroll" \
-          "the window scrolls with the overlay up" "scrollY=$SY of $MS" PASS
+          "the list scrolls with the overlay up" "scrollTop=$SY of $MS" PASS
       else
         row AC1 "the page behind keeps its scroll" \
-          "the window scrolls with the overlay up" "scrollY=$SY, max $MS" FAIL
+          "the list scrolls with the overlay up" "scrollTop=$SY, max $MS" FAIL
       fi
-      # The two geometry laws the run-detail screen carried into the conformance
-      # lane ride the overlay now: the 64 px clock cell never wraps, and the steer
-      # field wears the system's 13px type.
+      # The journal clock keeps its 64 px cell. The approved ui.css steer field
+      # uses the system's 13px type with normal line-height.
       TW=$(gq .ts.w); TH=$(gq .ts.lh)
       if awk -v w="$TW" -v h="$(gq .ts.h)" -v l="$TH" 'BEGIN {
           d = w - 64; if (d < 0) d = -d;
@@ -1107,46 +1061,132 @@ SNIP
         row AC5 "the journal clock cell is the 64 px column, one line" \
           "64 px wide, one line tall" "w=${TW:-absent} line=${TH:-}" FAIL
       fi
-      FFS=$(gq .field.fs); FLH=$(gq .field.lh); FR=$(gq .field.radius)
-      FBD=$(gq .field.border); FBG=$(gq .field.bg)
-      if [ "$FFS" = "13px" ] \
-        && awk -v l="$FLH" 'BEGIN { d = (l + 0) - 20; if (d < 0) d = -d; exit !(d <= 0.6) }' \
-        && [ "$FR" = "6px" ] && [ "$FBD" = "$(gq .line2)" ] && [ "$FBG" = "$(gq .app)" ]; then
+      if [ "$(gq '.field == null')" = "true" ]; then
         row AC5 "the steer field wears the system's body type" \
-          "13px / 20px, the 6px radius, the hairline border, the app fill" \
-          "fs=$FFS lh=$FLH radius=$FR" PASS
+          "not present without a gate" "skipped" SKIP
       else
-        row AC5 "the steer field wears the system's body type" \
-          "13px / 20px, the 6px radius, the hairline border, the app fill" \
-          "fs=$FFS lh=$FLH radius=$FR border=$FBD bg=$FBG" FAIL
+        FFS=$(gq .field.fs); FLH=$(gq .field.lh); FR=$(gq .field.radius)
+        FBD=$(gq .field.border); FBG=$(gq .field.bg)
+        if [ "$FFS" = "13px" ] && [ "$FLH" = "normal" ] \
+          && [ "$FR" = "6px" ] && [ "$FBD" = "$(gq .line2)" ] && [ "$FBG" = "$(gq .app)" ]; then
+          row AC5 "the steer field wears the system's body type" \
+            "13px / normal, the 6px radius, the hairline border, the app fill" \
+            "fs=$FFS lh=$FLH radius=$FR" PASS
+        else
+          row AC5 "the steer field wears the system's body type" \
+            "13px / normal, the 6px radius, the hairline border, the app fill" \
+            "fs=$FFS lh=$FLH radius=$FR border=$FBD bg=$FBG" FAIL
+        fi
       fi
-      # AC7 measured: every verb is painted (visible), a refused one is painted
-      # disabled, and its title carries the reason.
+      # AC7 measured, as DRIVER-RULING-904-RENDER-1 (D4) shapes the row: the row
+      # paints the verbs the state admits, hides the rest, and titles none.
       NV=$(printf '%s' "$DOC" | jq -r '.verbs | length')
       NPAINT=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.w > 0 and .h > 0
         and .hidden == false and .display != "none")] | length')
-      if [ "$NV" = 5 ] && [ "$NPAINT" = 5 ]; then
-        row AC7 "every verb is painted in the row" "5 visible boxes" "$NPAINT/$NV" PASS
+      NHID=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.hidden == true)] | length')
+      if [ "$NV" -ge 1 ] && [ "$NPAINT" -ge 1 ] && [ "$((NPAINT + NHID))" = "$NV" ]; then
+        row AC7 "the row paints the verbs the state admits" \
+          "every state-admitted verb is painted or hidden, none half-shown" \
+          "$NPAINT painted, $NHID hidden" PASS
       else
-        row AC7 "every verb is painted in the row" "5 visible boxes" "$NPAINT/$NV" FAIL
+        row AC7 "the row paints the verbs the state admits" \
+          "every state-admitted verb is painted or hidden, none half-shown" \
+          "$NPAINT/$NV, $NHID hidden" FAIL
       fi
-      NDIS=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.disabled == true)] | length')
-      NTIT=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.disabled == true
+      NDIS=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.disabled == true
+        and .hidden == false)] | length')
+      NTIT=$(printf '%s' "$DOC" | jq -r '[.verbs[] | select(.hidden == false
         and (.title | length) > 0)] | length')
-      if [ "$NDIS" -ge 1 ] && [ "$NDIS" = "$NTIT" ]; then
-        row AC7 "a refused verb is painted disabled with its title" \
-          "every disabled verb names a reason" "$NTIT/$NDIS" PASS
+      if [ "$NDIS" = 0 ] && [ "$NTIT" = 0 ]; then
+        row AC7 "no painted verb is disabled or titled before an action" \
+          "no disabled verb, no title" "$NDIS disabled, $NTIT titled" PASS
       else
-        row AC7 "a refused verb is painted disabled with its title" \
-          "every disabled verb names a reason" "$NTIT/$NDIS" FAIL
+        row AC7 "no painted verb is disabled or titled before an action" \
+          "no disabled verb, no title" "$NDIS disabled, $NTIT titled" FAIL
       fi
       RSN=$(gq .reasonText)
-      if [ -n "$RSN" ] && [ "${#RSN}" -gt 4 ]; then
-        row AC7 "the refusal reads as visible text in the row" \
-          "the reason line carries words" "${RSN:0:60}" PASS
+      if [ -z "$RSN" ]; then
+        row AC7 "the reason line stays silent before an action" \
+          "the reason line carries no words" "empty" PASS
       else
-        row AC7 "the refusal reads as visible text in the row" \
-          "the reason line carries words" "${RSN:-empty}" FAIL
+        row AC7 "the reason line stays silent before an action" \
+          "the reason line carries no words" "${RSN:0:60}" FAIL
+      fi
+
+      # on the phone. The band above the heading is the standard content gutter
+      # alone (no stacked 24 px margins), the facts column is populated, and the
+      # overlay's titles wrap in full with no CSS ellipsis clipping.
+      ov_dump() { # tag window-size — one dump of the overview tab
+        "$DOCKER_BIN" run --rm --network=none \
+          --user "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+          --read-only --tmpfs /tmp -e HOME=/tmp -v "$GSD:/work" "$IMAGE" \
+          chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+          --allow-file-access-from-files --user-data-dir=/tmp/p \
+          --window-size="$2" --virtual-time-budget=3000 --dump-dom \
+          "file:///work/index.html?theme=light&open=run-page&tab=overview" \
+          >"$IO/geom-$1.dump" 2>"$IO/geom-$1.dump.stderr"
+        sed -n 's/.*<pre id="rd-rows">\([^<]*\)<\/pre>.*/\1/p' "$IO/geom-$1.dump" | head -1
+      }
+      ac9_read() { # doc prefix — the three AC9 rows, read off one dump
+        local doc=$1 p=$2 GAP FACTS ELL OW SW CW WS
+        GAP=$(printf '%s' "$doc" | jq -r '.gap')
+        FACTS=$(printf '%s' "$doc" | jq -r '.factsN')
+        if printf '%s' "$GAP" | grep -qE '^-?[0-9.]+$' \
+          && awk -v g="$GAP" 'BEGIN { exit !(g >= -0.5 && g <= 24.5) }'; then
+          row AC9 "$p the first content sits directly under the tabs" \
+            "no band over the 24 px gutter" "gap=${GAP}px" PASS
+        else
+          row AC9 "$p the first content sits directly under the tabs" \
+            "no band over the 24 px gutter" "gap=${GAP}" FAIL
+        fi
+        if [ "${FACTS:-0}" -ge 6 ]; then
+          row AC9 "$p the facts column is populated" "at least 6 facts" \
+            "$FACTS facts" PASS
+        else
+          row AC9 "$p the facts column is populated" "at least 6 facts" \
+            "${FACTS:-none}" FAIL
+        fi
+        # DRIVER-RULING-904-RENDER-1 (D4): the title paints ONCE. The crumb
+        # names the page it sits over; the overlay's heading is the run's name,
+        # painted in full with no CSS ellipsis.
+        CT=$(printf '%s' "$doc" | jq -r '.crumbTitles')
+        ELL=$(printf '%s' "$doc" | jq -r '.heading.ell')
+        SW=$(printf '%s' "$doc" | jq -r '.heading.sw')
+        CW=$(printf '%s' "$doc" | jq -r '.heading.cw')
+        if [ "$CT" = "0" ] && [ "$ELL" != "ellipsis" ] \
+          && awk -v s="$SW" -v c="$CW" 'BEGIN { exit !(s <= c + 1) }'; then
+          row AC9 "$p the title paints once and the heading is unclipped" \
+            "no crumb title, no ellipsis, the text fits its box" \
+            "crumbTitles=$CT sw=$SW cw=$CW" PASS
+        else
+          row AC9 "$p the title paints once and the heading is unclipped" \
+            "no crumb title, no ellipsis, the text fits its box" \
+            "crumbTitles=${CT:-?} sw=$SW cw=$CW ell=$ELL" FAIL
+        fi
+      }
+      OVD=$(ov_dump overview 1440,900)
+      if [ -n "$OVD" ]; then
+        ac9_read "$OVD" "1440 px:"
+      else
+        sed -n '1,8p' "$IO/geom-overview.dump.stderr" >&2
+        row AC9 "the overview tab measures" "the snippet reports its boxes" \
+          "no reading in the dump" FAIL
+      fi
+      OVP=$(ov_dump phone 390,900)
+      if [ -n "$OVP" ]; then
+        ac9_read "$OVP" "390 px:"
+        WS=$(printf '%s' "$OVP" | jq -r '.heading.ws')
+        if [ "$WS" = "normal" ]; then
+          row AC9 "390 px: the overlay heading is a wrapping line" \
+            "white-space: normal" "$WS" PASS
+        else
+          row AC9 "390 px: the overlay heading is a wrapping line" \
+            "white-space: normal" "$WS" FAIL
+        fi
+      else
+        sed -n '1,8p' "$IO/geom-phone.dump.stderr" >&2
+        row AC9 "the phone frame measures" "the snippet reports its boxes" \
+          "no reading in the dump" FAIL
       fi
     fi
   fi

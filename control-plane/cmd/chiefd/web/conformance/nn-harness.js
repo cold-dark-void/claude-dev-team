@@ -24,6 +24,15 @@
   // inboxRows() — the inbox rows as the page marks them: the run id the row's
   // pick carries and the selected mark the card's selection paints.
   function inboxRows() {
+    if (window.cdt904QueryAll) {
+      var visible = cdt904QueryAll("#inbox-list .inbox-row");
+      if (visible.length) {
+        return visible.map(function (r) {
+          return { run: r.getAttribute("data-mockup-run") || "",
+            selected: r.classList.contains("sel") };
+        });
+      }
+    }
     return Array.prototype.map.call(
       document.querySelectorAll("#inbox-list .inbox-row"), function (r) {
         var p = r.querySelector("a.inbox-pick");

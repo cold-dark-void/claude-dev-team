@@ -25,7 +25,7 @@ WEB="$HERE/cmd/chiefd/web"
 LANES=("$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh"
        "$WEB/test-chief-run-ticket.sh" "$WEB/test-chief-run-detail.sh"
        "$WEB/test-chief-needs.sh" "$WEB/test-chief-chat-today.sh"
-       "$WEB/test-chief-design-system.sh")
+       "$WEB/test-chief-design-system.sh" "$WEB/test-chief-live-data.sh")
 
 STATUS=0
 

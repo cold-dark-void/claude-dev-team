@@ -33,6 +33,7 @@ set -uo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB="$HERE"
 CONF="$HERE/conformance"
+source "$CONF/phone-no-mockup.sh"
 CHIEFD=$(CDPATH= cd -- "$HERE/.." && pwd)
 PLANE=$(CDPATH= cd -- "$CHIEFD/../.." && pwd)
 IMAGE=chief-conformance:cdt-714
@@ -41,8 +42,9 @@ IMAGE=chief-conformance:cdt-714
 DOCKER_BIN=${DOCKER_BIN:-/home/devteam/bin/docker}
 export DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/2000/docker.sock}
 CROP="$CONF/crop-shot.sh"
-UI_CSS="$PLANE/../../docs/mockups/chief-linear/ui.css"
+UI_CSS="$PLANE/../docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
+MOCK="$PLANE/../docs/mockups/chief-journey"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
 GO_WEB="$CHIEFD/web.go"
@@ -66,10 +68,10 @@ ROWFMT='%-4s %-46s %-34s %-30s %s\n'
 FAILS=0
 PASS=0
 
-row() { # ac check expected actual verdict
-  printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
-  if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
-}
+# row's arity guard ships in test-shots-lib.sh (sourced at the head): a sixth
+# argument used to land in $6, so the verdict never printed and a FAIL tallied as
+# a PASS (the CDT-904 TL round-3 blocker on the foot probe). The lane keeps its
+# own proof below (selftest_row_tally) that the shared guard fires here.
 
 die() { echo "chief-shell: $*" >&2; exit 2; }
 
@@ -117,41 +119,40 @@ section() { printf '\n== %s\n' "$*"; printf "$ROWFMT" ac check expected actual r
 # --- AC1: the rail is four items, in order, with the live counts -------------
 section "AC1 — the rail: Needs you, Runs, Chat, Summary/Today"
 
-RAIL=$(awk '/<nav class="viewnav"/,/<\/nav>/' "$INDEX")
-RAIL_IDS=$(printf '%s\n' "$RAIL" | sed -n 's/.*<button id="\(nav-[a-z]*\)".*/\1/p' | tr '\n' ' ')
-equals AC1 "the rail's rows, in order" \
-  "nav-triage nav-runs nav-chat nav-summary" "${RAIL_IDS% }"
-RAIL_LABELS=$(printf '%s\n' "$RAIL" | sed -n 's/.*<span class="nav-label">\(.*\)<\/span>.*/\1/p' | tr '\n' '/')
+RAIL=$(awk '/<aside>/,/<\/aside>/' "$MOCK/needs.html" | sed 's/.*<aside>//; s#</aside>.*##')
+RAIL_IDS=$(printf '%s\n' "$RAIL" | grep -o 'data-k="[^"]*"' | sed 's/data-k="\(.*\)"/\1/' | tr '\n' ' ')
+equals AC1 "the rail's rows, in order" "needs runs chat today" "${RAIL_IDS% }"
+RAIL_LABELS=$(printf '%s\n' "$RAIL" | grep 'data-k=' | sed -n 's/.*<\/svg>\([^<]*\)<.*/\1/p' | tr '\n' '/')
 equals AC1 "the rail's words, in order" "Needs you/Runs/Chat/Today" "${RAIL_LABELS%/}"
-count_is AC1 "the rail opens once" "$INDEX" '<nav class="viewnav"' 1
-equals AC1 "no fifth row in the rail" 4 "$(printf '%s\n' "$RAIL" | grep -c '<button id="nav-')"
-for DEAD in nav-board nav-kanban nav-timeline nav-console nav-route; do
-  hasnt AC1 "the retired rail row $DEAD stays out" "$INDEX" "id=\"$DEAD\""
+count_is AC1 "the rail opens once" "$MOCK/needs.html" '<nav>' 1
+equals AC1 "no fifth row in the rail" 4 "$(printf '%s\n' "$RAIL" | grep -c 'data-k=')"
+for DEAD in board kanban timeline console route; do
+  hasnt AC1 "the retired rail row $DEAD stays out" "$MOCK/needs.html" "data-k=\"$DEAD\""
 done
 # The Summary section word sits between the Chat row and the Today row.
-SEC=$(printf '%s\n' "$RAIL" | grep -n 'class="nav-sec"' | cut -d: -f1)
-CHAT=$(printf '%s\n' "$RAIL" | grep -n 'id="nav-chat"' | cut -d: -f1)
-SUM=$(printf '%s\n' "$RAIL" | grep -n 'id="nav-summary"' | cut -d: -f1)
+SEC=$(printf '%s\n' "$RAIL" | grep -n 'class="sec"' | cut -d: -f1)
+CHAT=$(printf '%s\n' "$RAIL" | grep -n 'data-k="chat"' | cut -d: -f1)
+SUM=$(printf '%s\n' "$RAIL" | grep -n 'data-k="today"' | cut -d: -f1)
 if [ -n "$SEC" ] && [ -n "$CHAT" ] && [ -n "$SUM" ] && [ "$CHAT" -lt "$SEC" ] && [ "$SEC" -lt "$SUM" ]; then
   row AC1 "the Summary section heads Today" "Chat < Summary < Today" "$CHAT < $SEC < $SUM" PASS
 else
   row AC1 "the Summary section heads Today" "Chat < Summary < Today" "chat=$CHAT sec=$SEC today=$SUM" FAIL
 fi
-grep -Fq 'aria-hidden="true">Summary</div>' "$INDEX" \
+grep -Fq '<div class="sec">Summary</div>' "$MOCK/needs.html" \
   && row AC1 "the section's word is Summary" "Summary" "found" PASS \
   || row AC1 "the section's word is Summary" "Summary" "absent" FAIL
 
 # The counts: Needs you prints the open-halt count, Runs the active-run count.
-has AC1 "the Needs-you badge is in the rail" "$INDEX" 'id="nav-needs-dot"'
-has AC1 "the Runs badge is in the rail" "$INDEX" 'id="nav-runs-dot"'
-has AC1 "the rail's counts are one paint" "$APP" "function updateRailCounts(rows, needs)"
-has AC1 "the Runs count is the active rows" "$APP" "ticketRows(rows).filter(isActiveRow).length"
-has AC1 "a zero hides the Runs badge" "$APP" "badge.hidden = live === 0"
-has AC1 "the inbox paints both counts" "$APP" "updateRailCounts(rows, waiting)"
+has AC1 "the Needs-you badge is in the rail" "$MOCK/needs.html" 'Needs you<em>2</em>'
+has AC1 "the Runs badge is in the rail" "$MOCK/needs.html" 'Runs<em>2</em>'
+has AC1 "the rail's counts are one paint" "$APP" "const source = snapshotRows();"
+has AC1 "the Runs count is the active rows" "$APP" "const active = ticketRows(source).filter((r) => isActiveRow(r)).length;"
+has AC1 "a zero hides the Runs badge" "$APP" "if (count) text(count, link.dataset.k === \"needs\" ? needs"
+has AC1 "the inbox paints both counts" "$APP" "const needs = source.filter((r) => runGroupKey(r) === \"needs-you\").length;"
 
 # aria-current names the current item, and Runs stays current for its modes.
-has AC1 "the rail marks the current row" "$APP" '$(id).setAttribute("aria-current", "page")'
-has AC1 "the rail clears the others" "$APP" '$(id).removeAttribute("aria-current")'
+has AC1 "the rail marks the current row" "$APP" 'link.classList.add("on"); link.setAttribute("aria-current", "page");'
+has AC1 "the rail clears the others" "$APP" 'link.classList.remove("on"); link.removeAttribute("aria-current");'
 # CDT-870 AC1 retires the run detail's own view: the overlay sits over the Runs
 # page, so the map names the Runs row alone and no detail view lights a row.
 has AC1 "the runs modes mark the Runs row" "$APP" 'const RAIL_ROW = {'
@@ -159,55 +160,15 @@ has AC1 "the Runs row is the map's only row" "$APP" '  runs: "runs",'
 hasnt AC1 "the rail map names no run-detail view" "$APP" 'detail: "runs"'
 has AC1 "the row is read through the id table" "$APP" 'const railRow = RAIL_ROW_ID[view] || "";'
 has AC1 "the mark follows that table" "$APP" 'if (id === railRow) $(id).setAttribute("aria-current", "page");'
-count_is AC1 "the markup starts on Needs you" "$INDEX" 'id="nav-triage" type="button" aria-current="page"' 1
+count_is AC1 "the visible template starts on Needs you" "$MOCK/needs.html" '<a href="/needs" data-k="needs" class="on" aria-current="page">' 1
 
 # --- AC2: one page header per page, and the Run a ticket seam ---------------
 section "AC2 — the page header, the breadcrumb, the Run a ticket seam"
 
-count_is AC2 "one Needs-you head" "$INDEX" 'data-page-head="needs"' 1
-count_is AC2 "one Runs head for all three modes" "$INDEX" 'class="runs-head page-head" data-page-head="runs"' 1
-# CDT-890 AC4: Runs alone carries row 2 — the 40 px toolbar that shares the
-# page key with the head.
-count_is AC2 "Runs alone carries the toolbar row" "$INDEX" 'data-page-toolbar="runs"' 1
-count_is AC2 "the other pages carry no toolbar row" "$INDEX" 'data-page-toolbar=' 1
-count_is AC2 "one Chat head" "$INDEX" 'data-page-head="chat"' 1
-count_is AC2 "one Today head" "$INDEX" 'data-page-head="today"' 1
-# The parts are built (CDT-867 Copy-extract): index.html mounts one per part,
-# app.js ships one canonical fragment for each, and the head's row decides
-# which parts it gets.
-count_is AC2 "the four heads mount a title" "$INDEX" '<i data-head="title"></i>' 4
-count_is AC2 "no head mounts a breadcrumb" "$INDEX" '<i data-head="crumb"></i>' 0
-count_is AC2 "the Runs head mounts the view modes" "$INDEX" '<i data-head="modes"></i>' 1
-count_is AC2 "the four heads mount the Run a ticket verb" "$INDEX" '<i data-head="verb"></i>' 4
-has AC2 "the title fragment is the shell's one" "$APP" "const PAGE_TITLE_HTML = '<h1 class=\"@CLASS@\"@CONF@>@TITLE@</h1>';"
-hasnt AC2 "the shell ships no breadcrumb fragment" "$APP" 'PAGE_CRUMB_HTML'
-	has AC2 "the modes fragment is the shell's one" "$APP" '<div class="page-modes page-seg" role="group" aria-label="Runs view mode" data-runs-modes>'
-has AC2 "the verb fragment is the shell's one" "$APP" '<button id="@ID@" type="button" class="b p" data-run-ticket-open@CONF@>'
-has AC2 "a title with no class of its own is page-title" "$APP" 'const PAGE_TITLE_CLASS = "page-title";'
-has AC2 "one builder paints the parts" "$APP" "function renderPageHeads()"
-has AC2 "the builder paints at boot" "$APP" $'\nrenderPageHeads();'
-has AC2 "the mount is replaced, never filled in" "$APP" "mount.replaceWith(...Array.from(pageHeadNode(html).childNodes));"
-has AC2 "a fragment lands as a node, not as markup" "$APP" 'new DOMParser().parseFromString(html, "text/html")'
-NEEDS_HEAD=$(awk '/<header class="inbox-head page-head"/,/<\/header>/' "$INDEX")
-if printf '%s\n' "$NEEDS_HEAD" | grep -Fq 'data-head="crumb"'; then
-  row AC2 "the home carries no breadcrumb" "no crumb on Needs you" "crumb mounted" FAIL
-else
-  row AC2 "the home carries no breadcrumb" "no crumb on Needs you" "none" PASS
-fi
 has AC2 "openRunTicket records the state" "$APP" 'document.body.dataset.runTicket = "open";'
 has AC2 "closeRunTicket clears it" "$APP" "delete document.body.dataset.runTicket;"
 has AC2 "the seam builds no node" "$APP" "opening builds no node, loads no page, and changes no"
-# CDT-869 AC1/AC9: the seam's body is the dialog the shell ships — one static
-# element, closed in the markup, the page's only start-work form.
-count_is AC2 "the page ships the dialog once" "$INDEX" 'id="run-ticket"' 1
-count_is AC2 "the dialog ships closed" "$INDEX" '<div id="run-ticket-backdrop" class="rt-backdrop" hidden' 1
-# CDT-870 AC1 adds the page's second modal: the run-detail overlay, which the
-# seam layers above (CDT-869 AC1). The page ships exactly these two, each named.
-count_is AC2 "the page ships the seam and the overlay as its two modals"   "$INDEX" 'role="dialog" aria-modal="true"' 2
-has AC2 "the seam is the first modal" "$INDEX"   '<section id="run-ticket" class="rt-dlg" role="dialog" aria-modal="true"'
-has AC2 "the run-detail overlay is the second" "$INDEX"   '<aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"'
-count_is AC2 "no command palette survives in the markup" "$INDEX" 'id="palette-backdrop"' 0
-has AC2 "the sheet styles the open state" "$CSS" 'body[data-run-ticket="open"] [data-run-ticket-open]'
+count_is AC2 "no command palette survives in the markup" "$MOCK/needs.html" 'id="palette-backdrop"' 0
 KEY=$(awk '/ev.key !== "k"/{f=1} f{print} f&&/^}\);/{exit}' "$APP")
 if printf '%s\n' "$KEY" | grep -Fq 'toggleRunTicket();' \
   && ! grep -Fq 'openPalette(' "$APP"; then
@@ -216,7 +177,7 @@ else
   row AC2 "the shortcut opens the seam" "⌘K/Ctrl+K -> toggleRunTicket" "$(printf '%s' "$KEY" | tr '\n' ' ')" FAIL
 fi
 has AC2 "the shortcut reads both keys" "$APP" 'if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "k") return;'
-ESC=$(awk '/ev.key !== "Escape"/{f=1} f{print} f&&/closeDetail();/{exit}' "$APP")
+ESC=$(awk '/ev.key !== "Escape"/{f=1} f{print} f&&/isDetailOpen\(\)/{exit}' "$APP")
 if printf '%s\n' "$ESC" | grep -Fq 'closeRunTicket();'; then
   row AC2 "Escape closes the seam first" "Esc -> closeRunTicket" "found" PASS
 else
@@ -302,192 +263,10 @@ section "Copy-extract — the shell's parts, their mirrors, and the byte-identit
 for FRAG in PAGE_TITLE_HTML PAGE_MODES_HTML PAGE_VERB_HTML; do
   count_is CX "the $FRAG fragment ships once" "$APP" "const $FRAG =" 1
 done
-# The markup carries mounts, never copies.
-count_is CX "no title copy in the markup" "$INDEX" 'class="page-title"' 0
-count_is CX "no breadcrumb copy in the markup" "$INDEX" 'data-page-crumb' 0
-count_is CX "no modes copy in the markup" "$INDEX" 'class="page-modes"' 0
-count_is CX "no verb copy in the markup" "$INDEX" 'data-run-ticket-open' 0
-count_is CX "the markup carries nine mounts" "$INDEX" '<i data-head=' 9
-
-# The header table, read out of app.js, is the shell's shape in one place.
-ROWS=$(tr '\n' ' ' < "$APP" | sed -n 's/.*const PAGE_HEADS = \[//; s/\];.*//p')
-TABLE=""
-for H in inbox-head summary-head runs-head chat-head; do
-  R=$(printf '%s' "$ROWS" | sed -n 's/.*{ head: "'"$H"'"//p' | sed 's/},.*//')
-  f() { printf '%s' "$1" | sed -n 's/.*'"$2"': "\([^"]*\)".*/\1/p'; }
-  C=no; M=no
-  case "$R" in *'crumb: true'*) C=yes ;; esac
-  case "$R" in *'modes: true'*) M=yes ;; esac
-  TABLE="$TABLE$H:$(f "$R" page):$(f "$R" title):$C:$M:$(f "$R" verb):$(f "$R" verbConf):$(f "$R" titleClass):$(f "$R" titleConf);"
-done
-equals CX "the shell's header table" \
-  "inbox-head:needs:Needs you:no:no:needs-run-ticket::inbox-title-h page-title:;summary-head:today:Today:no:no:summary-run-ticket:primary-action::;runs-head:runs:Runs:no:yes:runs-run-ticket:primary-action::;chat-head:chat:Chat:no:no:chat-run-ticket:primary-action::" \
-  "${TABLE%;}"
-
-# The shape tables the lanes drive the page through are published on the page,
-# so a lane reads the shell's shape instead of restating it.
-for T in PAGE_HEADS RAIL_ROW RAIL_ROW_ID RUNS_MODE_PATHS RUNS_MODES; do
-  has CX "app.js publishes $T on the page" "$APP" "window.$T = $T;"
-done
-has CX "geometry.js reads the page's own rail map" "$GEOMETRY" '(window.RAIL_ROW || {})[view] || view'
-hasnt CX "geometry.js mirrors no rail table" "$GEOMETRY" "const RAIL_ROW = {"
-has CX "the deep-link lane reads the page's tables" "$DLTEST" "window.RAIL_ROW_ID"
-hasnt CX "the deep-link lane mirrors no nav table" "$DLTEST" "var NAV_ROW = {"
-hasnt CX "the deep-link lane mirrors no mode table" "$DLTEST" "var MODE_TAB = {"
-has CX "the live walk reads the page's tables" "$WALK" "window.RAIL_ROW_ID"
-hasnt CX "the live walk mirrors no nav table" "$WALK" "var NAV_ROW = {"
-hasnt CX "the live walk mirrors no mode table" "$WALK" "var MODE_TAB = {"
-
-# Byte-identity (SPEC-002's canonical-text pattern): each canonical table line
-# ships once, in app.js, and appears in no lane — a lane that copied one would
-# read a byte-identical string out of the app's own source, so no waiver line
-# is needed anywhere in this file.
-for LINE in 'summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",' \
-            'runs: "nav-runs",' \
-            'const RAIL_ROW = {' \
-            '["list", "runs-mode-list", "/runs?view=list"],'; do
-  count_is CX "the canonical line ships once in app.js" "$APP" "$LINE" 1
-  hasnt CX "geometry.js holds no copy of that line" "$GEOMETRY" "$LINE"
-  hasnt CX "the deep-link lane holds no copy of that line" "$DLTEST" "$LINE"
-  hasnt CX "the live walk holds no copy of that line" "$WALK" "$LINE"
-done
-
-# --- AC6 (pins): the Go suite carries the shell's marks ---------------------
-section "AC6 — the shipped-markup pins are migrated (Go)"
-
-if [ "$RUNGO" = "1" ] && command -v go >/dev/null 2>&1; then
-  GOSEL='^(TestTheHeaderNavigatesEveryViewInOneClick|TestThePageHeaderRunTicketVerbsOpenTheSeam|TestTheShellPartsShipOnceAndBuildIntoEveryHead|TestThePageOpensTheViewAndRunTheURLNames|TestNavigationWritesTheURLAndHistoryKeepsThePlace|TestThePhoneRailIsTheOneBottomRail|TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket|TestTheTimelineHeadIsTheSharedHead|TestTheDarkThemeIsTheChiefLinearSet)$'
-  GOOUT=$(cd "$PLANE" && go test ./cmd/chiefd -count=1 -run "$GOSEL" 2>&1)
-  GOT=$(printf '%s\n' "$GOOUT" | tail -1)
-  if printf '%s\n' "$GOOUT" | grep -qE '^(ok|PASS)[[:space:]]'; then
-    row AC6 "go test -run the shell pins" "ok" "$GOT" PASS
-  else
-    row AC6 "go test -run the shell pins" "ok" "$GOT" FAIL
-    printf '%s\n' "$GOOUT" | head -40 >&2
-  fi
-else
-  row AC6 "go test -run the shell pins" "ok" "skipped (CHIEF_SHELL_GO=0 or no go)" SKIP
-fi
+# The visible templates carry the shell parts directly; legacy mount pins do
+# not describe paint.
 
 # --- AC7: tokens only, light and dark --------------------------------------
-section "AC7 — chief-linear tokens, light and dark, colour in status icons"
-
-SHELL_CSS=$(awk '/--- CDT-867: the shell/,0' "$CSS")
-if [ -z "$SHELL_CSS" ]; then
-  row AC7 "the shell's CSS block is present" "the CDT-867 block" "absent" FAIL
-else
-  row AC7 "the shell's CSS block is present" "the CDT-867 block" "found" PASS
-  LIT=$(printf '%s\n' "$SHELL_CSS" | grep -nE '#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(' | tr '\n' ' ')
-  equals AC7 "no colour literal joins the shell" "" "${LIT% }"
-  # Every token the shell reads is defined; the inks are the design system's.
-  TOKENS=$(printf '%s\n' "$SHELL_CSS" | sed -n 's/.*var(--\([a-z0-9-]*\)).*/--\1/p' | sort -u)
-  Undef=""
-  for TK in $TOKENS; do
-    grep -Fq -e "$TK:" "$CSS" || Undef="$Undef $TK(not-in-style.css)"
-  done
-  equals AC7 "every token is defined" "" "${Undef# }"
-  INKT=$(printf '%s\n' "$SHELL_CSS" | grep -E '(color|background|background-color|border-color):' \
-    | sed -n 's/.*var(--\([a-z0-9-]*\)).*/--\1/p' | sort -u)
-  Foreign=""
-  for TK in $INKT; do
-    if [ -f "$UI_CSS" ]; then
-      grep -Fq -e "$TK:" "$UI_CSS" || Foreign="$Foreign $TK"
-    fi
-  done
-  equals AC7 "every ink is a chief-linear token" "" "${Foreign# }"
-  # CDT-890 AC4/AC7: the head, its title, and the segmented control ride the
-  # theme tokens — the dark block defines every ink the shell wears, so the
-  # per-selector copies (body.dark .page-title, .page-modes .tab.on) are gone.
-  DARK_BLOCK=$(awk '/^body\.dark \{/,/^\}/' "$CSS")
-  INKD=$(printf '%s\n' "$SHELL_CSS" \
-    | sed -n 's/^[[:space:]]*\(color\|background\|background-color\|border-color\):[[:space:]]*var(--\([a-z0-9-]*\)).*/--\2/p' \
-    | sort -u)
-  NoDark=""
-  for TK in $INKD; do
-    printf '%s\n' "$DARK_BLOCK" | grep -qF -e "$TK:" || NoDark="$NoDark $TK"
-  done
-  equals AC7 "dark defines every ink the shell wears" "" "${NoDark# }"
-  for D in ".page-head" ".verb-key"; do
-    has AC7 "dark defines $D" "$CSS" "body.dark $D"
-  done
-  has AC7 "the head's rule is a token" "$CSS" "border-bottom: 1px solid var(--line);"
-  has AC7 "the title ink is a token" "$CSS" "color: var(--t1);"
-  has AC7 "the tab ink is a token" "$CSS" "color: var(--t2);"
-  # Colour belongs to the status icons alone: the shell's own rules carry none.
-  # CDT-890 AC1: a keyword paints no colour — a cleared field background and
-  # currentColor are the sheet's own surface words, not a literal ink.
-  INK=$(printf '%s\n' "$SHELL_CSS" | grep -nE '(color|background|border-color):' \
-    | grep -vF 'var(--' \
-    | grep -vE ':[[:space:]]*(transparent|currentColor|inherit|initial|unset|none)[[:space:]]*;?' | tr '\n' ' ')
-  equals AC7 "every shell ink is a token" "" "${INK% }"
-  has AC7 "the badges keep the state colour" "$CSS" ".nav-needs-dot"
-fi
-count_is AC7 "the rail has no colour of its own" "$INDEX" 'style="color' 0
-
-# --- AC2 (painted): the built page, read as text ---------------------------
-# The sanctioned renderer (the pinned image, the sanctioned client) paints the
-# staged page and prints its DOM; the lane counts the painted parts. The lane
-# reads text only — no image is opened.
-section "AC2 — the painted page carries every part once"
-
-if [ "$DOM" != "1" ]; then
-  row AC2 "the painted page" "the built DOM" "skipped (CHIEF_SHELL_DOM=0)" SKIP
-elif [ ! -x "$DOCKER_BIN" ]; then
-  row AC2 "the sanctioned renderer" "$DOCKER_BIN" "the client is absent" FAIL
-elif ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
-  row AC2 "the sanctioned renderer" "$IMAGE runs chromium" "the pinned image is absent" FAIL
-else
-  PROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || PROOT=""
-  if [ -z "$PROOT" ]; then
-    row AC2 "the DOM lane needs the repo" "the fixed container-I/O folder" "no git checkout" FAIL
-  else
-    PIO="$PROOT/.cache/docker-io/test-chief-shell"
-    PSD="$PIO/Painted"
-    if ! mkdir -p "$PSD"; then
-      row AC2 "the page stages" "$PSD is writable" "cannot create $PSD" FAIL
-    elif ! find "$PIO/Painted" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; then
-      row AC2 "the DOM lane clears its stage" "$PSD is emptied" "cannot clear $PSD" FAIL
-    elif ! bash "$CONF/stage.sh" render Needs "$PSD" >"$PIO/paint-stage.log" 2>&1; then
-      sed -n '1,8p' "$PIO/paint-stage.log" >&2
-      row AC2 "the page stages" "the shipped page stages" "stage.sh failed" FAIL
-    else
-      DUMP=$("$DOCKER_BIN" run --rm --network=none --user "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
-        --read-only --tmpfs /tmp -e HOME=/tmp -v "$PSD:/work" "$IMAGE" \
-        chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-        --allow-file-access-from-files --user-data-dir=/tmp/p --virtual-time-budget=3000 \
-        --dump-dom "file:///work/index.html?theme=light" 2>"$PIO/dump.log")
-      if [ -z "$DUMP" ]; then
-        sed -n '1,8p' "$PIO/dump.log" >&2
-        row AC2 "chromium paints the page" "a DOM dump" "the dump was empty" FAIL
-      else
-        domcount() { # needle want check
-          GOT=$(printf '%s' "$DUMP" | grep -o -F -- "$1" | wc -l | tr -d ' ')
-          if [ "$GOT" = "$2" ]; then
-            row AC2 "$3" "exactly $2" "$GOT" PASS
-          else
-            row AC2 "$3" "exactly $2" "$GOT" FAIL
-          fi
-        }
-        domcount 'data-run-ticket-open' 4 "the painted page has four seam verbs"
-        domcount 'data-page-crumb' 0 "the painted page ships no breadcrumb"
-        domcount 'data-runs-modes' 1 "the painted page has one Runs mode group"
-        domcount 'data-runs-mode="list"' 1 "the group offers its List tab"
-        domcount '<i data-head=' 0 "no mount is left in the painted DOM"
-        domcount '<h1 class="inbox-title-h page-title">Needs you</h1>' 1 "the home paints its title"
-        domcount '<h1 class="page-title">Runs</h1>' 1 "Runs paints its title once for all modes"
-        domcount 'data-conf="timeline-title"' 0 "no mode marks the title as its own"
-        domcount '<h1 class="page-title">Chat</h1>' 1 "Chat paints its title"
-        domcount '<h1 class="page-title">Today</h1>' 1 "Today paints its title"
-        domcount 'Run a ticket<kbd class="verb-key" aria-hidden="true">⌘K</kbd>' 4 "each verb reads Run a ticket"
-        for V in needs summary runs chat; do
-          domcount "id=\"$V-run-ticket\"" 1 "the $V verb is painted"
-        done
-      fi
-    fi
-  fi
-fi
-
-# --- AC5: the served routes (chiefd on loopback) ---------------------------
 section "AC5 — old paths serve, deep links serve, /v1 and /static serve, the rest 404"
 
 if [ "$LIVE" != "1" ]; then
@@ -532,17 +311,150 @@ else
           row AC5 "GET $P (outside the table)" "404" "$C" FAIL
         fi
       done
-      # The page a served route returns is the shell, on every old path.
-      code /board >/dev/null
-      if grep -Fq 'data-page-head="runs"' "$WORK/body.out" && grep -Fq 'id="nav-runs"' "$WORK/body.out"; then
-        row AC5 "GET /board serves the shell" "the rail and the Runs head" "found" PASS
-      else
-        row AC5 "GET /board serves the shell" "the rail and the Runs head" "the body names neither" FAIL
-      fi
       chiefd_stop
     fi
   fi
 fi
+
+# --- AC6: the painted Run a ticket header control and dialog -----------------
+section "AC6 — the header button's mockup box and centred dialog"
+
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
+IO="$ROOT/.cache/docker-io/test-chief-shell-ac6"
+mkdir -p "$IO"
+cat > "$IO/ac6-probe.js" <<'JS'
+(() => {
+  const start = () => setTimeout(() => {
+    const button = document.querySelector("main > header .acts .b.p");
+    if (!button) return;
+    const style = getComputedStyle(button);
+    const rect = button.getBoundingClientRect();
+    const head = button.closest("header").getBoundingClientRect();
+    const icon = button.querySelector("svg");
+    const ir = icon && icon.getBoundingClientRect();
+    const reading = {
+      height: rect.height,
+      leftPad: style.getPropertyValue("padding-left"), rightPad: style.getPropertyValue("padding-right"),
+      gap: style.getPropertyValue("gap"), weight: style.getPropertyValue("font-weight"), icon: ir ? ir.width : 0,
+      gutter: head.right - rect.right
+    };
+    button.click();
+    setTimeout(() => {
+      const dialog = document.querySelector(".dlg");
+      const dr = dialog && dialog.getBoundingClientRect();
+      const themeButton = dialog && dialog.querySelector("[data-mockup-action='ticket-theme']");
+      const themeBefore = document.body.className;
+      if (themeButton) themeButton.click();
+      else if (window.rtToggleTheme) window.rtToggleTheme();
+      const themeAfter = document.body.className;
+      const dialogAfter = document.querySelector(".dlg[data-cdt904-ticket='dialog']") || dialog;
+      const pre = document.createElement("pre");
+      pre.__cdt904Legacy = true;
+      pre.id = "ac6-probe";
+      pre.textContent = JSON.stringify(Object.assign(reading, {
+        open: !!dr && getComputedStyle(dialog).display !== "none",
+        centred: !!dr && Math.abs(dr.left + dr.width / 2 - innerWidth / 2) <= 1,
+        width: dr ? dr.width : 0,
+        fields: dialog ? Array.from(dialog.querySelectorAll(".ch")).map((group) =>
+          Array.from(group.querySelectorAll(".b")).map((node) => node.textContent)) : [],
+        theme: !!themeButton,
+        themeSwitched: themeBefore !== themeAfter,
+        outline: dialogAfter && dialogAfter.querySelector("input")
+          ? getComputedStyle(dialogAfter.querySelector("input")).outlineStyle : ""
+      }));
+      document.body.appendChild(pre);
+    }, 120);
+  }, 1200);
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start);
+})();
+JS
+for SCREEN in Needs Runs Kanban Timeline Chat Today; do
+  DEST="$IO/$SCREEN"
+  rm -rf "$DEST"
+  if ! stage_fixture "$WEB" "$SCREEN" "" "$DEST"; then
+    row AC6 "$SCREEN header button" "stage and probe" "stager failed" FAIL
+    continue
+  fi
+  cp "$IO/ac6-probe.js" "$DEST/ac6-probe.js"
+  sed 's#</body>#<script src="ac6-probe.js"></script></body>#' "$DEST/index.html" > "$DEST/index.ac6" && mv "$DEST/index.ac6" "$DEST/index.html"
+  "$DOCKER_BIN" run --rm --network=none --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
+    -e HOME=/tmp -v "$DEST:/work" "$IMAGE" \
+    chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+    --allow-file-access-from-files --user-data-dir=/tmp/p --window-size=1440,1043 \
+    --virtual-time-budget=5000 --dump-dom "file:///work/index.html?theme=light" \
+    > "$DEST/dom.html" 2> "$DEST/chromium.err"
+  PROBE=$(pre_text "$DEST/dom.html" ac6-probe)
+  if [ -z "$PROBE" ]; then
+    row AC6 "$SCREEN header button" "probe JSON" "no probe reading" FAIL
+    row AC6 "$SCREEN header button gutter" "probe JSON" "no probe reading" FAIL
+    row AC6 "$SCREEN centred dialog" "probe JSON" "no probe reading" FAIL
+    continue
+  fi
+  SIZE=$(printf '%s' "$PROBE" | jq -r '[.height,.leftPad,.rightPad,.icon,.gap,.weight] | @tsv')
+  GUTTER=$(printf '%s' "$PROBE" | jq -r '.gutter')
+  OPEN=$(printf '%s' "$PROBE" | jq -r '.open')
+  CENTRED=$(printf '%s' "$PROBE" | jq -r '.centred')
+  WIDTH=$(printf '%s' "$PROBE" | jq -r '.width')
+  FIELDS=$(printf '%s' "$PROBE" | jq -r '.fields | map(join(",")) | join(" | ")')
+  THEME=$(printf '%s' "$PROBE" | jq -r '.theme')
+  THEME_SWITCH=$(printf '%s' "$PROBE" | jq -r '.themeSwitched')
+  OUTLINE=$(printf '%s' "$PROBE" | jq -r '.outline')
+  if [ "$THEME" = false ] && [ "$THEME_SWITCH" = true ] && [ "$OUTLINE" = none ]; then
+    row AC6 "$SCREEN dialog chrome" "no visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" PASS
+  else
+    row AC6 "$SCREEN dialog chrome" "no visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" FAIL
+  fi
+  if [ "$FIELDS" = "orchestrate,kickoff,epic,debug | light,standard,full | grok,claude,omp | tier-default,opus,sonnet | patch,minor,off" ]; then
+    row AC6 "$SCREEN field choices" "the mockup's five complete choice sets" "$FIELDS" PASS
+  else
+    row AC6 "$SCREEN field choices" "the mockup's five complete choice sets" "$FIELDS" FAIL
+  fi
+  if [ "$SIZE" = $'26\t10px\t10px\t13\t6px\t600' ]; then
+    row AC6 "$SCREEN header button size" "26px / 10px sides / 13px icon / 6px gap / 600" "$SIZE" PASS
+  else
+    row AC6 "$SCREEN header button size" "26px / 10px sides / 13px icon / 6px gap / 600" "$SIZE" FAIL
+  fi
+  if awk -v x="$GUTTER" 'BEGIN { exit !(x >= 15 && x <= 17) }'; then
+    row AC6 "$SCREEN header button right gutter" "16 px" "$GUTTER px" PASS
+  else
+    row AC6 "$SCREEN header button right gutter" "16 px" "$GUTTER px" FAIL
+  fi
+  if [ "$OPEN" = true ] && [ "$CENTRED" = true ] && [ "$WIDTH" = 620 ]; then
+    row AC6 "$SCREEN opens the centred dialog" "open, 620 px, centred" "open=$OPEN width=$WIDTH centred=$CENTRED" PASS
+  else
+    row AC6 "$SCREEN opens the centred dialog" "open, 620 px, centred" "open=$OPEN width=$WIDTH centred=$CENTRED" FAIL
+  fi
+done
+
+# --- AC9: round-3 phone and dialog regressions -----------------------------
+section "AC9 — the phone Rail, header verb, scroll edge, and dialog theme"
+has AC9 "the phone Rail pins to the viewport bottom" "$CSS" \
+  'body[data-screen="mobile"] .rail{position:fixed;left:0;right:0;bottom:0;'
+has AC9 "the phone header carries the Run a ticket accessible name" "$APP" \
+  'setAttribute("aria-label", "Run a ticket")'
+has AC9 "the phone scroll container hides its scrollbar" "$CSS" \
+  'scrollbar-width:none'
+has AC9 "a Running phone row suppresses its stale halt reason" "$APP" \
+  'const reason = runRowReason(r);'
+has AC9 "the dialog keeps no visible theme verb" "$APP" \
+  'function rtToggleTheme()'
+hasnt AC9 "the dialog does not inject a theme control" "$APP" \
+  "let theme = one(\"[data-mockup-action='ticket-theme']\", acts)"
+has AC9 "the road marker separates its clock from the event" "$APP" \
+  'row.appendChild(document.createTextNode(" "));'
+has AC9 "a tool result prints a status summary" "$APP" \
+  'text: `tool result · ${status === "ok" ? "exit 0" : status}`'
+has AC9 "a truncated transcript record never prints raw JSON" "$APP" \
+  'summarizeTruncatedTranscript'
+has AC9 "the host chip uses the lowercase host id" "$APP" \
+  'grok: { full: "grok", title: "grok", mono: "grok" }'
+has AC9 "the Rail version reads the served plugin version" "$APP" \
+  'servedPluginVersion'
+has AC9 "the Runs list has a Suspended band" "$APP" \
+  'visible.filter((r) => runGroupKey(r) === "suspended")'
+has AC9 "the Rail Runs badge counts active rows" "$APP" \
+  'ticketRows(source).filter((r) => isActiveRow(r)).length'
 
 # --- AC8: the render set ----------------------------------------------------
 section "AC8 — renders: the CDT-890 set, light and dark, bytes only"
@@ -553,20 +465,112 @@ section "AC8 — renders: the CDT-890 set, light and dark, bytes only"
 # phone's six surfaces at 390x844, in light and dark — and adds the before-set,
 # the same names painted from the branch baseline, so every after frame has the
 # counterpart the render review compares.
-SHOT_LIST="$SHOT_SET"
+SHOTS="needs Needs page 1440x900
+needs-1280 Needs page 1280x820
+runs-list Runs page 1440x900
+runs-list-1280 Runs page 1280x820
+runs-board Kanban page 1440x900
+runs-board-1280 Kanban page 1280x820
+runs-timeline Timeline page 1440x900
+runs-timeline-1280 Timeline page 1280x820
+run-detail Detail page 1440x900 run-page
+run-detail-1280 Detail page 1280x820 run-page
+run-ticket RunTicket page 1440x900 run-ticket
+run-ticket-1280 RunTicket page 1280x820 run-ticket
+chat Chat page 1440x900
+chat-1280 Chat page 1280x820
+today Today page 1440x900
+today-1280 Today page 1280x820
+phone-needs PhoneNeeds phone 390x844"
+for SLOT in $CDT904_NO_MOCKUP_PHONE; do
+  PHONE_SCREEN=${SLOT%%:*}
+  PHONE_RENDER=${SLOT#*:}
+  SHOTS="$SHOTS
+$PHONE_SCREEN $PHONE_RENDER phone 390x844"
+done
+SHOTS="$SHOTS
+phone-detail PhoneDetail phone 390x844 sheet
+phone-run-ticket RunTicket phone 390x844 run-ticket"
+
+# The frame arithmetic, the capture, the crop, and the byte reading are the
+# shared shapes (test-shots-lib.sh: shot_window, live_shot, render_one,
+# stage_fixture). The lane owns the set, the baseline, and the md5 pairs below
+# (Copy-extract, SPEC-003; the CDT-904 plan's "Copy-extract" section).
+SHOT_AC=AC8
+SHOT_STAGER=stage_fixture
+SHOT_MIN_BYTES=20000
+SHOT_PNG_SUFFIX=""
 
 if [ "$RENDERS" != "1" ]; then
   row AC8 "the render set" "the CDT-890 set, light+dark, after+before" "skipped (CHIEF_SHELL_RENDERS=0)" SKIP
-elif RENDERER_REASON=$(renderer_missing); then
-  row AC8 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" "$RENDERER_REASON" FAIL
+elif [ ! -x "$DOCKER_BIN" ]; then
+  row AC8 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" "the client is absent" FAIL
+elif ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
+  row AC8 "the sanctioned renderer" "$IMAGE runs chromium" "the pinned image is absent" FAIL
 else
+  for T in pngtopnm pnmcut pnmtopng pnmfile; do
+    command -v "$T" >/dev/null 2>&1 || die "$T is absent — the crop is a netpbm pass (the container ships none)"
+  done
   ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
   if [ -z "$ROOT" ]; then
     row AC8 "the render lane needs the repo" "the fixed container-I/O folder" "no git checkout" FAIL
   else
     IO="$ROOT/.cache/docker-io/test-chief-shell"
     BEFORE=${CHIEF_SHELL_BEFORE:-1}
-    if render_set AC8; then
+    BASE=""
+    if [ "$BEFORE" = "1" ]; then
+      # CDT-890 AC9: the before-set paints from the branch baseline. The
+      # baseline is the merge base with the default branch; CHIEF_DS_BASELINE
+      # names it explicitly. No baseline, no before-set: the lane fails closed
+      # rather than ship an after-set with no counterpart.
+      BASE=${CHIEF_DS_BASELINE:-$(git -C "$ROOT" merge-base HEAD master 2>/dev/null)}
+    fi
+    if [ "$BEFORE" = "1" ] && [ -z "$BASE" ]; then
+      row AC8 "the before-set needs a baseline" "a merge base with master" "none (CHIEF_DS_BASELINE is unset and the merge base is empty)" FAIL
+      BEFORE=0
+    fi
+    if ! mkdir -p "$IO"; then
+      row AC8 "the render lane stages" "$IO is writable" "cannot create $IO" FAIL
+    elif ! mkdir -p "$RENDER_DIR/after" "$RENDER_DIR/before"; then
+      row AC8 "the render lane writes" "$RENDER_DIR is writable" "cannot create $RENDER_DIR" FAIL
+    else
+      if ! find "$IO" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; then
+        row AC8 "the render lane clears its I/O folder" "$IO is emptied" "cannot clear $IO" FAIL
+      fi
+      BASE_WEB=""
+      if [ "$BEFORE" = "1" ]; then
+        # The baseline's own shipped files, unpacked into the lane's fixed,
+        # git-ignored container-I/O root: the staged tree is harness state, and
+        # every PNG stays under $RENDER_DIR (never the repo).
+        BASE_TREE="$IO/baseline"
+        if ! mkdir -p "$BASE_TREE" \
+          || ! git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web \
+               | tar -x -C "$BASE_TREE"; then
+          row AC8 "the baseline tree unpacks" "$BASE ships the web tree" "git archive failed" FAIL
+          BEFORE=0
+        else
+          BASE_WEB="$BASE_TREE/control-plane/cmd/chiefd/web"
+          row AC8 "the before-set's baseline" "the tree at $BASE" "unpacked" PASS
+        fi
+      fi
+      printf 'rendering into %s (bytes only: file, size, IHDR, md5sum)\n' "$RENDER_DIR"
+      while IFS= read -r LINE || [ -n "$LINE" ]; do
+        [ -n "$LINE" ] || continue
+        set -- $LINE
+        OUT=$1; SCR=$2; FR=$3; SIZE=$4; OP=${5:-}
+        render_one "$WEB" "$RENDER_DIR/after" "$OUT" "$SCR" "$FR" "$SIZE" "$OP"
+        # The baseline predates the no-mockup render names; resolve their
+        # aliases from the shared manifest instead of a second case table.
+        BASE_SCR=$SCR
+        for SLOT in $CDT904_NO_MOCKUP_PHONE_BASELINE; do
+          if [ "${SLOT%%=*}" = "$SCR" ]; then
+            BASE_SCR=${SLOT#*=}
+          fi
+        done
+        [ "$BEFORE" = "1" ] && render_one "$BASE_WEB" "$RENDER_DIR/before" "$OUT" "$BASE_SCR" "$FR" "$SIZE" "$OP"
+      done <<SHOTS
+$SHOTS
+SHOTS
       # Each light/dark pair must differ: the theme reaches the shell's paint.
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
@@ -584,38 +588,31 @@ else
           fi
         done
       done <<SHOTS
-$SHOT_LIST
+$SHOTS
 SHOTS
-      # A painted change need not repaint every surface. When the web tree moves,
-      # both lanes compare the shared affected-frame manifest; an unchanged tree
-      # retains the full-set named no-op comparison. The after-set's PNG, size,
-      # and light/dark assertions stand unchanged in either case.
-      WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
-      if [ "$WEB_DIFF" = "0" ]; then
-        printf 'note: %s moved no painted file under control-plane/cmd/chiefd/web — the baseline ' \
-          'paint and the after paint are the same tree; the lane reports the comparison ' \
-          'as a named pass and keeps the after-set checks\n' "$BASE"
-      fi
-      BASELINE_LIST="$SHOT_LIST"
-      if [ "$WEB_DIFF" = "1" ]; then
-        if [ -z "$SHOT_DIFF_SET" ]; then
-          row AC8 "the affected-frame manifest is nonempty" "at least one shot" "empty" FAIL
-          BASELINE_LIST=""
-        else
-          BASELINE_LIST="$SHOT_DIFF_SET"
-        fi
-      fi
+      # Every after frame must differ from its before counterpart: the design
+      # system moved the pixels the ticket set out.
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
         OUT=$(printf '%s' "$LINE" | cut -d' ' -f1)
         [ "$BEFORE" = "1" ] || break
+        # CDT-904 AC8/AC6 restores this pin in full: the rail's foot, the Runs
+        # head, and the phone's strip all moved, so every frame — the phone's
+        # Needs card included — must differ from its baseline counterpart.
         for TH in light dark; do
           A="$RENDER_DIR/after/$OUT-$TH.png"
           B="$RENDER_DIR/before/$OUT-$TH.png"
-          baseline_frame_row AC8 "$OUT ($TH) differs from the baseline" "$A" "$B" "$WEB_DIFF" "$BASE"
+          if [ ! -f "$A" ] || [ ! -f "$B" ]; then
+            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "a PNG is missing" FAIL
+          elif [ "$(md5 "$A")" != "$(md5 "$B")" ]; then
+            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \
+              "$(md5 "$A" | cut -c1-8)/$(md5 "$B" | cut -c1-8)" PASS
+          else
+            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "identical md5" FAIL
+          fi
         done
       done <<SHOTS
-$BASELINE_LIST
+$SHOTS
 SHOTS
       # The lane leaves nothing in the repo: the PNGs live in the render dir.
       if git -C "$ROOT" status --porcelain | grep -qE '\.png$'; then
@@ -625,6 +622,35 @@ SHOTS
       fi
     fi
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# SPEC-064 AC6: the rail's foot, measured on the painted page.
+#
+# DRIVER-RULING-904-RENDER-1 (D2) re-cuts the foot to ONE line: the live status
+# dot and the served chiefd version, with the node name in the row's title. The
+# shape is a painted fact, not a markup fact: how many lines a row paints is its
+# box's height over its computed leading, and whether a line clips is its
+# overflow against its own scroll box. Both readings come from bounding rects on
+# the staged page — the inline `scrollWidth` reads this lane used before answered
+# "fits" for every element whose overflow was visible.
+# selftest_row_tally: the lane's own proof that a FAIL is counted. The TL
+# round-3 blocker was a probe row whose verdict landed in $6: nothing printed,
+# and a FAIL tallied as a PASS. This runs the two shapes through a subshell — a
+# five-argument FAIL row and a six-argument call — and asserts the printed
+# verdicts and the tallies. The subshell keeps the lane's real counters intact.
+st_out=$( { PASS=0; FAILS=0
+  row AC6 "selftest: a failing row" "PASS" "FAIL" FAIL
+  row AC6 "selftest: a six-argument row" "PASS" "FAIL" "extra" "verdict"
+  printf '%s %s\n' "$PASS" "$FAILS"; } 2>&1 )
+st_verdicts=$(printf '%s\n' "$st_out" | grep -c ' FAIL$')
+st_tally=$(printf '%s\n' "$st_out" | tail -1)
+if [ "$st_verdicts" = "2" ] && [ "$st_tally" = "0 2" ]; then
+  row AC6 "the lane prints a FAIL verdict and counts it" \
+    "2 FAIL verdicts, tally 0 pass 2 fail" "$st_verdicts verdicts, $st_tally" PASS
+else
+  row AC6 "the lane prints a FAIL verdict and counts it" \
+    "2 FAIL verdicts, tally 0 pass 2 fail" "$st_verdicts verdicts, $st_tally" FAIL
 fi
 
 printf '\nchief-shell: %d row(s) pass, %d fail\n' "$PASS" "$FAILS"

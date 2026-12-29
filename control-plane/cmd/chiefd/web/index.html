@@ -46,35 +46,39 @@
       <span class="nav-label">Today</span>
     </button>
   </nav>
-  <!-- CDT-890 AC4: the rail's foot is the app's status block — the status
-       line (the day · the runs the page lists · the node reading), the
-       Needs-you `Now:` strip, and the version line, all left-aligned with the
-       brand text and muted. The node line (the one shared #conn, the C5 E12
-       hostname · runner reading) and the collapse icon keep their own row. -->
+  <!-- CDT-890 AC4: the rail's foot is the app's status block. -->
+  <!-- DRIVER-RULING-904-RENDER-1 (D2): the foot is ONE line. The live status
+       dot and the served chiefd version ride it, with the node name in the
+       row's title; the collapse control shares the line without adding one.
+       The day/run summary, the `Now:` counts, the `Open Runs` link, the host
+       clause, and the uptime clause all leave the desktop foot: two strings ran
+       together with no separator, the block wrapped over four lines, and it
+       repeated the Today summary and the rail's own Runs row. The phone keeps
+       its running strip (CDT-872 AC5) from the same markup — it is hidden on
+       the desktop and un-hidden by syncScreen on the phone fold. -->
   <div class="rail-foot">
-    <p id="rail-status" class="rail-status" data-conf="rail-status" aria-live="polite">
-      <span id="timeline-count" class="rail-status-line" data-conf="timeline-head"
-        aria-live="polite"></span><span id="summary-when" class="summary-when"></span>
+    <div class="rail-foot-row">
+    <p id="conn" class="conn node-status" data-state="down" title="">
+      <span class="dot" aria-hidden="true"></span><span id="conn-text"></span>
     </p>
-    <!-- CDT-871 AC3 / CDT-890 AC4: "What is running" is ONE summary line, not a
-         second runs list. The counts are the served rows' own group readings
-         and the one link opens the Runs page's list mode. It lives in the
-         rail's foot; the phone keeps it as its own running strip (CDT-872 AC5). -->
+    <!-- CDT-763-F3 (driver item G3), cut by CDT-904 AC6 and re-cut by
+         DRIVER-RULING-904-RENDER-1: the version text is the foot's one reading,
+         chiefd's own stamp, with the node name as its tooltip. The plugin's
+         version stays out of the painted line. -->
+    <p id="brand-version" class="brand-version" data-conf="rail-status"
+      aria-live="polite" title=""></p>
+    <button id="sidebar-toggle" type="button" aria-expanded="true"
+      title="Collapse the sidebar"><span class="nav-glyph" aria-hidden="true"><svg class="glyph-collapse" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg><svg class="glyph-expand" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.5 2.5v11"/></svg></span><span class="nav-label">Collapse</span></button>
+    </div>
+    <!-- CDT-871 AC3 / CDT-872 AC5: the phone's running strip. The counts are the
+         served rows' own group readings and the one link opens the Runs page's
+         list mode. It is the phone's surface — on the desktop rail it paints
+         nothing (style.css: `body[data-screen="desktop"] .needs-now`). -->
     <p id="needs-now" class="needs-now" role="status" data-conf="needs-now">
       <span id="needs-now-icon" class="needs-now-icon" aria-hidden="true"></span>
       <span id="needs-now-counts" class="needs-now-counts"></span>
       <a id="needs-now-link" class="needs-now-link" href="/runs?view=list">Open Runs</a>
     </p>
-    <!-- CDT-763-F3 (driver item G3): the served version, Inter in t3 — the
-         rail's footer line, no longer the brand row's (.ws <i>). -->
-    <p id="brand-version" class="brand-version"></p>
-    <div class="rail-foot-row">
-    <p id="conn" class="conn node-status" data-state="down">
-      <span class="dot" aria-hidden="true"></span><span id="conn-text">connecting…</span>
-    </p>
-    <button id="sidebar-toggle" type="button" aria-expanded="true"
-      title="Collapse the sidebar"><span class="nav-glyph" aria-hidden="true"><svg class="glyph-collapse" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg><svg class="glyph-expand" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.5 2.5v11"/></svg></span><span class="nav-label">Collapse</span></button>
-    </div>
   </div>
 </header>
 
@@ -126,7 +130,9 @@
             <div class="why-label">Why it stopped</div>
             <div id="decision-why-body" class="why-body">—</div>
           </div>
-          <pre id="decision-output" class="why-output" tabindex="0" data-conf="haltpanel-log"></pre>
+          <!-- CDT-904 recovery r3 (D4): the output box paints only when the tail
+               carries lines — app.js folds it for a run with nothing to read. -->
+          <pre id="decision-output" class="why-output" tabindex="0" data-conf="haltpanel-log" hidden></pre>
         </div>
         <p id="decision-refusal" class="refusal" role="status" hidden></p>
         <!-- CDT-763-F3 (ruling T5): the artboard's footer (needs.html:30) —
@@ -141,8 +147,8 @@
                POST /v1/runs/{run}/answer. The name rides aria-label, so the box
                is never clipped by a visually-hidden label. -->
           <textarea id="decision-steer-text" rows="2"
-            aria-label="Write the ruling the run records on its next stint"
-            placeholder="Write the ruling the run records on its next stint"></textarea>
+            aria-label="Write the ruling the run follows next"
+            placeholder="Write the ruling the run follows next"></textarea>
           <div id="answer-verbs" class="answer-verbs" role="radiogroup"
             aria-label="The verb the answer applies" data-conf="answer-verbs"></div>
           <!-- CDT-871 AC4: a halt that names no gate has no card verdict to
@@ -220,11 +226,8 @@
         <label id="rt-premise-name">Premise</label>
         <p id="rt-preview" class="rt-pv" aria-labelledby="rt-premise-name"
           data-conf="run-ticket-preview">Pick a ticket to compose the premise.</p>
-        <p class="rt-note">A free Slot takes the run at once; otherwise it waits and the
-          queue shows the wait as waiting.</p>
+        <p class="rt-note">The run starts when capacity is free; otherwise it waits in the queue.</p>
         <div class="rt-acts">
-          <button id="rt-theme" type="button" class="b g rt-theme"
-            data-conf="run-ticket-theme">Switch to the dark theme</button>
           <span class="rt-sp"></span>
           <button id="rt-cancel" type="button" class="b"
             data-conf="run-ticket-cancel-verb">Cancel</button>
@@ -310,15 +313,16 @@
       </section>
       <section class="summary-now" aria-label="Working now" data-conf="working-panel">
         <h2 class="sh">Working now</h2>
-        <p id="summary-working" class="box today-now" data-conf="today-working"></p>
+        <!-- CDT-904 AC2: the stanza's absence is one line of text — the section
+             carries no bordered box to stand empty. -->
+        <p id="summary-working" class="today-now" data-conf="today-working"></p>
       </section>
-      <p class="today-note">Today is a digest: it names ships, decisions, and open
-        halts — the runs list lives only on the Runs page.</p>
     </div>
   </section>
   <!-- CDT-868 AC1/AC5: the Runs page is ONE page. The list (the runs the
-       journal holds, in the four bands, with the picked run answered in the
-       drawer beside it), the board (the same four bands as columns of cards),
+       journal holds, in the four bands — CDT-904 R5: full width, the picked
+       run answered by the full-width detail overlay, never a side panel), the
+       board (the same four bands as columns of cards),
        and the timeline (one lane per run, one segment per lifecycle phase) are
        three view modes of this page, told apart by ?view=, not three pages.
        CDT-698-C4/C5/C6's three sections merge here; the Console page and its
@@ -327,22 +331,16 @@
     <!-- CDT-868 AC1: the page's ONE header in every mode — the breadcrumb back
          to Needs you, the page title, the List · Board · Timeline switch, the
          page's one shared filter, and the Run a ticket verb. -->
+    <!-- SPEC-064 ### CDT-904 R5 (docs/mockups/chief-journey/runs-list.html):
+         the page header row carries the List · Board · Timeline switch, the
+         All · Active · Done scope compact beside it, and the Filter menu at
+         the right — one row, no second toolbar. -->
     <header class="runs-head page-head" data-page-head="runs">
       <i data-head="title"></i>
       <!-- CDT-890 AC4 / SCOPE-Q-2: the count is the visible row count of the
            current state switch and Filter-menu filters — runsRows' own set. -->
       <span id="runs-count" class="page-count" data-conf="runs-count"
         aria-label="Runs listed">0</span>
-      <span class="board-sp" aria-hidden="true"></span>
-      <i data-head="verb"></i>
-    </header>
-    <!-- CDT-890 AC4 (SCOPE-Q-4): Runs alone carries row 2, the 40 px toolbar —
-         the view switch and the state switch in one 24 px segmented style, the
-         active filters as 24 px removable chips, and one 28 px Filter menu that
-         holds host and workflow. No select box sits in the header or toolbar,
-         and the page has no breadcrumb (it is a top-level page). -->
-    <div class="runs-toolbar page-toolbar" data-page-head="runs"
-        data-page-toolbar="runs" data-conf="runs-toolbar">
       <i data-head="modes"></i>
       <div id="runs-state" class="runs-state page-seg" role="group"
         aria-label="Filter runs by state" data-conf="runs-filters">
@@ -354,6 +352,8 @@
           data-conf="filter-pill" aria-pressed="false"></button>
       </div>
       <span class="board-sp" aria-hidden="true"></span>
+      <div id="runs-chips" class="runs-chips" role="group"
+        aria-label="Active filters" data-conf="runs-chips" hidden></div>
       <div class="runs-filter-menu">
         <button id="runs-filter-toggle" type="button" class="b g runs-filter-trigger"
           aria-expanded="false" aria-controls="runs-filter-panel"
@@ -366,47 +366,22 @@
         <div id="runs-filter-panel" class="filter-panel" role="group"
           aria-label="Filter runs" data-conf="filter-panel" hidden></div>
       </div>
-      <div id="runs-chips" class="runs-chips" role="group"
-        aria-label="Active filters" data-conf="runs-chips" hidden></div>
-    </div>
+      <i data-head="verb"></i>
+    </header>
     <!-- CDT-868 AC5: the page's ONE runs-list region. It is the one container
          the three modes share, and it appears on no other page. -->
     <div id="runs-body" class="runs-body" data-region="runs-list" data-conf="runs-body">
-      <!-- List mode: the four bands, each row the ticket's newest attempt. -->
+      <!-- List mode: the four bands, each row the ticket's newest attempt.
+           CDT-904 R5 (DRIVER-NOTE-904-R5-1): the list is full width — the
+           persistent side panel (the det drawer) is gone, and a row click
+           opens the full-width run detail overlay as the one detail surface.
+           Under the rows, the footer hint line names the count and the keys. -->
       <div id="runs-mode-list" class="runs-mode runs-mode-list"
         data-runs-mode-panel="list" hidden>
-        <div class="board-layout">
-          <div id="runs-scroll-list" class="board-list runs-scroll" data-conf="board-table">
-            <div id="board-rows" class="board-rows"></div>
-            <p id="board-none" class="empty" hidden></p>
-          </div>
-          <div id="board-drawer-slot" class="board-det-slot">
-            <aside id="board-drawer" class="board-det" aria-label="Selected run" hidden data-conf="selected-run">
-              <p id="board-drawer-slug" class="board-det-k mono"></p>
-              <h3 id="board-drawer-title">—</h3>
-              <dl id="board-drawer-facts" class="board-props"></dl>
-              <!-- CDT-868 AC7: the why block is ONE readable plain line — no
-                   raw transcript, no tool lines — never clipped at the pane
-                   width (it wraps, and carries the whole text as its tooltip),
-                   with the session excerpt under its own "Last output" label. -->
-              <div class="board-det-why">
-                <div class="h3">Why it stopped</div>
-                <p id="board-drawer-why" class="board-det-why-body"></p>
-              </div>
-              <div class="board-det-out">
-                <div class="h3" id="board-drawer-log-label">Last output</div>
-                <pre id="board-drawer-log" class="board-log" data-conf="run-log"></pre>
-              </div>
-              <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
-              <form id="board-drawer-steer" class="board-steer">
-                <label class="sr-only" for="board-drawer-steer-text">Steer at the next step boundary</label>
-                <textarea id="board-drawer-steer-text" rows="2" data-conf="steer-field"
-                  placeholder="Add a note for the session…"></textarea>
-              </form>
-              <div id="board-drawer-actions" class="board-acts"
-                role="group" aria-label="Run actions" data-conf="run-action-row"></div>
-            </aside>
-          </div>
+        <div id="runs-scroll-list" class="board-list runs-scroll" data-conf="board-table">
+          <div id="board-rows" class="board-rows"></div>
+          <p id="board-none" class="empty" hidden></p>
+          <p id="runs-foot" class="runs-foot" hidden></p>
         </div>
       </div>
       <!-- Board mode: the same four bands as columns, one card per ticket. -->
@@ -436,17 +411,18 @@
        head over the page's one conversation thread, and a composer whose
        message reaches a run through the corrections verb. -->
   <section id="view-chat" class="chat-view" aria-label="Chief chat" hidden data-conf="view-root">
-    <!-- CDT-763-F2 (chief-linear chat.html): the thread column over the
-         300px runs det; the head is the board head. -->
+    <!-- CDT-904 AC4 (the G3 fix): the page header is the view's own row, not a
+         row inside the thread column. It spans the main content box exactly as
+         every other page's head does, so the Run a ticket verb sits at one
+         right inner gutter everywhere. Under it, .chat-cols lays the thread
+         column and the context column side by side (CDT-763-F2 chat.html). -->
+    <header class="chat-head page-head" data-page-head="chat">
+      <i data-head="title"></i>
+      <span class="board-sp" aria-hidden="true"></span>
+      <i data-head="verb"></i>
+    </header>
+    <div class="chat-cols">
     <div class="chat-pane">
-      <!-- CDT-867 AC2: the Chat page's one header — the breadcrumb back to
-           Needs you, the page title, and the Run a ticket verb. -->
-      <header class="chat-head page-head" data-page-head="chat">
-        <i data-head="title"></i>
-        <p class="chat-sub" data-conf="chat-sub">Drives tickets to done, autopilot auto</p>
-        <span class="board-sp" aria-hidden="true"></span>
-        <i data-head="verb"></i>
-      </header>
       <ol id="thread" class="chat-thread" aria-label="Conversation with the Chief" data-conf="chat-thread"></ol>
       <form id="chat-composer" class="chat-composer" data-conf="chat-input">
         <div id="chat-pills" class="chat-pills">
@@ -481,12 +457,17 @@
            fills both blocks from the served rows, never the head. -->
       <h2 class="chat-ctx-head">This thread mentions</h2>
       <div id="chat-mentions" class="chat-mentions" data-conf="chat-mentions"></div>
-      <h2 class="chat-ctx-head">Node</h2>
+      <!-- CDT-904 AC13, amended by DRIVER-RULING-904-RENDER-1 (D7): the node is
+           named once, as the first row of the same two-column fact grid the
+           Hosts, Slots, and Model rows ride — no heading carrying the value
+           inline above a grid that lays its labels out in columns. CDT-904 AC3
+           retires the column's developer sentence: the column names the
+           thread's runs and the node's facts, and says nothing about the rest
+           of the app. -->
       <dl id="chat-node-facts" class="chat-ctx-kv" aria-label="The node's facts"
         data-conf="chat-node-facts"></dl>
-      <p class="chat-ctx-note">No runs list here — the rail's Runs page is the
-        only list.</p>
     </aside>
+    </div>
   </section>
 
   <!-- AC1 (CDT-870): the run detail is ONE overlay over the Runs page, never a
@@ -497,7 +478,7 @@
        marked behind it. -->
   <div id="detail-scrim" class="detail-scrim" hidden></div>
   <aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"
-    hidden data-conf="view-root" data-run-tab="overview">
+    tabindex="-1" hidden data-conf="view-root" data-run-tab="overview">
     <header class="detail-head">
       <!-- CDT-872 AC4 (docs/mockups/chief-journey/phone-run-detail.html): at
            phone width the overlay is a bottom sheet over the dimmed Runs list and
@@ -512,7 +493,6 @@
         <span id="detail-back" class="crumb-page">Runs</span>
         <span aria-hidden="true">›</span>
         <h2 id="detail-crumb" class="crumb-run">—</h2>
-        <span id="detail-crumb-title" class="crumb-title"></span>
       </nav>
       <span class="board-sp" aria-hidden="true"></span>
       <button id="detail-close" type="button" class="b g"
@@ -636,7 +616,7 @@
         <label class="steer-input">
           <span class="sr-only">Steer note for the session</span>
           <input id="steer-text" type="text"
-            placeholder="Steer the session at its next step">
+            placeholder="Add a note the session reads next">
         </label>
         <button type="submit" class="b">Send</button>
       </form>
@@ -671,6 +651,7 @@
        AC2): the release the Chief's watch found, or why it found none. -->
   <span id="release-watch" class="muted"></span>
 </footer>
+<button id="rt-theme" type="button" class="rt-theme-hook" hidden aria-hidden="true" tabindex="-1">Switch to the dark theme</button>
 <!-- The halt card's question sentence has one JavaScript reader, and it loads
      first so every script that reads the sentence reads it through this file
      (CDT-871 AC2, Copy-extract under SPEC-003). -->

@@ -36,11 +36,12 @@
     RunTicketResult: "runs", RunTicketError: "runs", Phone: "summary",
     // CDT-872 AC4/AC5: the phone's Needs-you page and its run-detail sheet,
     // shot through the 390 px frame the Phone screen ships.
-    PhoneNeeds: "triage", PhoneDetail: "runs" };
+    PhoneNeeds: "triage", PhoneDetail: "runs", PhoneRuns: "runs",
+    PhoneChat: "chat", PhoneToday: "summary" };
   const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",
     Detail: "list",
     RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",
-    RunTicketError: "list", PhoneDetail: "list" };
+    RunTicketError: "list", PhoneDetail: "list", PhoneRuns: "list" };
   const open = q.get("open") || "";
   const tab = q.get("tab") || "";
   window.addEventListener("load", () => {

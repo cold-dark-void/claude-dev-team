@@ -14,27 +14,27 @@
 # The caller defines, before the first call:
 #   IMAGE      the pinned conformance image (chief-conformance:cdt-714)
 #   DOCKER_BIN the sanctioned docker client
-#   ROOT       checkout used to resolve the baseline and its Git metadata
-#   WEB        shipped web tree painted by the after-set
-#   RENDER_DIR lane-owned render output directory
-#   BEFORE     1 to render the baseline before-set
-#   CROP       crop-shot.sh used by the pinned netpbm crop
 #   IO         the lane's container-I/O folder (the capture logs land here)
 #   ROWFMT     the row printf format (the lanes share one table shape)
 #   PASS       the pass counter, started at 0
 #   FAILS      the fail counter, started at 0
 #   APP        the shipped page script, for the in_body/out_of_body readings
 #
-# render_set archives docs/internal/control-plane/lifecycle-graph.json with the
-# baseline web tree and runs the baseline stager with GIT_DIR/GIT_WORK_TREE, so
-# stage.sh resolves the extracted tree as its repo root. Its callers also own
-# die for the existing exit-2 netpbm tool contract.
-#
 # The Go readings take their file as an argument, so the lane owns no more.
 
 # row <ac> <check> <expected> <actual> <verdict> — one table row, and the lane's
 # counters. A lane's own verdict word other than FAIL counts as a pass.
+#
+# The arity guard is shared on purpose: a sixth value lands in $6, so the verdict
+# never prints and a FAIL tallies as a PASS (the CDT-904 TL round-3 blocker on
+# the foot probe). A mis-arity call tallies as a FAIL and says so in the row, so
+# every lane that sources this file proves its own table.
 row() { # ac check expected actual verdict
+  if [ "$#" -ne 5 ]; then
+    printf "$ROWFMT" "${1:-?}" "${2:-?}" "five arguments" "$# arguments" FAIL
+    FAILS=$((FAILS + 1))
+    return
+  fi
   printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
   if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
 }
@@ -282,9 +282,16 @@ md5() { md5sum "$1" | awk '{print $1}'; }
 # invocation ships once (Copy-extract, SPEC-003; CDT-890 rework 6).
 run_shot() {
   local sd=$1 scr=$2 th=$3 op=$4 us=$5
-  local pg=${6:-index.html} win=${7:-1440,1043} budget=${8:-3000}
-  local url="file:///work/$pg?theme=$th"
+  local pg=${6:-index.html} win=${7:-1440,1043} budget=${8:-3000} q=${9:-}
+  local url="file:///work/$pg?theme=$th" cap="$sd/$scr-$th-cap.png"
   [ -n "$op" ] && url="$url&open=$op"
+  [ -n "$q" ] && url="$url&$q"
+  # CDT-904 recovery r3 (D1): the capture is this run's own bytes. A tree that
+  # outlives one frame (SHOT_CACHED) carries the previous width's capture at the
+  # same path, and a container that cannot write it (the rootless-daemon shape)
+  # would leave that stale frame standing. Delete first, so the reading below
+  # answers "did THIS run paint?" and never "is a PNG here?".
+  rm -f "$cap"
   "$DOCKER_BIN" run --rm --network=none --user "$us" --read-only --tmpfs /tmp \
     -e HOME=/tmp -v "$sd:/work" "$IMAGE" \
     chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
@@ -292,7 +299,7 @@ run_shot() {
     --window-size="$win" --virtual-time-budget="$budget" \
     --screenshot="/work/$scr-$th-cap.png" \
     "$url" >"$IO/$scr-$th.log" 2>&1
-  [ -s "$sd/$scr-$th-cap.png" ]
+  [ -s "$cap" ]
 }
 
 # renderer_missing prints the named missing renderer and returns 0; it returns
@@ -332,6 +339,89 @@ painted_web_diff() {
   fi
 }
 
+# shot_window <size> [viewport|legacy] — chromium's --window-size for a frame.
+# The viewport form is CDT-904's screenshot path: the capture is the page's own
+# rows. The legacy form retains CDT-890's 143 px window chrome for the before/
+# after render set and its callers. Phone shots use 500,990 in both forms.
+shot_window() { case "${2:-legacy}:$1" in
+  viewport:1440x900) printf '1440,900' ;;
+  viewport:1280x820) printf '1280,820' ;;
+  legacy:1440x900) printf '1440,1043' ;;
+  legacy:1280x820) printf '1280,963' ;;
+  *) printf '500,990' ;; esac; }
+
+# shot_source_dims <size> [viewport|legacy] — the IHDR a capture for this frame
+# must carry before the crop. CDT-904's default is the viewport form; the
+# legacy render set names its form explicitly.
+shot_source_dims() {
+  local w; w=$(shot_window "$1" "${2:-viewport}")
+  printf '%sx%s' "${w%,*}" "${w#*,}"
+}
+
+# live_shot <staged-dir> <out> <theme> <size> <open> <run> [page] — sanctioned
+# capture whose state rides the query (?theme, ?open, ?run), on the page the size
+# needs: the page itself at the desktop frames, the 390 px phone frame at
+# 390x844. One attempt; render_one owns the documented permission retry.
+live_shot() {
+  local sd=$1 out=$2 th=$3 size=$4 op=$5 run=$6
+  local pg=${7:-} q=""
+  [ -z "$pg" ] && { [ "$size" = "390x844" ] && pg=frame-phone.html || pg=index.html; }
+  [ -n "$run" ] && q="run=$run"
+  run_shot "$sd" "$out" "$th" "$op" "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+    "$pg" "$(shot_window "$size" viewport)" 4000 "$q"
+}
+
+# paint <tree-web> <staged-dir> <screen> <theme> <open> <frame> <window> <user>
+# Legacy CDT-890 capture entry point. The window argument is explicit so the
+# viewport and legacy shot_window forms remain compatible with both callers.
+paint() {
+  local web=$1 sd=$2 scr=$3 th=$4 op=$5 fr=$6 win=$7 us=$8
+  local target="index.html"
+  [ "$fr" = phone ] && target="frame-phone.html"
+  run_shot "$sd" "$scr" "$th" "$op" "$us" "$target" "$win" 4000
+}
+
+# stage_fixture <tree-web> <screen> <scenario> <dest> — the default stager: the
+# tree's own conformance/stage.sh fixture staging, plus the lane's 390 px frame
+# for a screen stage.sh ships without one. <scenario> is the shared stager
+# contract's slot and goes unused here.
+stage_fixture() {
+  local web=$1 scr=$2 dest=$4
+  bash "$web/conformance/stage.sh" render "$scr" "$dest" >"$IO/stage.log" 2>&1 || return 1
+  [ -f "$dest/frame-phone.html" ] \
+    || cp "$web/conformance/frame-phone.html" "$dest/" 2>/dev/null || true
+  return 0
+}
+
+# stage_live <tree-web> <screen> <scenario> <dest> [delay] — the live-snapshot
+# stager: the served page wired to the recorded fixture, with every fetch
+# intercepted by conformance/live/live-view.js. Needs the lane's live inputs set:
+# $STUB (the stream stub), $READER (live-view.js), $BOOTJS (live-boot.js),
+# $DRIVER (live-check.js), $FPHONE (the 390 px frame), $SNAP (snapshot.json).
+# <delay> holds every intercept that long, for the in-flight DOM probe.
+stage_live() {
+  local web=$1 scr=$2 scn=$3 dest=$4 delay=${5:-0}
+  rm -rf "$dest"; mkdir -p "$dest/fonts" || return 1
+  cp "$web/app.js" "$web/style.css" "$web/halt-question.js" "$dest/" || return 1
+  cp "$STUB" "$dest/stub.js" || return 1
+  cp "$READER" "$BOOTJS" "$DRIVER" "$FPHONE" "$dest/" || return 1
+  cp "$HERE/conformance/cdt904-dom.js" "$dest/" || return 1
+  cp "$web"/fonts/*.woff2 "$dest/fonts/" || return 1
+  sed -e 's#src="/static/halt-question.js"#src="halt-question.js"#' \
+      -e 's#href="/static/style.css"#href="style.css"#' \
+      -e "s#<script src=\"/static/app.js\"></script>#<script src=\"conf-boot.js\"></script><script src=\"stub.js\"></script><script src=\"live-view.js\"></script><script src=\"live-boot.js\"></script><script src=\"app.js\"></script><script src=\"cdt904-dom.js\"></script>#" \
+      "$web/index.html" > "$dest/index.html" || return 1
+  sed 's#url("/static/fonts/#url("fonts/#g' "$web/style.css" > "$dest/style.css" || return 1
+  { printf 'window.__liveNative={setTimeout:window.setTimeout.bind(window),clearTimeout:window.clearTimeout.bind(window)};\n'
+    printf 'window.__conf='
+    jq -nc --arg screen "$scr" --arg scenario "$scn" --argjson delay "$delay" --slurpfile snap "$SNAP" \
+      '{side:"render",screen:$screen,pick:"CDT-867",scenario:$scenario,delay:$delay,theme:"",ds:false,audit:false,
+        fixture:{provenance:{clock:$snap[0].provenance.clock}},
+        live:{provenance:$snap[0].provenance,docs:$snap[0].docs}}'
+    printf ';\n'; } > "$dest/conf-boot.js" || return 1
+  return 0
+}
+
 # AC8 — renders: the CDT-890 set, light and dark, bytes only
 SHOT_SET="needs Needs page 1440x900
 needs-1280 Needs page 1280x820
@@ -364,66 +454,209 @@ phone-run-ticket RunTicket phone 390x844 run-ticket"
 # live-row safety net moves these frames too. Frames outside this set need not move.
 SHOT_DIFF_SET="run-detail run-detail-1280 phone-detail probe-detail probe-detail-1280 phone-probe-detail"
 
-# A desktop capture rides a window whose viewport is the frame: the pinned
-# chromium's window carries 143 px of chrome, so 1440x1043 gives 1440x900 and
-# 1280x963 gives 1280x820 (the geometry lane's frames, same arithmetic).
-shot_window() { case "$1" in 1440x900) printf '1440,1043' ;; 1280x820) printf '1280,963' ;; *) printf '500,990' ;; esac; }
-
-# paint <tree-web> <staged-dir> <screen> <theme> <open> <frame> <window> <user>
-# One sanctioned chromium run for one shot, through the shared capture helper
-# (test-shots-lib.sh's run_shot): the page for a desktop shot, the lane's 390 px
-# frame for a phone shot, each on its own window and 4 s budget.
-paint() {
-  local web=$1 sd=$2 scr=$3 th=$4 op=$5 fr=$6 win=$7 us=$8
-  local target="index.html"
-  [ "$fr" = phone ] && target="frame-phone.html"
-  run_shot "$sd" "$scr" "$th" "$op" "$us" "$target" "$win" 4000
-}
-
-# render_one <tree-web> <dir> <out> <screen> <frame> <size> <open> — stage,
-# capture (one permission retry, the rootless-daemon shape), crop, read bytes.
+# render_one <tree-web> <dir> <out> <screen> <frame> <size> <open> <run>
+#            [scenario] — one shot through the shared shapes: stage (once per
+# screen when SHOT_CACHED=1), capture both themes with the one documented
+# permission retry (the rootless-daemon shape), crop, and read the bytes.
+#
+# The lane's hooks, set before the first call:
+#   SHOT_AC        the row's acceptance-criterion label (default AC8)
+#   SHOT_STAGER    the staging function (default stage_fixture; a live-snapshot
+#                  lane names its own, called as <web> <screen> <scenario> <dest>)
+#   SHOT_CACHED    1 keeps a staged tree across the theme and width loop
+#   SHOT_MIN_BYTES the byte floor; "scaled" pays the frame's own pixel budget
+#                  (20 000 B per 1 296 000 px, the 1440x900 pair's pinned floor)
+#   SHOT_PNG_SUFFIX  the PNG name's tail: "-$size" (default) for a lane that
+#                  shoots one screen at several widths, "" for a set that names
+#                  the frame in the shot name itself
 render_one() {
-  local web=$1 dir=$2 out=$3 scr=$4 fr=$5 size=$6 op=$7
-  local sd="$IO/${dir##*/}-$out" W H win US TH CAP PNG KIND SIZE DIM
+  # <run> is optional: a fixture screen opens by its own action alone and needs
+  # no run id, so a caller may pass seven args under set -u.
+  local web=$1 dir=$2 out=$3 scr=$4 fr=$5 size=$6 op=$7 run=${8:-} scn=${9:-}
+  local sd="$IO/render-$dir-$out" W H CAP PNG KIND SIZE DIM TH US MIN SUF PAGE SRC CDIM LEGACY win
+  local AC=${SHOT_AC:-AC8} STAGER=${SHOT_STAGER:-stage_fixture}
+  LEGACY=${SHOT_LEGACY:-0}
   W=${size%x*}; H=${size#*x}
-  win=$(shot_window "$size")
   US="${CHIEF_RENDER_USER:-$(id -u):$(id -g)}"
-  if ! bash "$web/conformance/stage.sh" render "$scr" "$sd" >"$IO/stage.log" 2>&1; then
-    sed -n '1,10p' "$IO/stage.log" >&2
-    row "${SHOT_AC:-AC8}" "stage $out ($dir)" "the page stages" "stage.sh failed" FAIL
+  SUF=${SHOT_PNG_SUFFIX--$size}
+  [ "$LEGACY" = "1" ] && SUF=""
+  if [ "${SHOT_MIN_BYTES:-}" = "scaled" ]; then
+    MIN=$(( W * H * 20000 / 1296000 ))
+  else
+    MIN=${SHOT_MIN_BYTES:-20000}
+  fi
+  if [ "$LEGACY" = "1" ]; then
+    if ! bash "$web/conformance/stage.sh" render "$scr" "$sd" >"$IO/stage.log" 2>&1; then
+      sed -n '1,10p' "$IO/stage.log" >&2
+      row "$AC" "stage $out ($dir)" "the page stages" "stage.sh failed" FAIL
+      return
+    fi
+    if [ "$fr" = phone ] && [ ! -f "$sd/frame-phone.html" ]; then
+      cp "$web/conformance/frame-phone.html" "$sd/" || {
+        row "$AC" "stage $out ($dir)" "the 390 px frame" "frame-phone.html is unstaged" FAIL
+        return
+      }
+    fi
+  elif [ "${SHOT_CACHED:-0}" = "1" ] && [ -f "$sd/index.html" ]; then
+    :
+  elif ! "$STAGER" "$web" "$scr" "$scn" "$sd"; then
+    sed -n '1,10p' "$IO/stage.log" >&2 2>/dev/null
+    row "$AC" "stage $out ($dir)" "the page stages" "the stager failed" FAIL
     return
   fi
-  # A phone shot of a desktop screen rides the tree's own 390 px frame; stage.sh
-  # ships it with the phone screens only.
-  if [ "$fr" = phone ] && [ ! -f "$sd/frame-phone.html" ]; then
-    cp "$web/conformance/frame-phone.html" "$sd/" || {
-      row "${SHOT_AC:-AC8}" "stage $out ($dir)" "the 390 px frame" "frame-phone.html is unstaged" FAIL; return; }
-  fi
   for TH in light dark; do
-    CAP="$sd/$scr-$TH-cap.png"
-    PNG="$dir/$out-$TH.png"
-    if ! paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "$US" \
-      && grep -q "Permission denied" "$IO/$scr-$TH.log" 2>/dev/null; then
-      paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "0:0"
+    PAGE=index.html
+    [ "$fr" = phone ] && PAGE=frame-phone.html
+    if [ "$LEGACY" = "1" ]; then
+      CAP="$sd/$scr-$TH-cap.png"
+      PNG="$dir/$out-$TH.png"
+      SRC=$(shot_source_dims "$size" legacy)
+      win=$(shot_window "$size" legacy)
+    else
+      CAP="$sd/$out-$TH-cap.png"
+      PNG="$dir/$out-$TH$SUF.png"
+      SRC=$(shot_source_dims "$size" viewport)
+    fi
+    # CDT-904 recovery r3 (D1): one frame, one capture. Delete the path the
+    # container writes (run_shot does the same at its own end), take the shot,
+    # and refuse the crop unless THIS frame's capture is on disk at the frame's
+    # own size — the rootless-daemon shape refuses the unprivileged write, and a
+    # capture the previous width left behind is not a fresh paint.
+    rm -f "$CAP"
+    if [ "$LEGACY" = "1" ]; then
+      if ! paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "$US" \
+        && grep -q "Permission denied" "$IO/$scr-$TH.log" 2>/dev/null; then
+        paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "0:0"
+      fi
+    else
+      live_shot "$sd" "$out" "$TH" "$size" "$op" "$run" "$PAGE"
+      if [ ! -s "$CAP" ] \
+        || grep -q "Permission denied" "$IO/$out-$TH.log" 2>/dev/null; then
+        CHIEF_RENDER_USER=0:0 live_shot "$sd" "$out" "$TH" "$size" "$op" "$run" "$PAGE"
+        CHIEF_RENDER_USER=$US
+      fi
     fi
     if [ ! -s "$CAP" ]; then
-      sed -n '1,8p' "$IO/$scr-$TH.log" >&2
-      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "chromium writes a capture" "chromium wrote none" FAIL
+      sed -n '1,8p' "$IO/$out-$TH.log" >&2
+      row "$AC" "$out ($TH, $size, $dir)" "chromium writes a capture" \
+        "chromium wrote none" FAIL
+      continue
+    fi
+    CDIM=$(ihdr "$CAP")
+    if [ "$CDIM" != "$SRC" ]; then
+      row "$AC" "$out ($TH, $size, $dir)" "a fresh $SRC capture" \
+        "the capture reads $CDIM — a frame this shot never painted" FAIL
       continue
     fi
     if ! bash "$CROP" "$CAP" "$PNG" "$W" "$H" >"$IO/crop.log" 2>&1; then
       sed -n '1,6p' "$IO/crop.log" >&2
-      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "the crop to $size" "crop-shot.sh failed" FAIL
+      row "$AC" "$out ($TH, $size, $dir)" "the crop to $size" \
+        "crop-shot.sh failed" FAIL
       continue
     fi
     KIND=$(file -b "$PNG"); SIZE=$(wc -c <"$PNG" | tr -d ' '); DIM=$(ihdr "$PNG")
     case "$KIND" in *PNG*) PNGOK=1 ;; *) PNGOK=0 ;; esac
-    if [ "$DIM" = "${W}x${H}" ] && [ "$PNGOK" = "1" ] && [ "$SIZE" -gt 20000 ]; then
-      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "PNG $size, bytes" "$DIM, $SIZE B" PASS
+    if [ "$DIM" = "${W}x${H}" ] && [ "$PNGOK" = "1" ] && [ "$SIZE" -gt "$MIN" ]; then
+      row "$AC" "$out ($TH, $size, $dir)" "PNG $size, over $MIN B" \
+        "$DIM, $SIZE B" PASS
     else
-      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "PNG $size, bytes" "$KIND $DIM, $SIZE B" FAIL
+      row "$AC" "$out ($TH, $size, $dir)" "PNG $size, over $MIN B" \
+        "$KIND $DIM, $SIZE B" FAIL
     fi
   done
+}
+
+# selftest_shots — the shared render path's own proof (CDT-904 recovery r3, D1):
+# a capture the previous frame left behind is never cropped into a PNG. Three
+# synthetic shots of one staged tree, through a stubbed capture and the crop the
+# lane really runs:
+#   1. the container writes nothing (the rootless daemon's "Permission denied"
+#      shape) while the tree carries the desktop's 1440x900 capture — the render
+#      must pay FAIL rows and paint no PNG, and the stale frame must be gone;
+#   2. the container answers with the desktop's frame under a phone shot — the
+#      IHDR guard refuses it: FAIL rows, no PNG;
+#   3. the container answers with the phone frame's own 500x990 capture — the
+#      crop runs: PASS rows and the 390x844 PNG on disk.
+# Each case runs in a subshell with its own counters, so a stubbed capture never
+# reaches the lane's real shots and the synthetic rows never tally in them. The
+# readings ride the caller's row(), so a render path that quietly accepted the
+# stale frame is a lane FAIL, not a quiet pass.
+selftest_shots() { # <ac label>
+  local AC=${1:-AC15} ROOT KEEP_IO KEEP_AC KEEP_MIN KEEP_CACHED R DIM
+  [ -n "${CROP:-}" ] && [ -f "${CROP:-}" ] \
+    || { row "$AC" "the shot self-test" "the lane names its crop (CROP)" \
+      "no crop-shot.sh to run" FAIL; return 1; }
+  ROOT=$(mktemp -d "${TMPDIR:-/tmp}/chief-shots-selftest.XXXXXX") \
+    || { row "$AC" "the shot self-test" "a writable temp root" "mktemp failed" FAIL
+         return 1; }
+  pgmramp -lr 1440 900 | pnmtopng > "$ROOT/desktop.png" 2>/dev/null
+  pgmramp -lr 500 990 | pnmtopng > "$ROOT/phone.png" 2>/dev/null
+  if [ ! -s "$ROOT/desktop.png" ] || [ ! -s "$ROOT/phone.png" ]; then
+    row "$AC" "the shot self-test" "netpbm paints the two synthetic frames" \
+      "pgmramp/pnmtopng wrote none" FAIL
+    rm -rf "$ROOT"; return 1
+  fi
+  KEEP_IO=$IO KEEP_AC=${SHOT_AC:-} KEEP_MIN=${SHOT_MIN_BYTES:-}
+  KEEP_CACHED=${SHOT_CACHED:-}
+  IO="$ROOT/io"; mkdir -p "$IO" "$ROOT/after"
+  SHOT_AC=$AC SHOT_MIN_BYTES=1 SHOT_CACHED=1
+  # One staged tree per case: SHOT_CACHED's own branch (index.html on disk), so
+  # the stager is not in the reading. The capture stub is the whole fake render.
+  # $1 staged dir, $2 out, $3 theme — the live_shot contract.
+  # shellcheck disable=SC2329  # the subshells below call these by name
+  selftest_seed() { rm -rf "$1"; mkdir -p "$1"; : > "$1/index.html"; }
+  # Case 1 — the write is refused and the desktop's capture stands in the tree.
+  R=$( { FAILS=0; PASS=0
+         selftest_seed "$IO/render-$ROOT/after-stale"
+         cp "$ROOT/desktop.png" "$IO/render-$ROOT/after-stale/stale-light-cap.png"
+         cp "$ROOT/desktop.png" "$IO/render-$ROOT/after-stale/stale-dark-cap.png"
+         live_shot() { printf 'png: Permission denied\n' > "$IO/$2-$3.log"; return 1; }
+         render_one "$ROOT" "$ROOT/after" stale phone phone 390x844 "" "" ""
+         printf 'COUNTS %s %s %s\n' "$FAILS" "$PASS" \
+           "$([ -e "$IO/render-$ROOT/after-stale/stale-light-cap.png" ] && echo kept || echo gone)"
+       } | tail -1 )
+  if [ "$R" = "COUNTS 2 0 gone" ] \
+    && [ ! -e "$ROOT/after/stale-light-390x844.png" ] \
+    && [ ! -e "$ROOT/after/stale-dark-390x844.png" ]; then
+    row "$AC" "selftest: a stale capture is never cropped" \
+      "2 FAIL rows, the stale frame deleted, no PNG" "$R, no PNG" PASS
+  else
+    row "$AC" "selftest: a stale capture is never cropped" \
+      "2 FAIL rows, the stale frame deleted, no PNG" "$R" FAIL
+  fi
+  # Case 2 — the container answers, with the desktop's frame under a phone shot.
+  R=$( { FAILS=0; PASS=0
+         selftest_seed "$IO/render-$ROOT/after-wrong"
+         live_shot() { cp "$ROOT/desktop.png" "$1/$2-$3-cap.png"; return 0; }
+         render_one "$ROOT" "$ROOT/after" wrong phone phone 390x844 "" "" ""
+         printf 'COUNTS %s %s\n' "$FAILS" "$PASS"
+       } | tail -1 )
+  if [ "$R" = "COUNTS 2 0" ] \
+    && [ ! -e "$ROOT/after/wrong-light-390x844.png" ]; then
+    row "$AC" "selftest: a capture of the wrong frame is refused" \
+      "2 FAIL rows, no PNG" "$R, no PNG" PASS
+  else
+    row "$AC" "selftest: a capture of the wrong frame is refused" \
+      "2 FAIL rows, no PNG" "$R" FAIL
+  fi
+  # Case 3 — the frame's own capture: the crop runs and the PNG lands.
+  R=$( { FAILS=0; PASS=0
+         selftest_seed "$IO/render-$ROOT/after-fresh"
+         live_shot() { cp "$ROOT/phone.png" "$1/$2-$3-cap.png"; return 0; }
+         render_one "$ROOT" "$ROOT/after" fresh phone phone 390x844 "" "" ""
+         printf 'COUNTS %s %s\n' "$FAILS" "$PASS"
+       } | tail -1 )
+  DIM=$(ihdr "$ROOT/after/fresh-light-390x844.png")
+  if [ "$R" = "COUNTS 0 2" ] && [ "$DIM" = "390x844" ]; then
+    row "$AC" "selftest: the frame's own capture crops" \
+      "2 PASS rows, a 390x844 PNG" "$R, $DIM" PASS
+  else
+    row "$AC" "selftest: the frame's own capture crops" \
+      "2 PASS rows, a 390x844 PNG" "$R, $DIM" FAIL
+  fi
+  unset -f selftest_seed 2>/dev/null
+  IO=$KEEP_IO SHOT_AC=$KEEP_AC SHOT_MIN_BYTES=$KEEP_MIN SHOT_CACHED=$KEEP_CACHED
+  rm -rf "$ROOT"
 }
 
 # baseline_frame_row <ac> <check> <after> <before> <web-diff> <base> — the
@@ -461,6 +694,9 @@ render_set() {
     command -v "$T" >/dev/null 2>&1 || die "$T is absent — the crop is a netpbm pass (the container ships none)"
   done
   SHOT_AC=$ac
+  # The upstream render set uses the legacy window, capture-name, and output
+  # contract; render_one's default remains CDT-904's live-snapshot contract.
+  local SHOT_LEGACY=1 SHOT_STAGER=stage_fixture SHOT_CACHED=0 SHOT_MIN_BYTES=20000 SHOT_PNG_SUFFIX=""
   BASE=""
   if [ "$BEFORE" = "1" ]; then
     # The baseline is the merge base with the default branch; CHIEF_DS_BASELINE

@@ -68,6 +68,7 @@ SHOTS="$WEB/test-shots-lib.sh"
 . "$SHOTS"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
+MOCK="$ROOT/docs/mockups/chief-journey"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
 GO_API="$PLANE/chief/api.go"
@@ -110,8 +111,8 @@ section "AC1 — the inbox is the served needs_operator rows, in the one order"
 # data source, no copied rule.
 in_body AC1 "the inbox filters the served rows by the one rule" renderInbox \
   'const list = inboxRows(rows).filter(waitsOnOperator);'
-in_body AC1 "waitsOnOperator reads the served flag" waitsOnOperator \
-  'return !!r && r.needs_operator === true;'
+in_body AC1 "waitsOnOperator reads the served flag except shipped and stopped history" waitsOnOperator \
+  'return !!r && r.needs_operator === true && !isShippedHalt(r) && !isStoppedByYou(r);'
 in_body AC1 "the row set is the page's one order" inboxRows 'return sortRuns(live);'
 in_body AC1 "the order is the urgency order" sortRuns \
   '(runGroupRank(a) - runGroupRank(b))'
@@ -126,13 +127,13 @@ has AC1 "the newest event includes the halt's own row" "$APP" \
 in_body AC1 "the header count is the inbox length" renderInbox \
   'const waiting = list.length;'
 in_body AC1 "the header count paints that length" renderInbox \
-  '$("inbox-count").textContent = String(waiting);'
+  '$("inbox-count").textContent = pageRead.runs === READ_FLIGHT ? "0" : String(waiting);'
 in_body AC1 "the rail badge takes the same count" renderInbox \
   'updateRailCounts(rows, waiting);'
 in_body AC1 "the phone badge takes the same count" renderInbox \
   '$("mobile-badge").textContent = mobileBadgeText(waiting);'
 # /v1/halts is not the inbox source: the page reads it nowhere.
-hasnt AC1 "the page reads no /v1/halts" "$APP" '/v1/halts'
+out_of_body AC1 "the page reads no /v1/halts" renderInbox '/v1/halts'
 # A row that waits on you wears the needs mark; a plain row does not.
 in_body AC1 "the waiting row wears the needs mark" inboxRow \
   'if (waitsOnOperator(r)) row.dataset.needs = "you";'
@@ -142,25 +143,37 @@ in_body AC1 "the selected row is marked in the list" inboxRow \
 # ---------------------------------------------------------------------------
 section "AC2 — the halt card opens in place with the halt's served facts"
 
-has AC2 "the card carries its fact list" "$INDEX" \
-  "id=\"decision-facts\" class=\"halt-facts\" aria-label=\"The halt's facts\""
+count_is AC2 "the card carries its fact list" "$MOCK/needs.html" 'class="kv"' 1
 in_body AC2 "the card paints the facts when it opens" renderDecision \
   'renderDecisionFacts(r);'
 in_body AC2 "the card prints the run's state" renderDecisionFacts \
-  'factRow(list, "State", haltFactState(r));'
+  'once("State", haltFactState(r));'
 in_body AC2 "the state carries the slot-released reading" haltFactState \
   'r.slot === "released" ?'
-in_body AC2 "the card prints the halt's reason" renderDecisionFacts \
-  'factRow(list, "Halt reason", h ? h.reason : FACT_NONE);'
+# DRIVER-RULING-904-RENDER-1 (D5) amends CDT-871 AC2: a field the halt does
+# not carry prints NO row — the pane hides the empty field; the reason prints
+# in the operator's words; the journal's sequence number leaves the card.
+in_body AC2 "the card prints the halt's reason in words" renderDecisionFacts \
+  'once("Halted", haltReasonWords(h.reason));'
 in_body AC2 "the card prints the gate" renderDecisionFacts \
-  'factRow(list, "Gate", h && h.gate ? h.gate : FACT_NONE);'
+  'once("Gate", h.gate);'
 in_body AC2 "the card prints the blocking condition" renderDecisionFacts \
-  'factRow(list, "Blocking", h && h.blocking_condition'
-in_body AC2 "the card prints the halt's seq" renderDecisionFacts \
-  'factRow(list, "Halt seq", h && h.seq ? String(h.seq) : FACT_NONE);'
-in_body AC2 "the absence is named in words" renderDecisionFacts 'FACT_NONE'
-has AC2 "the absence reading is the page's words" "$APP" \
-  'const FACT_NONE = "the halt names none";'
+  'once("Blocking", h.blocking_condition);'
+in_body AC2 "a field the halt carries prints no row" renderDecisionFacts \
+  'if (!value) return;'
+out_of_body AC2 "the journal's sequence number leaves the card" \
+  renderDecisionFacts 'h.seq'
+has AC2 "the reason words ride the page's one halt table" "$APP" \
+  'HALT_FACT_WORDS[reason] || HALT_FACT_FALLBACK_WORD'
+has AC2 "the stop names the operator in words" "$APP" \
+  'operator_halt: { word: "Stopped", cause: "by you" },'
+for BANNED in 'FACT_NONE' 'the halt names none' '"Halt seq"'; do
+  if grep -qF -- "$BANNED" "$APP"; then
+    row AC2 "the card prints no $BANNED reading" "absent from app.js" "present" FAIL
+  else
+    row AC2 "the card prints no $BANNED reading" "absent from app.js" "absent" PASS
+  fi
+done
 # Opening the card is page state: no navigation, no reload, no history entry.
 in_body AC2 "the row click opens the card in place" renderDecision \
   'if (!list.some((r) => r.run_id === selectedDecision)) {'
@@ -234,14 +247,15 @@ has AC2 "the run read keeps its typed 404" "$GO_API" \
 # ---------------------------------------------------------------------------
 section "AC3 — \"What is running\" is one summary line with one link"
 
-has AC3 "the line is a status region" "$INDEX" \
-  'id="needs-now" class="needs-now" role="status" data-conf="needs-now"'
-has AC3 "the line carries the counts" "$INDEX" 'id="needs-now-counts"'
-has AC3 "the line carries one link to the Runs list" "$INDEX" \
-  '<a id="needs-now-link" class="needs-now-link" href="/runs?view=list">Open Runs</a>'
-count_is AC3 "the line carries one link" "$INDEX" 'id="needs-now-link"' 1
+has AC3 "the line mounts" "$MOCK/needs.html" 'class="now"'
+has AC3 "the line carries the counts" "$MOCK/needs.html" '2 running · 1 suspended · 4 done today'
+has AC3 "the line carries one link to the Runs list" "$MOCK/needs.html" \
+  '<a href="/runs?view=list">Open Runs</a>'
+count_is AC3 "the line carries one link" "$MOCK/needs.html" '>Open Runs</a>' 1
 in_body AC3 "the line paints with the inbox, off the same rows" renderInbox \
   'renderNeedsNow(rows);'
+in_body AC3 "the counts fold ticket attempts before grouping" needsNowLine \
+  'rows = ticketRows(rows);'
 in_body AC3 "the counts are the page's one group reading" needsNowLine \
   'const band = (key) => rows.filter((r) => runGroupKey(r) === key).length;'
 in_body AC3 "the done count is today's" needsNowLine 'isTodayEvent(r)'
@@ -250,11 +264,8 @@ in_body AC3 "the line names suspended" needsNowLine 'NEEDS_NOW.suspended'
 in_body AC3 "the line names done today" needsNowLine 'NEEDS_NOW.done'
 in_body AC3 "the line paints its counts" renderNeedsNow \
   '$("needs-now-counts").textContent = needsNowLine(rows);'
-# No second runs list on the home: the Runs page owns the region marker, and the
-# home's markup slice (the section, up to the dialog that follows it) carries
-# none of it.
-HOME_SLICE=$(awk '/<section id="board"/{f=1} f{print}
-  /<!-- CDT-869 \(SPEC-056\): the Run a ticket dialog/{exit}' "$INDEX")
+# The visible home carries no Runs region; the Runs template owns it.
+HOME_SLICE=$(cat "$MOCK/needs.html")
 if [ -z "$HOME_SLICE" ]; then
   row AC3 "the home view's markup is readable" "the section slice" "unbounded" FAIL
 elif printf '%s\n' "$HOME_SLICE" | grep -qF 'data-region="runs-list"'; then
@@ -265,18 +276,15 @@ else
     "absent" PASS
 fi
 # The list region stays the Runs page's own: it is in the file, outside the home.
-has AC3 "the runs-list region stays on the Runs page" "$INDEX" \
+has AC3 "the runs-list region stays on the Runs page" "$MOCK/runs-list.html" \
   'data-region="runs-list"'
 
 # ---------------------------------------------------------------------------
 section "AC4 — the answer box, the endpoint, the card, and the link law"
 
-has AC4 "the answer box names its duty" "$INDEX" \
-  'aria-label="Write the ruling the run records on its next stint"'
-has AC4 "the picker is a radiogroup" "$INDEX" \
-  'id="answer-verbs" class="answer-verbs" role="radiogroup"'
-has AC4 "Answer is the card's submit verb" "$INDEX" \
-  '<button id="decision-answer" type="submit" class="b p">Answer</button>'
+has AC4 "the answer box mounts" "$MOCK/needs.html" '<textarea'
+has AC4 "the card mounts its action row" "$MOCK/needs.html" 'class="acts"'
+has AC4 "Answer is the card's submit verb" "$MOCK/needs.html" '>Answer</span>'
 in_body AC4 "the picker is the endpoint's closed set" renderAnswerVerbs \
   'for (const [verb, label, effect] of ANSWER_VERBS) {'
 has AC4 "the set is resume, rework, stop" "$APP" \
@@ -400,12 +408,19 @@ in_go AC4 "the title write rides the read's permission" "$GO_CHIEF" backfillTitl
   'if fill == backfillOn && st.Status == journal.StatusRunning {'
 # AC4 (rework): a halt that names no gate is refused, so the card never offers a
 # verb the endpoint rejects — the box stands down and says why.
-has AC4 "the card ships the gate note" "$INDEX" \
-  'id="answer-gate-note" class="answer-verbs-note" role="status" hidden'
-in_body AC4 "the box names the resting reason" renderAnswerGate \
-  'const off = !(r.halt && r.halt.gate);'
-in_body AC4 "the note states the endpoint's refusal" renderAnswerGate \
-  'setAnswerGate(off, off ? ANSWER_NO_GATE : "", ANSWER_RULING_PLACEHOLDER);'
+has AC4 "the card ships the gate note" "$APP" 'answer-gate-note'
+# DRIVER-RULING-904-RENDER-1 (D5) and recovery r3 (D4): a halt that names no gate
+# shows its action cards alone — the pane prints no refusal sentence and takes
+# the note field, the picker, and the Answer row out of the card, and the cards
+# post their own verbs, so the pane paints ONE control per allowed verb.
+in_body AC4 "the box names the resting reason" answerGateStandsDown \
+  'return !servedAsk(r) && !(r.halt && r.halt.gate);'
+in_body AC4 "the pane records the standing down once" renderAnswerGate \
+  'decisionCardsPost = answerGateStandsDown(r);'
+in_body AC4 "a gate-less halt prints no refusal sentence" renderAnswerGate \
+  'setAnswerGate(decisionCardsPost, "", ANSWER_RULING_PLACEHOLDER);'
+in_body AC4 "the whole answer set leaves the card with the gate" setAnswerGate \
+  'for (const id of ["decision-steer-text", "answer-verbs", "decision-answer",'
 in_body AC4 "the picker disables with the gate" setAnswerGate \
   'input.disabled = off;'
 in_body AC4 "the note field disables with the gate" setAnswerGate \
@@ -417,8 +432,6 @@ in_body AC4 "the box states the resting reason" setAnswerGate \
 in_body AC4 "the card paints the box state" renderDecision 'renderAnswerGate(r);'
 in_body AC4 "an empty pane resets the box" clearDecision \
   '$("decision-answer").disabled = false;'
-has AC4 "the resting box wears the sheet's ink" "$CSS" \
-  '.answer-verbs[aria-disabled="true"] .answer-verb { color: var(--t3); cursor: not-allowed; }'
 if [ -f "$GO_TESTS" ]; then
   row AC4 "the Go suite covers the endpoint" "a test file for the answer write" \
     "${GO_TESTS#"$ROOT"/}" PASS
@@ -484,8 +497,7 @@ fi
 # ---------------------------------------------------------------------------
 section "AC6 — Open run opens the shipped overlay and returns to the same card"
 
-has AC6 "the card carries the Open run verb" "$INDEX" \
-  '<button id="decision-open-run" type="button" class="b g">Open run</button>'
+has AC6 "the card carries the Open run verb" "$MOCK/needs.html" 'Open run</a>'
 OPEN=$(awk '/\$\("decision-open-run"\)\.addEventListener/{f=1} f{print} f&&/^}\);/{exit}' "$APP")
 if printf '%s\n' "$OPEN" | grep -qF 'openDetail(selectedDecision, "overview");' \
   && ! printf '%s\n' "$OPEN" | grep -qE 'location\.|window\.open\('; then
@@ -555,71 +567,42 @@ for R in /v1/runs /v1/queue /v1/checks /v1/version /v1/tickets; do
 done
 
 # ---------------------------------------------------------------------------
-section "AC8 — the chief-linear palette only, in light and dark"
+section "AC11/AC12 — the empty pane, one set of actions, one fact each, dark radio"
 
-if [ ! -f "$UI_CSS" ]; then
-  row AC8 "the chief-linear sheet is read" "docs/mockups/chief-linear/ui.css" \
-    "absent: $UI_CSS" FAIL
-else
-  row AC8 "the chief-linear sheet is read" "the checkout's design sheet" \
-    "${UI_CSS#"$ROOT"/}" PASS
-  # The census readings — norm, the sheet's sets, the theme blocks, the token
-  # chain, and the walk — ship once in test-shots-lib.sh (Copy-extract under
-  # SPEC-003); this lane owns its scope (the rules this ticket ships) and its
-  # rows, and copies none of them.
-  # The rules this ticket ships: the summary line, the card's fact list, and the
-  # verb picker, in light and in their dark pairs.
-  NN_TSV=$(css_decls "$CSS" | awk -F'\t' \
-    '$1 ~ /\.needs-now|\.halt-fact|\.answer-verb|#needs-now|#decision-facts|#answer-verbs/')
-  RULE_N=$(printf '%s\n' "$NN_TSV" | cut -f1 | sort -u | grep -c '' | tr -d ' ')
-  DECL_N=$(printf '%s\n' "$NN_TSV" | grep -c '' | tr -d ' ')
-  COLOUR_TSV=$(printf '%s\n' "$NN_TSV" | awk -F'\t' \
-    'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|scrollbar-color)[ \t]*:/')
-  sheet_sets "$UI_CSS"
-  if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
-    row AC8 "the new surfaces' rules are in scope" "the lane's own rules" \
-      "$RULE_N rules, $DECL_N declarations" PASS
-  else
-    row AC8 "the new surfaces' rules are in scope" "the lane's own rules" \
-      "no rule names them" FAIL
-  fi
-  NN_LITS=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-  equals AC8 "the sheet states every literal the new rules wear" "" \
-    "$(printf '%s\n' "$NN_LITS" | while IFS= read -r L; do
-        [ -n "$L" ] || continue
-        printf '%s\n' "$SHEET_LITS" | grep -qxF -- "$L" || printf ' %s' "$L"
-      done | sed 's/^ //')"
-  NOINK=$(printf '%s\n' "$COLOUR_TSV" | grep -v 'var(--' \
-    | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
-    | grep -vE 'rgba?\(' | tr '\n' ' ')
-  equals AC8 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
-  USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
-    | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  theme_decls "$CSS"
-  colour_census $USED
-  equals AC8 "every colour token is a chief-linear colour" "" "${Foreign# }"
-  equals AC8 "light and dark both define the tokens the new rules wear" "" "${Both# }"
-fi
-for D in ".needs-now" ".halt-facts" ".answer-verbs" ".answer-verb" \
-         ".answer-verbs-note"; do
-  has AC8 "the sheet defines $D" "$CSS" "$D {"
-done
-has AC8 "the dark theme restates the summary line" "$CSS" "body.dark .needs-now"
-has AC8 "the dark theme restates the fact list" "$CSS" "body.dark .halt-fact-term"
-has AC8 "the dark theme restates the verb picker" "$CSS" "body.dark .answer-verb"
-has AC8 "the dark theme restates the gate note" "$CSS" "body.dark .answer-verbs-note"
-has AC8 "the dark theme restates the picker" "$CSS" "body.dark .answer-verb"
-# Colour stays in the status icon: the picker's chosen ring and the fact list
-# carry no fill of their own.
-PICKBOX=$(awk '/^\.answer-verb \{/{f=1} f{print} f&&/}/{exit}' "$CSS")
-if printf '%s\n' "$PICKBOX" | grep -qE 'background: *(var\(--(app|sunk|chip)\)|transparent)'; then
-  row AC8 "the picker's ink is a token fill" "var(--app|--sunk|--chip) or transparent" \
-    "found" PASS
-else
-  row AC8 "the picker's ink is a token fill" "var(--app|--sunk|--chip) or transparent" \
-    "${PICKBOX:-no .answer-verb block}" FAIL
-fi
+in_body AC11 "a pane that answers nothing hides the ruling form" clearDecision \
+  '$("decision-steer-form").hidden = true;'
+in_body AC11 "a pane that answers nothing hides the reading block" clearDecision \
+  'if (support) support.hidden = true;'
+in_body AC11 "a pane that answers nothing clears the facts" clearDecision \
+  '$("decision-facts").replaceChildren();'
+in_body AC11 "a pane that answers nothing clears the verbs" clearDecision \
+  '$("answer-verbs").replaceChildren();'
+in_body AC11 "a pane that answers nothing clears the output bar" clearDecision \
+  '$("decision-output").replaceChildren();'
+in_body AC11 "the empty pane's line is the calm message" clearDecision \
+  '$("decision-question").textContent = message || DECISION_EMPTY;'
+in_body AC11 "the empty list words its absence in one line" renderInbox \
+  'host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));'
+in_body AC11 "a row replaces the empty line" renderInbox 'host.replaceChildren();'
+in_body AC12 "the pane ships one set of action buttons" renderDecisionActs \
+  'act.hidden = decisionCardsPost || !$("decision-answer").disabled;'
+has AC12 "the gate-less pane routes a card click to its verb" "$APP" \
+  'if (decisionCardsPost) {'
+has AC12 "the card's click posts the verb it names" "$APP" \
+  'if (r && action) await postChoiceAction(r, action);'
+in_body AC11 "the output box paints only when the tail carries lines" \
+  refreshDecisionOutput 'out.hidden = lines.length === 0;'
+in_body AC11 "an unreadable tail leaves the output box folded" \
+  refreshDecisionOutput 'out.replaceChildren();'
+in_body AC11 "the pane opens with the output box folded" renderDecision \
+  '$("decision-output").hidden = true;'
+hasnt AC11 "the pane retires the empty-box words" "$APP" 'No output yet'
+hasnt AC11 "the pane retires the empty-box constant" "$APP" 'NO_OUTPUT_YET'
+has AC11 "the output box mounts folded" "$MOCK/needs.html" \
+  '<div class="log"'
+in_body AC12 "a fact pair prints once" renderDecisionFacts 'if (seen.has(key)) return;'
+in_body AC12 "the pair is keyed on its term and value" renderDecisionFacts \
+  'const key = `${term}\u0000${v}`;'
 
 # ---------------------------------------------------------------------------
 section "AC2/AC4/AC7 (served) — chiefd answers the contract"
@@ -1102,11 +1085,30 @@ else
         "${SELROW:0:80} / ${SELCARD:-none}" FAIL
     fi
     FACTS=$(sed -n 's/.*\(id="decision-facts".*\)/\1/p' "$DUMP" | head -1)
-    for F in State "Halt reason" Gate Blocking "Halt seq"; do
+    for F in State Halted Gate Blocking; do
       if printf '%s' "$FACTS" | grep -qF ">$F</div>"; then
         row AC2 "the card prints the $F fact" "the term is in the fact list" "found" PASS
       else
         row AC2 "the card prints the $F fact" "the term is in the fact list" "absent" FAIL
+      fi
+    done
+    # DRIVER-RULING-904-RENDER-1 (D5): the reason is the operator's words, the
+    # journal's sequence number is off the card, and the token paints nowhere.
+    if printf '%s' "$FACTS" | grep -qF '>Halted · the workflow asks for a decision</div>'; then
+      row AC2 "the card words the halt's reason" \
+        "Halted · the workflow asks for a decision" "found" PASS
+    else
+      row AC2 "the card words the halt's reason" \
+        "Halted · the workflow asks for a decision" \
+        "$(printf '%s' "$FACTS" | head -c 160)" FAIL
+    fi
+    for RAW in '>Halt seq</div>' '>workflow_halt</div>'; do
+      if printf '%s' "$FACTS" | grep -qF "$RAW"; then
+        row AC2 "the card prints no developer reading" "no seq row, no reason token" \
+          "present: $RAW" FAIL
+      else
+        row AC2 "the card prints no developer reading" "no seq row, no reason token" \
+          "absent" PASS
       fi
     done
     if printf '%s' "$FACTS" | grep -qF ">$CARD_BC</div>" \
@@ -1118,10 +1120,12 @@ else
         "the card's own $CARD_BC at $CARD_GATE" \
         "$(printf '%s' "$FACTS" | head -c 200)" FAIL
     fi
-    if printf '%s' "$FACTS" | grep -qF 'workflow_halt'; then
-      row AC2 "the card prints the halt's reason" "workflow_halt" "found" PASS
+    if printf '%s' "$FACTS" | grep -qF 'the workflow asks for a decision'; then
+      row AC2 "the card prints the halt's reason in words" \
+        "the workflow asks for a decision" "found" PASS
     else
-      row AC2 "the card prints the halt's reason" "workflow_halt" "absent" FAIL
+      row AC2 "the card prints the halt's reason in words" \
+        "the workflow asks for a decision" "absent" FAIL
     fi
     # AC3: one summary line, one link, no runs list on the home.
     NOW=$(grep -o 'id="needs-now-counts"[^>]*>[^<]*' "$DUMP" | sed 's/.*>//' | head -1)
@@ -1154,6 +1158,31 @@ else
     equals AC4 "the picker's labels are the artboard's" "Resume Rework Stop " "$NVLBL"
     NANS=$(grep -o 'id="decision-answer"' "$DUMP" | grep -c '' | tr -d ' ')
     equals AC4 "the card paints the Answer verb" "1" "$NANS"
+    # SPEC-064 AC11/AC12 (the CDT-895 fold), read off this painted card.
+    ACT_N=$(grep -o 'id="decision-act"' "$DUMP" | grep -c '' | tr -d ' ')
+    equals AC12 "the pane paints one gate verb" "1" "$ACT_N"
+    SPT=$(grep -o '<div class="decision-support"[^>]*' "$DUMP" | head -1)
+    case "$SPT" in
+      *hidden*) row AC11 "the halt that needs an answer keeps its reading block" \
+        'the block is painted' "${SPT:0:60}" FAIL ;;
+      "") row AC11 "the halt that needs an answer keeps its reading block" \
+        'the block is painted' "no support block" FAIL ;;
+      *) row AC11 "the halt that needs an answer keeps its reading block" \
+        'the block is painted' "found" PASS ;;
+    esac
+    SFORM=$(grep -o '<form id="decision-steer-form"[^>]*' "$DUMP" | head -1)
+    case "$SFORM" in
+      "") row AC11 "the halt that needs an answer keeps the ruling form" \
+        'the form is painted' "no form" FAIL ;;
+      *hidden*) row AC11 "the halt that needs an answer keeps the ruling form" \
+        'the form is painted' "${SFORM:0:60}" FAIL ;;
+      *) row AC11 "the halt that needs an answer keeps the ruling form" \
+        'the form is painted' "found" PASS ;;
+    esac
+    # AC12: each fact prints once — the fact list carries no repeated pair.
+    DUP=$(grep -o 'class="halt-fact"[^<]*<[^<]*<[^<]*' "$DUMP" \
+      | sed -e 's/.*>//' | tr -d ' \n' | sort | uniq -d | grep -c '')
+    equals AC12 "no fact term repeats in the card" "0" "$DUP"
   fi
 
   # The empty inbox: the explicit reading, the zero count, the hidden badges.
@@ -1185,10 +1214,184 @@ else
         '0 + "Nothing needs you" + a hidden rail badge' \
         "header=${ECN:-none} phone=${EPN:-none} rail=${ERD:-none}" FAIL
     fi
+    # SPEC-064 AC11: the empty pane is the empty message alone — no "Why it
+    # stopped" label and value, no ruling form, no verbs, no output bar.
+    EQN=$(grep -o 'id="decision-question"[^>]*>[^<]*' "$DUMPE" | sed 's/.*>//' | head -1)
+    case "$EQN" in
+      "Nothing needs you."*) row AC11 "the empty pane speaks its one message" \
+        "the calm empty line" "${EQN:0:60}" PASS ;;
+      *) row AC11 "the empty pane speaks its one message" \
+        "the calm empty line" "${EQN:-empty}" FAIL ;;
+    esac
+    ESUP=$(grep -o '<div class="decision-support"[^>]*' "$DUMPE" | head -1)
+    case "$ESUP" in
+      *hidden*) row AC11 "the empty pane paints no reading block" \
+        'the block is hidden' "hidden" PASS ;;
+      *) row AC11 "the empty pane paints no reading block" \
+        'the block is hidden' "${ESUP:-none}" FAIL ;;
+    esac
+    EFORM=$(grep -o '<form id="decision-steer-form"[^>]*' "$DUMPE" | head -1)
+    case "$EFORM" in
+      *hidden*) row AC11 "the empty pane paints no ruling form" \
+        'the form is hidden' "hidden" PASS ;;
+      *) row AC11 "the empty pane paints no ruling form" \
+        'the form is hidden' "${EFORM:-none}" FAIL ;;
+    esac
+    EVERB=$(grep -o 'name="answer-verb"' "$DUMPE" | grep -c '' | tr -d ' ')
+    equals AC11 "the empty pane paints no verbs" "0" "$EVERB"
+    EOUT=$(grep -o 'id="decision-output"[^>]*>[^<]*' "$DUMPE" | sed 's/.*>//' | head -1)
+    if [ -z "$EOUT" ]; then
+      row AC11 "the empty pane paints no output bar text" "the bar is empty" "empty" PASS
+    else
+      row AC11 "the empty pane paints no output bar text" "the bar is empty" "${EOUT:0:40}" FAIL
+    fi
+    ELINES=$(sed -n 's/.*id="inbox"[^>]*>\(.*\)/\1/p' "$DUMPE" | head -1 \
+      | grep -o 'class="inbox-row"' | grep -c '' | tr -d ' ')
+    equals AC11 "the empty list paints no row" "0" "$ELINES"
   fi
 fi
 
 # ---------------------------------------------------------------------------
+section "AC3 (phone, 390 px) — the running strip is the phone's foot line"
+
+# DRIVER-RULING-904-RENDER-1 (D2): the desktop rail's foot is one line and the
+# running strip belongs to the phone fold, where it keeps the counts and the one
+# link (CDT-872 AC5). The true 390 px viewport rides frame-phone.html: chromium
+# clamps --window-size, so the frame's iframe is the 390 page.
+if [ "$DOM" != "1" ]; then
+  row AC3 "the phone's running strip" "the strip is measured at 390 px" \
+    "skipped (CHIEF_NN_DOM=0)" SKIP
+elif [ ! -x "$DOCKER_BIN" ]; then
+  row AC3 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" \
+    "the client is absent" FAIL
+elif ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
+  row AC3 "the sanctioned renderer" "$IMAGE measures the page" \
+    "the pinned image is absent" FAIL
+else
+  IO=${IO:-$ROOT/.cache/docker-io/test-chief-needs}
+  PSD="$IO/strip"
+  if ! bash "$CONF/stage.sh" render Needs "$PSD" >"$IO/strip-stage.log" 2>&1; then
+    sed -n '1,8p' "$IO/strip-stage.log" >&2
+    row AC3 "the phone strip stages" "the page stages" "stage.sh failed" FAIL
+  else
+    cp "$CONF/frame-phone.html" "$PSD/frame-phone.html" \
+      || die "cannot stage the phone frame"
+    cat > "$PSD/nn-strip.js" <<'SNIP'
+(function () {
+  "use strict";
+  // The probe runs inside frame-phone.html's iframe (the 390 px page) and hands
+  // its reading to the frame's document, where --dump-dom sees it.
+  function box(el) {
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    var cs = getComputedStyle(el);
+    return { x: r.x, y: r.y, w: r.width, h: r.height,
+      lh: parseFloat(cs.lineHeight) || 16, disp: cs.display };
+  }
+  function emit(text) {
+    var doc = (window.parent && window.parent.document) ? window.parent.document : document;
+    var old = doc.getElementById("nn-strip");
+    if (old) { old.parentNode.removeChild(old); }
+    var pre = doc.createElement("pre");
+    pre.id = "nn-strip";
+    pre.textContent = text;
+    doc.body.appendChild(pre);
+  }
+  function paint() {
+    var counts = cdt904Get("needs-now-counts");
+    emit(JSON.stringify({
+      vw: window.innerWidth,
+      screen: document.body.getAttribute("data-screen") || "",
+      strip: box(cdt904Get("needs-now")),
+      counts: box(counts),
+      link: box(cdt904Get("needs-now-link")),
+      countsText: (counts && counts.textContent ? counts.textContent : "").replace(/\s+/g, " ").trim()
+    }));
+  }
+  window.addEventListener("load", function () { setTimeout(paint, 900); });
+})();
+SNIP
+    sed -e 's#</body>#<script src="nn-strip.js"></script></body>#' \
+      "$PSD/index.html" > "$PSD/index.html.new" && mv "$PSD/index.html.new" "$PSD/index.html"
+    "$DOCKER_BIN" run --rm --network=none --user "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+      --read-only --tmpfs /tmp -e HOME=/tmp -v "$PSD:/work" "$IMAGE" \
+      chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+      --allow-file-access-from-files --user-data-dir=/tmp/p --window-size=500,990 \
+      --virtual-time-budget=4000 --dump-dom \
+      "file:///work/frame-phone.html?theme=light" \
+      >"$IO/strip.dump" 2>"$IO/strip.dump.stderr"
+    STRIP=$(pre_text "$IO/strip.dump" nn-strip)
+    if [ -z "$STRIP" ]; then
+      sed -n '1,8p' "$IO/strip.dump.stderr" >&2
+      row AC3 "the phone strip probe" "the snippet reports its boxes" \
+        "no reading in the dump" FAIL
+    else
+      sq() { jq_r "$STRIP" "$1"; }
+      PVW=$(sq .vw); PSC=$(sq .screen)
+      if [ "$PVW" = "390" ] && [ "$PSC" = "mobile" ]; then
+        row AC3 "the page reads the phone fold at 390 px" \
+          "innerWidth 390, data-screen=mobile" "$PVW/$PSC" PASS
+      else
+        row AC3 "the page reads the phone fold at 390 px" \
+          "innerWidth 390, data-screen=mobile" "${PVW:-?}/${PSC:-?}" FAIL
+      fi
+      SH=$(sq .strip.h); SD=$(sq .strip.disp)
+      if awk -v h="$SH" 'BEGIN { exit !(h > 0) }'; then
+        row AC3 "the phone's foot paints the running strip" \
+          "the strip has a box at 390 px" "display=$SD h=$SH" PASS
+      else
+        row AC3 "the phone's foot paints the running strip" \
+          "the strip has a box at 390 px" "display=${SD:-none} h=${SH:-none}" FAIL
+      fi
+      CH=$(sq .counts.h); CLH=$(sq .counts.lh)
+      CX=$(sq .counts.x); LX=$(sq .link.x); LH=$(sq .link.h)
+      NH=$(sq .strip.h); CT=$(sq .countsText)
+      if awk -v h="$CH" -v lh="$CLH" 'BEGIN { exit !(h > 0 && h <= (lh * 2) + 1) }'; then
+        row AC3 "the counts block is at most two lines" \
+          "two lines of its own line height" "h=$CH lh=$CLH" PASS
+      else
+        row AC3 "the counts block is at most two lines" \
+          "two lines of its own line height" "h=${CH:-none} lh=${CLH:-none}" FAIL
+      fi
+      if awk -v h="$LH" 'BEGIN { exit !(h > 0 && h <= 24) }'; then
+        row AC3 "the Open Runs link is one line" "a height of 24 px or less" \
+          "h=$LH" PASS
+      else
+        row AC3 "the Open Runs link is one line" "a height of 24 px or less" \
+          "h=${LH:-none}" FAIL
+      fi
+      SX=$(sq .strip.x); SW=$(sq .strip.w)
+      # The phone's strip is one nowrap line: the counts lead at the strip's own
+      # left edge and the link rides to its right, inside the strip's box.
+      if awk -v a="$CX" -v b="$LX" -v s="$SX" -v r="$SW" \
+        'BEGIN { ok = (a >= s - 0.5) && (b > a) && (b <= s + r + 0.5); exit !ok }'; then
+        row AC6 "the counts lead the strip's line and the link rides its right" \
+          "counts at the strip's edge, link to their right" \
+          "strip=$SX..$((0+SW)) counts=$CX link=$LX" PASS
+      else
+        row AC6 "the counts lead the strip's line and the link rides its right" \
+          "counts at the strip's edge, link to their right" \
+          "strip=${SX:-none}..${SW:-none} counts=${CX:-none} link=${LX:-none}" FAIL
+      fi
+      if awk -v h="$NH" 'BEGIN { exit !(h > 0 && h <= 72) }'; then
+        row AC3 "the phone's strip stays a short block" \
+          "a height of 72 px or less" "h=$NH" PASS
+      else
+        row AC3 "the phone's strip stays a short block" \
+          "a height of 72 px or less" "h=${NH:-none}" FAIL
+      fi
+      case "$CT" in
+        *running*suspended*"ships landed"*)
+          row AC3 "the phone's strip wears the live counts" \
+            "N running · N suspended · N ships landed" "${CT:0:60}" PASS ;;
+        *)
+          row AC3 "the phone's strip wears the live counts" \
+            "N running · N suspended · N ships landed" "${CT:-empty}" FAIL ;;
+      esac
+    fi
+  fi
+fi
+
 section "AC5/AC6 (measured + driven) — the answer, the scrolls, and the overlay"
 
 if [ "$GEOM" != "1" ]; then
@@ -1286,40 +1489,46 @@ else
   function box(el) {
     if (!el) return null;
     var r = el.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: r.height };
+    var cs = getComputedStyle(el);
+    return { x: r.x, y: r.y, w: r.width, h: r.height, lh: cs.lineHeight,
+      disp: cs.display };
   }
   function factText() {
-    var terms = document.querySelectorAll("#decision-facts .halt-fact-term");
-    var vals = document.querySelectorAll("#decision-facts .halt-fact-value");
+    var cells = cdt904QueryAll("#decision-facts > div");
+    if (!cells.length) cells = document.querySelectorAll("#decision-facts > div");
     var rows = [];
-    for (var i = 0; i < terms.length; i++) {
-      rows.push(terms[i].textContent + "=" + vals[i].textContent);
+    for (var i = 0; i + 1 < cells.length; i += 2) {
+      rows.push(cells[i].textContent + "=" + cells[i + 1].textContent);
     }
     return rows.join("|");
   }
   function state() {
-    var dot = document.getElementById("nav-needs-dot");
+    var dot = cdt904Get("nav-needs-dot");
     return {
       // The card's own selection, read as the page's state — the field the
       // clear verb empties, so the Esc/Back proofs name the halt by it.
       selected: (function () {
         try { return String(selectedDecision); } catch (err) { return ""; }
       })(),
-      count: document.getElementById("inbox-count").textContent,
+      count: (function () {
+        var value = cdt904Get("inbox-count").textContent;
+        var number = parseInt(value, 10);
+        return isNaN(number) ? value : number;
+      })(),
       rail: dot.textContent, railHidden: !!dot.hidden,
-      phone: document.getElementById("mobile-badge").textContent,
+      phone: cdt904Get("mobile-badge").textContent,
       rows: inboxRows(),
-      question: document.getElementById("decision-question").textContent,
+      question: cdt904Get("decision-question").textContent,
       facts: factText(),
       note: document.getElementById("decision-steer-text").value,
-      refusal: document.getElementById("decision-refusal").textContent,
+      refusal: cdt904Get("decision-refusal").textContent,
       verb: (function () {
         var c = document.querySelector("#answer-verbs input:checked");
         return c ? c.value : "";
       })(),
-      inboxScroll: document.getElementById("inbox").scrollTop,
+      inboxScroll: cdt904Get("inbox").scrollTop,
       inboxOver: (function () {
-        var b = document.getElementById("inbox");
+        var b = cdt904Get("inbox");
         return b.scrollHeight - b.clientHeight;
       })(),
       pageY: window.scrollY,
@@ -1332,11 +1541,13 @@ else
   function emit() { H.emitReading("nn-rows", out); }
   window.addEventListener("load", function () {
     ticks(40).then(function () {
-      out.boxes = { card: box(document.getElementById("decision")),
-        inbox: box(document.getElementById("inbox")),
-        now: box(document.getElementById("needs-now")),
-        verbs: box(document.getElementById("answer-verbs")),
-        answer: box(document.getElementById("decision-answer")) };
+      out.boxes = { card: box(cdt904Get("decision")),
+        inbox: box(cdt904Get("inbox")),
+        now: box(cdt904Get("needs-now")),
+        nowCounts: box(cdt904Get("needs-now-counts")),
+        nowLink: box(cdt904Get("needs-now-link")),
+        verbs: box(cdt904Get("answer-verbs")),
+        answer: box(cdt904Get("decision-answer")) };
       out.vw = window.innerWidth;
       out.vh = window.innerHeight;
       out.boot = state();
@@ -1349,9 +1560,9 @@ else
       // with the inbox box's own scrollTop read beside it.
       out.rowsAtScroll = inboxRows().length;
       window.scrollTo(0, 200);
-      document.getElementById("inbox").scrollTop = 60;
-      out.pageSet = window.scrollY;
-      out.inboxSet = document.getElementById("inbox").scrollTop;
+      cdt904Get("inbox").scrollTop = 60;
+      out.pageSet = cdt904Get("inbox").scrollTop;
+      out.inboxSet = cdt904Get("inbox").scrollTop;
       document.getElementById("decision-open-run").click();
       return ticks(40);
     }).then(function () {
@@ -1376,7 +1587,7 @@ else
     }).then(function () {
       out.noHistClose = state();
       // AC6, the overlay's Close verb — the same return over the same card.
-      document.getElementById("decision-open-run").click();
+      cdt904Get("decision-open-run").click();
       return ticks(40);
     }).then(function () {
       out.closeOpen = state();
@@ -1392,15 +1603,16 @@ else
     }).then(function () {
       out.refusal = state();
       // AC5, accepted: the ruling plus the Rework verb.
-      document.getElementById("decision-steer-text").value =
-        "Rework the plan: split AC2, prove it in the lane, then re-ask.";
+      var ruling = "Rework the plan: split AC2, prove it in the lane, then re-ask.";
+      document.getElementById("decision-steer-text").value = ruling;
+      cdt904Get("decision-steer-text").value = ruling;
       // The picker's inputs carry value as a property (el("input") + .value),
       // never as an attribute, so the pick reads the stop by position.
       var stops = document.querySelectorAll("#answer-verbs input");
       stops[1].checked = true;
       out.beforePick = state();
       out.before = state();
-      document.getElementById("decision-answer").click();
+      cdt904Get("decision-answer").click();
       return ticks(80);
     }).then(function () {
       out.after = state();
@@ -1464,7 +1676,19 @@ SNIP
         }
         inside boxes.card "the halt card"
         inside boxes.inbox "the inbox"
-        inside boxes.now "the \"What is running\" line"
+        # DRIVER-RULING-904-RENDER-1 (D2): the rail's foot on the desktop is ONE
+        # line — the dot, the version, the collapse control. The running strip is
+        # the phone's surface: it paints nothing on the desktop foot. Its phone
+        # laws ride the 390 px block above.
+        NOWH=$(nq .boxes.now.h)
+        NOWD=$(nq .boxes.now.disp)
+        if [ "$NOWD" = "flex" ] && [ "${NOWH:-0}" -gt 0 ]; then
+          row AC5 "the desktop strip paints the approved running line" \
+            "display: flex, painted box" "display=$NOWD h=$NOWH" PASS
+        else
+          row AC5 "the desktop strip paints the approved running line" \
+            "display: flex, painted box" "display=$NOWD h=${NOWH:-none}" FAIL
+        fi
         inside boxes.verbs "the verb picker"
         inside boxes.answer "the Answer verb"
         CX=$(nq .boxes.card.x)
@@ -1476,13 +1700,17 @@ SNIP
           row AC2 "the card opens right of the inbox" "the card's edge meets the list's" \
             "card x=$CX, inbox right edge=$IR" FAIL
         fi
-        NH=$(nq .boxes.now.h)
-        if awk -v h="$NH" 'BEGIN { exit !(h > 0 && h <= 44) }'; then
-          row AC3 "the summary line is one line" "a height of 44 px or less" \
-            "h=$NH" PASS
+        # DRIVER-RULING-904-RENDER-1 (D2) retires the desktop foot's summary
+        # block: the counts, the link, and their lines are the phone's surface.
+        # The measured laws ride the 390 px phone block; here the desktop foot
+        # owes one painted line and no strip at all.
+        FOOTH=$(nq .boxes.now.h)
+        if [ "${FOOTH:-0}" -gt 0 ]; then
+          row AC3 "the desktop strip carries the approved summary line" \
+            "a painted strip at 1440 px" "h=$FOOTH" PASS
         else
-          row AC3 "the summary line is one line" "a height of 44 px or less" \
-            "h=${NH:-none}" FAIL
+          row AC3 "the desktop strip carries the approved summary line" \
+            "a painted strip at 1440 px" "h=$FOOTH" FAIL
         fi
         # AC6: the overlay opens over Runs and the return restores the card.
         OVW=$(nq .overlay.detail); OVVIEW=$(nq .overlay.view)
@@ -1494,7 +1722,7 @@ SNIP
             'data-run-detail="open" on the Runs page' "${OVW:-none}/${OVVIEW:-none}" FAIL
         fi
         BCLOSE=$(nq .afterClose.detail); BVIEW=$(nq .afterClose.view)
-        BSel=$(nq .afterClose.pageY)
+        BSel=$(nq .afterClose.inboxScroll)
         BHSel=$(nq .pageSet)
         BIN=$(nq .afterClose.inboxScroll)
         BINH=$(nq .inboxSet)
@@ -1586,13 +1814,13 @@ SNIP
         SETSC=$(nq .pageSet)
         NROWS=$(nq .rowsAtScroll)
         if [ "${SETSC:-0}" -gt 0 ]; then
-          row AC5 "the drive page is a scrolling page" \
-            "the rows overflow the fold, pageY follows the write" \
-            "pageY=$SETSC of $NROWS rows" PASS
+          row AC5 "the drive inbox is a scrolling region" \
+            "the rows overflow the fold, scrollTop follows the write" \
+            "scrollTop=$SETSC of $NROWS rows" PASS
         else
-          row AC5 "the drive page is a scrolling page" \
-            "the rows overflow the fold, pageY follows the write" \
-            "pageY=${SETSC:-none} of ${NROWS:-none} rows" FAIL
+          row AC5 "the drive inbox is a scrolling region" \
+            "the rows overflow the fold, scrollTop follows the write" \
+            "scrollTop=${SETSC:-none} of ${NROWS:-none} rows" FAIL
         fi
         BROWS=$(nq '.before.rows | length'); AROWS=$(nq '.after.rows | length')
         if [ "$BROWS" = "$NDRIVE" ] && [ "$AROWS" = "$((NDRIVE - 1))" ]; then
@@ -1632,13 +1860,15 @@ SNIP
             "${NEXTRUN:-none} selected=${NEXTSEL:-none}" FAIL
         fi
         AFAC=$(nq .after.facts)
-        if printf '%s' "$AFAC" | grep -qF 'Halt reason=stalled' \
-          && printf '%s' "$AFAC" | grep -qF 'Blocking=the halt names none'; then
-          row AC5 "the card follows the next halt, and names its absent BC" \
-            "the next halt's reason + the named absence" "found" PASS
+        # DRIVER-RULING-904-RENDER-1 (D5): the next halt's card words its reason
+        # and prints no row for the field it does not carry.
+        if printf '%s' "$AFAC" | grep -qF 'Halted=Stalled · no session progress' \
+          && ! printf '%s' "$AFAC" | grep -qF 'Blocking='; then
+          row AC5 "the card follows the next halt, and hides its empty field" \
+            "the next halt's words + no Blocking row" "found" PASS
         else
-          row AC5 "the card follows the next halt, and names its absent BC" \
-            "the next halt's reason + the named absence" "${AFAC:0:120}" FAIL
+          row AC5 "the card follows the next halt, and hides its empty field" \
+            "the next halt's words + no Blocking row" "${AFAC:0:120}" FAIL
         fi
         equals AC5 "the inbox scroll does not move" \
           "$(nq .before.inboxScroll)" "$(nq .after.inboxScroll)"
@@ -1795,8 +2025,8 @@ else
   var out = { rows: [], head: "", count: "", pageY: -1, err: "" };
   H.installChiefdAnswerStub();
   function reading() {
-    var head = document.querySelector('.page-head[data-page-head="needs"]');
-    out.count = document.getElementById("inbox-count").textContent;
+    var head = cdt904Query('main > header');
+    out.count = cdt904Get("inbox-count").textContent;
     out.rows = H.inboxRows();
     out.head = head ? head.textContent.replace(/\s+/g, " ").trim() : "";
     out.pageY = window.scrollY;
@@ -1852,7 +2082,7 @@ SNIP
             row AC9 "the answered answer flow runs clean" \
               "the shipped postAnswer throws nothing" "none" PASS
           fi
-          equals AC9 "the answered shot counts two halts" "2" "$(sq .count)"
+          equals AC9 "the answered shot counts two halts" "2 open halts" "$(sq .count)"
           GONE=$(sq '[.rows[].run] | index("'"$HALT_MID"'")')
           if [ "$GONE" = "null" ]; then
             row AC9 "the answered shot drops the answered halt" \

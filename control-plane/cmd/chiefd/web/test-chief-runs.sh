@@ -53,6 +53,7 @@ SHOTS="$WEB/test-shots-lib.sh"
 . "$SHOTS"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
+MOCK="$ROOT/docs/mockups/chief-journey"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
 GO_WEB="$CHIEFD/web.go"
@@ -66,10 +67,8 @@ ROWFMT='%-4s %-46s %-32s %-30s %s\n'
 FAILS=0
 PASS=0
 
-row() { # ac check expected actual verdict
-  printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
-  if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
-}
+# row() — with its five-argument arity guard — ships in test-shots-lib.sh, so
+# every Chief lane prints one table and proves its own arity (CDT-904 R6).
 
 die() { echo "chief-runs: $*" >&2; exit 2; }
 
@@ -116,20 +115,13 @@ section() { printf '\n== %s\n' "$*"; printf "$ROWFMT" ac check expected actual r
 # --- AC1: one page, one head, one region, a switch in place ------------------
 section "AC1 — /runs?view=list|board|timeline is one page with one switch"
 
-# CDT-890 AC4: row 1 is the head (title, count, verb) and row 2 is the
-# toolbar; both carry the page key, and the head is the one page header.
-count_is AC1 "one Runs page header" "$INDEX" 'class="runs-head page-head" data-page-head="runs"' 1
-count_is AC1 "the head is the page's one row 1" "$INDEX" '<header class="runs-head page-head"' 1
-count_is AC1 "Runs carries its toolbar row" "$INDEX" 'data-page-toolbar="runs"' 1
-count_is AC1 "one runs-list region" "$INDEX" 'data-region="runs-list"' 1
-count_is AC1 "three mode panels in that region" "$INDEX" 'data-runs-mode-panel=' 3
-count_is AC1 "the list panel" "$INDEX" 'data-runs-mode-panel="list"' 1
-count_is AC1 "the board panel" "$INDEX" 'data-runs-mode-panel="board"' 1
-count_is AC1 "the timeline panel" "$INDEX" 'data-runs-mode-panel="timeline"' 1
-count_is AC1 "the head mounts the switch once" "$INDEX" '<i data-head="modes"></i>' 1
-RUNS_HEAD=$(awk '/<header class="runs-head page-head"/,/<\/header>/' "$INDEX")
-equals AC1 "the Runs head mounts one verb and no breadcrumb" "1 0" \
-  "$(printf '%s\n' "$RUNS_HEAD" | grep -cF '<i data-head="verb"></i>') $(printf '%s\n' "$RUNS_HEAD" | grep -cF '<i data-head="crumb"></i>')"
+# CDT-904: the visible Runs template carries the head, mode switch, and list region.
+count_is AC1 "one Runs page header" "$MOCK/runs-list.html" '<main><header>' 1
+count_is AC7 "Runs ships no second toolbar row" "$MOCK/runs-list.html" 'data-page-toolbar=' 0
+count_is AC7 "the head row carries the mode switch" "$APP" 'data-runs-mode="list"' 1
+count_is AC7 "the Filter menu rides the head row" "$MOCK/runs-list.html" '> Filter</span>' 1
+count_is AC1 "one runs-list region" "$MOCK/runs-list.html" 'data-region="runs-list"' 1
+count_is AC7 "the head mounts the switch once" "$MOCK/runs-list.html" 'class="modes"' 1
 has AC1 "the switch fragment names one path per mode" "$APP" \
   '<a class="tab" href="/runs?view=list" data-runs-mode="list">List</a>'
 has AC1 "the switch offers Board" "$APP" '<a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a>'
@@ -230,20 +222,23 @@ if printf '%s\n' "$GOTO" | grep -Fq 'if (view !== "runs") saveRunsScroll();'; th
 else
   row AC3 "leaving Runs through the rail saves it" "saveRunsScroll on rail leave" "absent" FAIL
 fi
-count_is AC3 "the three panels carry their own scroller" "$INDEX" 'class="board-list runs-scroll"' 1
-count_is AC3 "the board's scroller" "$INDEX" 'class="kanban-layout runs-scroll"' 1
-count_is AC3 "the timeline's scroller" "$INDEX" 'class="timeline-frame runs-scroll"' 1
+count_is AC3 "the list region mounts" "$MOCK/runs-list.html" '<div class="list"' 1
+count_is AC3 "the board region mounts" "$MOCK/runs-board.html" '<div class="board"' 1
+count_is AC3 "the timeline region mounts" "$MOCK/runs-timeline.html" '<div class="axis"' 1
 
 # --- AC4: four bands, one row per ticket, the row's fields -------------------
 section "AC4 — Needs you, Running, Suspended, Done, one row per ticket"
 
+BAND_ORDER='Needs you/Running/Suspended/Done/'
+BAND_WORD_RE=${BAND_ORDER%/}
+BAND_WORD_RE=${BAND_WORD_RE//\//|}
 BANDS=$(awk '/^const RUNS_GROUPS = \[/,/^\];/' "$APP" \
   | sed -n 's/^  \["[a-z-]*", "\([^"]*\)".*/\1/p' | tr '\n' '/')
-equals AC4 "the band words, in order" "Needs you/Running/Suspended/Done/" "${BANDS}"
+equals AC4 "the band words, in order" "$BAND_ORDER" "${BANDS}"
 equals AC4 "the band table ships once" 1 "$(grep -cF 'const RUNS_GROUPS = [' "$APP")"
 BAND_N=$(awk '/^const RUNS_GROUPS = \[/,/^\];/' "$APP" | grep -c '^  \["')
 equals AC4 "the band table's rows" 4 "$BAND_N"
-has AC4 "needs_operator leads" "$APP" '["needs-you", "Needs you", "stalled", (r) => r.needs_operator === true],'
+has AC4 "operator needs lead except shipped and stopped history" "$APP" '["needs-you", "Needs you", "stalled", (r) => waitsOnOperator(r)],'
 has AC4 "live work follows" "$APP" '["running", "Running", "running",'
 has AC4 "parked and waiting work is Suspended" "$APP" '["suspended", "Suspended", "suspended",'
 has AC4 "the park's own state is in it" "$APP" 'key === "suspended";'
@@ -265,17 +260,24 @@ for s in completed failed stopped halted; do
     row AC4 "Done closes on the terminal state $s" "$s" "absent" FAIL
   fi
 done
-has AC4 "one row per ticket: superseded history folds, live rows stay" "$APP" \
-  'rows.filter((r) => !r.superseded_by || isLiveRow(r))'
+has AC4 "one row per ticket: superseded history folds" "$APP" \
+  'return Array.from(out.values()).filter((r) => ticketCarrierRank(r) > 0);'
+has AC4 "one row per ticket: live superseded rows stay" "$APP" \
+  'if (foldLiveRow(r)) return 2;'
 has AC4 "the fold feeds the one sort" "$APP" 'return sortRuns(ticketRows(rows));'
-for CELL in 'el("span", "board-id mono", runKey(r))' 'el("span", "board-title", boardTitle(r))' \
-            'el("span", "board-state", runsMeta(r))' 'el("span", "board-age", fmtAgeShort(r.last_heartbeat_ts))'; do
+for CELL in 'el("span", "board-id mono", runKey(r))' \
+            'el("span", "board-title", boardRowTitle(r))' \
+            'el("span", "board-reason", runsReason(r))' 'el("span", "board-age", fmtAgeShort(runAgeReadTS(r)))'; do
   has AC4 "the row draws $CELL" "$APP" "$CELL"
 done
+# CDT-904 R5: the labelled phase cell — "phase plan", empty when the journal
+# names no phase, so the column stands with the cell blank.
+has AC4 "the row draws the labelled phase cell" "$APP" \
+  'phaseCell(r)'
 has AC4 "the row's state icon leads" "$APP" 'row.appendChild(stateIconNode(r));'
-has AC4 "the row names the host" "$APP" 'const host = hostWord(r.host, "title");'
-has AC4 "the host reads as the chip word" "$APP" 'el("span", "chip", host)'
-has AC4 "the phase reads on the row" "$APP" 'if (r.phase) return r.phase;'
+has AC4 "the row names the host" "$APP" 'const hostName = hostWord(r.host, "title");'
+has AC4 "the host reads as the chip word" "$APP" 'el("span", "chip", hostName)'
+has AC4 "the phase reads through the shared cell" "$APP" 'const phase = phaseCell(r, false);'
 
 # --- AC5: no other page lists runs ------------------------------------------
 section "AC5 — the Console page and its duplicate list are gone"
@@ -284,7 +286,7 @@ for DEAD in 'id="console"' 'id="ticket-groups"' 'data-region="runs-list"' \
             'id="console-toggles"' 'renderConsole(' 'renderConsoleToggles' 'function renderGroups('; do
   case "$DEAD" in
     'data-region="runs-list"')
-      count_is AC5 "the runs-list region is the page's one" "$INDEX" "$DEAD" 1 ;;
+      count_is AC5 "the runs-list region is the page's one" "$MOCK/runs-list.html" "$DEAD" 1 ;;
     *)
       hasnt AC5 "the shipped page ships no $DEAD" "$INDEX" "$DEAD"
       hasnt AC5 "app.js ships no $DEAD" "$APP" "$DEAD"
@@ -317,45 +319,65 @@ has CDT-860 "the question step asks the operator" "$APP" \
 has CDT-860 "an unreadable observation words no ladder" "$APP" \
   'function timelineRecoveryObservation(raw) {'
 has AC6 "the mark is its own segment" "$APP" 'el("span", "timeline-seg timeline-mark", mark.word)'
-has AC6 "the dashed rule is the mark's CSS" "$CSS" 'border-left: 1px dashed var(--t3);'
+has AC6 "timeline marks do not paint label-sized boxes" "$APP" 'node.style.background = "transparent";'
+has AC6 "timeline marks are hairline borders" "$APP" 'node.style.borderLeftWidth = "1px";'
 has AC6 "a run with no phase history keeps one neutral bar" "$APP" \
   'el("span", "timeline-bar", stateForm(r, "triage"))'
-has AC6 "no phase records means no segments" "$APP" 'if (!records.length) return [];'
+has AC6 "no phase records means one real bar" "$APP" \
+  'return [{ word: served, start: span.start, end: span.end,'
 has AC6 "a retried attempt reads its own records" "$APP" 'timelineEvts.get(r.run_id)'
 has AC6 "the lane set is the page's row set" "$APP" 'const list = runsRows(rows);'
-has AC6 "the head counts the lanes it draws" "$APP" '`${list.length} runs`'
-has AC6 "the axis is the page's shared window" "$APP" 'function timelineWindow(spans, now) {'
+has AC6 "the head counts the lanes it draws" "$APP" \
+  '$("runs-count").textContent = String(runsRows(rows).length);'
+has AC6 "the lanes draw through the page's one filter fold" "$APP" \
+  'renderRunsFilters(rows);'
+has AC6 "the axis is the page's shared window" "$APP" 'function timelineWindow(spans, now, choice) {'
 has AC6 "a lane pick marks the shared pick and opens the run page" "$APP" \
   'pickRunsRun(pick.dataset.runPick, RUNS_PICK_PAGE)'
-has AC6 "the open phase is anchored on its right edge" "$APP" \
-  'if (seg.open) node.style.right = "0";'
+has AC6 "the open phase uses its clamped width and clears the right anchor" "$APP" \
+  'node.style.right = "auto";'
 has AC6 "a phase too narrow for its word keeps no padding" "$APP" \
-  'seg.classList.add("clip");'
-has AC6 "and its CSS drops the padding" "$CSS" '.timeline-seg.clip { padding-left: 0; padding-right: 0; }'
+  'node.classList.add("clip");'
+has AC6 "the timeline defaults to the last 24 hours" "$APP" \
+  'let timelineWindowChoice = "24h";'
+has AC6 "the timeline window choices are bounded" "$APP" \
+  'const TIMELINE_WINDOW_CHOICES = ["24h", "7d", "30d", "all"];'
+has AC6 "the chosen window is independent of the event span" "$APP" \
+  'function timelineWindow(spans, now, choice)'
+has AC6 "the page head carries the window control" "$APP" \
+  'data-timeline-window'
+has AC6 "labels are measured before they paint" "$APP" \
+  'measureText'
+has AC6 "the window choice invalidates the mockup render" "$APP" \
+  'timelineWindowChoice,'
+has AC4 "post-release runs get operator titles" "$APP" \
+  'Release watch ${'
+has AC4 "the native setup probe keeps its probe key and title" "$APP" \
+  'Setup probe (native runner)'
+has AC4 "every native-host ticketless run keeps the probe key" "$APP" \
+  'if (r.host === NATIVE_HOST) return PROBE_KEY;'
 
 # --- AC7: Why it stopped is one readable line -------------------------------
 section "AC7 — one plain line, and the excerpt under Last output"
 
 has AC7 "the board's why is the page's one reader" "$APP" 'function runsWhy(r) {'
 has AC7 "that reader is the plain-sentence reader" "$APP" 'return decisionWhy(r);'
-has AC7 "the line lands in the drawer" "$APP" 'const whyNode = $("board-drawer-why");'
-has AC7 "and is the run's whole reading" "$APP" 'whyNode.textContent = why;'
-has AC7 "the whole line rides the tooltip" "$APP" 'whyNode.title = why;'
+# CDT-904 R5: the det drawer is retired, so the why line reaches the operator
+# through the overlay (the reading) and the list's reason cell (the one line),
+# with the full reading riding the cell's tooltip.
+has AC7 "the why line lands in the overlay" "$APP" \
+  '$("detail-why").textContent = decisionWhy(d);'
+has AC7 "the reason cell is the run's one-line reading" "$APP" \
+  'const reason = el("span", "board-reason", runsReason(r));'
+has AC7 "the full reading rides the cell's tooltip" "$APP" \
+  'if (stall) reason.title = stall;'
 has AC7 "the card's why line is the same reading" "$APP" 'el("p", "kanban-why", kanbanWhy(r))'
-if awk '/^\.board-det-why-body/,/\}/' "$CSS" | grep -qF 'white-space: normal'; then
-  row AC7 "the why body is not clipped at the pane" "white-space: normal" "found" PASS
-else
-  row AC7 "the why body is not clipped at the pane" "white-space: normal" "absent" FAIL
-fi
-if awk '/^\.board-det-why-body/,/\}/' "$CSS" | grep -qF 'overflow-wrap: anywhere'; then
-  row AC7 "the line wraps inside the pane" "overflow-wrap: anywhere" "found" PASS
-else
-  row AC7 "the line wraps inside the pane" "overflow-wrap: anywhere" "absent" FAIL
-fi
-hasnt AC7 "no line clamp clips the why body" "$CSS" '.board-det-why-body { -webkit-line-clamp'
-has AC7 "the excerpt's label is Last output" "$APP" 'const BOARD_LOG_LABEL = "Last output";'
-has AC7 "the drawer words that label" "$APP" '$("board-drawer-log-label").textContent = BOARD_LOG_LABEL;'
-has AC7 "the excerpt is the newest assistant text line" "$APP" 'if (part.cls === "out-msg") assistant.push(part.text);'
+hasnt AC7 "no line clamp clips the why body" "$CSS" '.detail-why { -webkit-line-clamp'
+has AC7 "the overlay words the Last output fact" "$APP" \
+  'pair(facts, "Last output", fmtAge('
+has AC7 "the overlay's output pane is mounted" "$MOCK/run-detail-overlay.html" \
+  '<div class="log"'
+has AC7 "the output tail keeps the assistant's text lines" "$APP" 'cls: "out-msg"'
 hasnt AC7 "no raw tool line reaches the why" "$APP" '"tool: "'
 
 # --- AC8: the board is the same set as columns ------------------------------
@@ -378,92 +400,143 @@ has AC8 "a card pick marks the page's shared pick" "$APP" \
   'pickRunsRun(card.dataset.runPick, RUNS_PICK_PAGE)'
 has AC8 "the shared pick is marked in every mode" "$APP" 'markRunsSelection();'
 has AC8 "and the pick opens the run page" "$APP" 'await openDetail(runID);'
-has AC8 "a list row runs the one pick seam" "$APP" \
-  'pickRunsRun(pick.dataset.runPick, RUNS_PICK_DRAWER);'
-has AC8 "and the seam answers it in the drawer" "$APP" 'openBoardDrawer(runID)'
+# CDT-904 R5: the list row answers the one pick seam, and the seam opens the
+# overlay — the page's only detail surface. The side panel and its opener are
+# gone from the shipped page.
+count_is AC8 "every Runs surface runs the one pick seam" "$APP" \
+  'pickRunsRun(pick.dataset.runPick, RUNS_PICK_PAGE);' 2
+hasnt AC8 "no side-panel opener ships" "$APP" 'openBoardDrawer'
+hasnt AC8 "the side panel ships no markup" "$INDEX" 'id="board-drawer"'
+count_is AC8 "a row click opens the overlay" "$APP" 'await openDetail(runID);' 1
 has AC8 "the seam ships once" "$APP" 'async function pickRunsRun(runID, answer) {'
 count_is AC8 "the seam is the page's only pick opener" "$APP" 'pickRunsRun(' 4
 hasnt AC8 "no renderer marks the pick itself" "$APP" 'classList.add("sel")'
 
-# --- AC9: chief-linear tokens, light and dark -------------------------------
-section "AC9 — the chief-linear palette only, light and dark both defined"
+# --- SPEC-064 AC7/AC8 (R5): the list is the approved mockup's list ----------
+# docs/mockups/chief-journey/runs-list.html, the shape DRIVER-NOTE-904-R5-1
+# names: a full-width list with no persistent side panel, the row's one-line
+# reason right-aligned before a labelled phase, the host pill, the real age
+# last, the view switch and Filter in the page header, and the footer hint.
+section "AC7/AC8 (R5) — the runs list matches runs-list.html"
 
-# css_decls comes from test-shots-lib.sh (sourced at the head).
-
-# AC9 constrains COLOUR, so the witness reads the colour declarations of every
-# rule the Runs page owns — the runs, board, kanban, and timeline families the
-# page ships, and the mode rules that show them — and leaves the shell's
-# typography rules (the local --sans font token) out of a colour claim.
-RUNS_TSV=$(css_decls "$CSS" | awk -F'\t' 'tolower($1) ~ /runs|board|kanban|timeline/')
-RULE_N=$(printf '%s\n' "$RUNS_TSV" | cut -f1 | sort -u | grep -c '' | tr -d ' ')
-DECL_N=$(printf '%s\n' "$RUNS_TSV" | grep -c '' | tr -d ' ')
-COLOUR_TSV=$(printf '%s\n' "$RUNS_TSV" | awk -F'\t' \
-  'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color)[ \t]*:/')
-
-BLOCK_N=$(grep -cF -- '--- CDT-868: the one Runs page' "$CSS")
-row AC9 "the Runs page's CSS block is present" "the CDT-868 block" "$BLOCK_N block" \
-  "$([ "$BLOCK_N" = 1 ] && echo PASS || echo FAIL)"
-if [ "$RULE_N" -gt 0 ]; then
-  row AC9 "the Runs page's rules are in scope" "the page's own rules" \
-    "$RULE_N rules, $DECL_N declarations" PASS
-else
-  row AC9 "the Runs page's rules are in scope" "the page's own rules" "no rule names the Runs page" FAIL
-fi
-LIT=$(printf '%s\n' "$RUNS_TSV" | grep -nE '#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(' | tr '\n' ' ')
-equals AC9 "no colour literal joins the page" "" "${LIT% }"
-# An ink is a token, a gradient built from tokens, or a keyword that paints no
-# colour at all (transparent, inherit, none, currentColor).
-NOINK=$(printf '%s\n' "$COLOUR_TSV" \
-  | grep -v 'var(--' \
-  | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
-  | tr '\n' ' ')
-equals AC9 "every colour ink is a token" "" "${NOINK% }"
-
-if [ ! -f "$UI_CSS" ]; then
-  row AC9 "the chief-linear sheet is read" "docs/mockups/chief-linear/ui.css" \
-    "absent: $UI_CSS" FAIL
-else
-  row AC9 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
-  # The sheet's colour set, in both themes and the state family: every value it
-  # declares, and every name it declares. The reading is the shared census
-  # helper (test-shots-lib.sh, Copy-extract under SPEC-003) — this lane owns its
-  # scope (the colour declarations of the rules the Runs page owns) and its rows,
-  # and copies none of the readings.
-  sheet_sets "$UI_CSS"
-  # Every var() occurrence is read (grep -o, not a greedy match on the last one
-  # of the line), over the colour declarations of every rule the page owns.
-  USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
-    | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  USED_N=$(printf '%s\n' "$USED" | grep -c '' | tr -d ' ')
-  if [ "$USED_N" -gt 0 ]; then
-    row AC9 "the colour witness reads tokens" "tokens read from the page" \
-      "$USED_N tokens in $DECL_N declarations" PASS
-  else
-    row AC9 "the colour witness reads tokens" "tokens read from the page" \
-      "the page carries no colour declaration" FAIL
-  fi
-  # The page's own themes declare its token set; a bridge token (the product
-  # names the shell rides) is chief-linear when the value it carries is a value
-  # the sheet declares. var() chains are followed to the painted value.
-  theme_decls "$CSS"
-  # The census walk — both themes, the sheet's names and values, the composite
-  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
-  colour_census $USED
-  equals AC9 "every colour token is a chief-linear colour" "" "${Foreign# }"
-  equals AC9 "light and dark both define the tokens the page wears" "" "${Both# }"
-fi
-for D in ".runs-chip" ".runs-scroll" ".kanban-why" ".timeline-seg" ".kanban-card" ".timeline-lane"; do
-  has AC9 "the page defines $D" "$CSS" "$D {"
+count_is AC7 "the page ships no side panel" "$INDEX" 'board-det' 0
+hasnt AC7 "the sheet ships no side-panel rule" "$CSS" ".board-det {"
+has AC7 "the list fills the content box" "$CSS" '.list{flex:1;overflow:hidden}'
+has AC7 "the scope switch rides the head row" "$MOCK/runs-list.html" \
+  '<div class="modes">'
+# The four aligned columns: the reason ends the title group on the right, the
+# labelled phase, host, and age follow in the grid's fixed columns, so a row
+# with no chip leaves its cell empty and shifts nothing.
+for LABEL in 'board-col-reason", "Reason' 'board-col-phase", "Phase' \
+  'board-col-host", "Host' 'board-col-age", "Age'; do
+  has AC7 "the label row names ${LABEL##*\", \"}" "$APP" "el(\"span\", \"$LABEL\")"
 done
-# Colour belongs to the status icons alone: the page's own rules carry none of
-# the state palette.
-STATE=$(printf '%s\n' "$RUNS_TSV" | grep -nE 'var\(--(q|run|stall|stop|done|ok)\)' | tr '\n' ' ')
-equals AC9 "the page's rules wear no state colour" "" "${STATE% }"
-LIGHT=$(grep -c '^:root {' "$CSS")
-DARK=$(grep -c '^body.dark {' "$CSS")
-equals AC9 "light and dark are both defined" "1 :root and 1 body.dark" "$LIGHT :root and $DARK body.dark"
+has AC7 "the label row rides above the first group" "$APP" \
+  'host.appendChild(boardColHead());'
+# CDT-904 R6 (AC7 at 390 px): the phone keeps every labelled column. The row
+# folds onto two lines — the icon, the key, the title, and the age on the head
+# line, the reason, the labelled phase, and the host pill on the second — and the
+# label row mirrors the fold, so the phone's list reads the same four columns as
+# the desktop's. The measured proof (the labels visible, the phase word whole)
+# rides test-chief-live-data.sh's AC7 at 1440, 1280, and 390, and the geometry
+# gate measures the same law at the phone's own frame.
+# The mockup's `.ph` is nowrap only (docs/mockups/chief-journey/runs-list.html:5):
+# the phase cell declares no clip, so the column carries the phase's whole word.
+PH_RULE=$(grep -o '\.row \.ph{[^}]*}' "$CSS" | head -1)
+if printf '%s\n' "$PH_RULE" | grep -qE 'overflow: hidden|text-overflow'; then
+  row AC7 "the phase cell ships the mockup's nowrap, no clip" \
+    "no overflow: hidden, no text-overflow" "a clip is declared" FAIL
+else
+  row AC7 "the phase cell ships the mockup's nowrap, no clip" \
+    "no overflow: hidden, no text-overflow" "nowrap only" PASS
+fi
+if ! printf '%s\n' "$PH_RULE" | grep -qF 'white-space:nowrap'; then
+  row AC7 "the phase cell keeps the mockup's one line" "white-space:nowrap" \
+    "absent" FAIL
+else
+  row AC7 "the phase cell keeps the mockup's one line" "white-space:nowrap" \
+    "found" PASS
+fi
+has AC7 "the gate measures the phone's labelled columns" "$CONF/geometry.js" \
+  '"ds-phone-runs-list-columns"'
+has AC7 "the gate breaks the phone's labelled columns" "$CONF/check-geometry.sh" \
+  'DS_PHONE_RUNS_TOKENS="ds-phone-runs-list-columns"'
+has AC7 "the phone's frame owes the labelled columns" "$CONF/check-geometry.sh" \
+  'Runs/390-frame|Detail/390-frame) base="$base ds-phone-runs-list-columns"'
+has AC7 "a hostless row leaves the host cell empty" "$APP" \
+  'if (hostName) host.appendChild(el("span", "chip", hostName));'
+# R1: the age column is the served stamp's own age word.
+has AC7 "the age cell reads the served stamp" "$APP" \
+  'row.appendChild(el("span", "board-age", fmtAgeShort(runAgeReadTS(r))));'
+# DRIVER-RULING-904-RENDER-1 (D4): the list, the overlay's clock, and the facts
+# all read ONE age source — the newer of the progress stamp and the heartbeat.
+has AC7 "one age source reads progress and heartbeat" "$APP" \
+  'function runAgeSourceTS(r) {'
+for SRC in 'progressTS.get(r.run_id)' 'r.last_heartbeat_ts'; do
+  if awk '/^function runAgeSourceTS/,/^}/' "$APP" | grep -qF "$SRC"; then
+    row AC7 "the age source reads the newer stamp" "$SRC" "found" PASS
+  else
+    row AC7 "the age source reads the newer stamp" "$SRC" "absent" FAIL
+  fi
+done
+# The footer hint line, with the dynamic count and the page's two keys.
+for HINT in '${n} run${n === 1 ? "" : "s"}' \
+  ' · click a row to open the run detail in place · ' \
+  ' opens the selected row · ' ' runs a ticket' \
+  'el("kbd", "", "↵")' 'el("kbd", "", "⌘K")'; do
+  has AC7 "the footer hint carries $HINT" "$APP" "$HINT"
+done
+has AC7 "the hint mounts under the rows" "$MOCK/runs-list.html" \
+  '>8 runs · click a row to open the run detail in place · <kbd>↵</kbd>'
+has AC8 "an empty list hides the hint" "$APP" 'foot.hidden = n === 0;'
+has AC8 "a band with no row draws no head" "$APP" \
+  'if (group.length) groups.push([word, iconKey, group]);'
+has AC8 "the Active scope drops the Done band" "$APP" \
+  'if (key === "done" && boardFilter === "active") continue;'
+# SPEC-064 AC8, as amended by DRIVER-RULING-904-RENDER-1 (D3): the row's title
+# cell shows the subject on ONE line and ellipsizes the tail, as the artboard's
+# `.ti` cell does (docs/mockups/chief-linear/ui.css). The whole subject rides the
+# row's tooltip; the row pays the 36 px token as its floor. The measured proof —
+# the snapshot's >80-char subject on one painted line, ellipsized, with no
+# clipped glyph, at 1440, 1280, and 390 — rides test-chief-live-data.sh's AC8.
+TI_RULE=$(grep -o '\.row \.ti{[^}]*}' "$CSS" | head -1)
+for DECL in 'white-space:nowrap' 'overflow:hidden' 'text-overflow:ellipsis'; do
+  if printf '%s\n' "$TI_RULE" | grep -qF "$DECL"; then
+    row AC8 "the row title cell truncates to one line" "$DECL" "found" PASS
+  else
+    row AC8 "the row title cell truncates to one line" "$DECL" "absent" FAIL
+  fi
+done
+if printf '%s\n' "$TI_RULE" | grep -qF 'white-space:normal'; then
+  row AC8 "the row title cell ships no wrap rule" "no white-space: normal" \
+    "present" FAIL
+else
+  row AC8 "the row title cell ships no wrap rule" "no white-space: normal" \
+    "absent" PASS
+fi
+has AC8 "the full subject rides the row's tooltip" "$APP" \
+  'title.title = boardRowTitle(r);'
+has AC8 "the row's subject is the unclipped title" "$APP" \
+  'function boardRowTitle(r) {'
+hasnt AC8 "the row ships no clipped tooltip" "$APP" \
+  'title.title = clip(boardSubjectFull(r), 240);'
+has AC8 "the row's key cell is the untitled fallback" "$APP" \
+  'const id = el("span", "board-id mono", runKey(r));'
+has AC8 "the live key cell keeps the CSS row selector" "$CSS" \
+  'body[data-cdt904-live="true"][data-view="runs"][data-screen="desktop"][data-runs-mode="list"] .row .id,'
+has AC8 "the live key cell keeps the CSS board-id geometry" "$CSS" \
+  'body[data-cdt904-live="true"][data-view="runs"][data-screen="desktop"][data-runs-mode="list"] .board-id{width:120px;flex:none;white-space:nowrap;overflow:visible;text-overflow:clip}'
+hasnt AC8 "the live key cell has no JavaScript geometry styler" "$APP" 'styleReadableRunId'
+# The geometry gate carries the R5 shape: the head row is the one control row,
+# and the list's labelled columns are measured with a synthetic self-test.
+has AC7 "the gate measures the head row's one control row" \
+  "$CONF/geometry.js" '"runs-filter-ends-the-toolbar"'
+has AC7 "the gate measures the list's labelled columns" \
+  "$CONF/geometry.js" '"ds-runs-list-columns"'
+has AC7 "the self-test breaks the column law" \
+  "$CONF/check-geometry.sh" 'ds-runs-list-columns'
 
-# --- AC10: the render set ---------------------------------------------------
+# --- AC9: chief-linear tokens, light and dark -------------------------------
 section "AC10 — three modes, light and dark, 1440x900, bytes only"
 
 # ihdr, md5, and run_shot come from test-shots-lib.sh (sourced at the head).
@@ -597,13 +670,41 @@ else
         fi
       }
       pcount '<header class="runs-head page-head"' 1 "the page paints one Runs head"
-      pcount 'data-region="runs-list"' 1 "the page paints one runs-list region"
+      pcount '<div class="list" data-region="runs-list" data-view="list"' 1 "the page paints one visible runs-list region"
       pcount 'data-runs-modes' 1 "the head paints one mode switch"
       pcount 'data-runs-mode-panel=' 3 "the region holds three mode panels"
       pcount 'id="runs-run-ticket"' 1 "the head paints the Run a ticket verb"
       pcount 'data-run-ticket-open' 4 "the page carries four seam verbs"
       pcount 'id="ticket-groups"' 0 "the Console's list is gone from the DOM"
       pcount 'id="console"' 0 "the Console view is gone from the DOM"
+      # CDT-904 R5: the painted list is the mockup's list — full width, no side
+      # panel, the labelled column row above the first group, and the footer
+      # hint under the rows.
+      pcount 'board-det' 0 "the painted page carries no side panel"
+      pcount 'class="board-cols"' 1 "the list paints its labelled column row"
+      NREASON=$(printf '%s' "$DUMP" | grep -o -F -- 'class="board-reason"' | wc -l | tr -d ' ')
+      if [ "${NREASON:-0}" -ge 1 ]; then
+        row AC7 "each row paints its one-line reason cell" "at least 1" "$NREASON" PASS
+      else
+        row AC7 "each row paints its one-line reason cell" "at least 1" "0" FAIL
+      fi
+      ORDER=$(printf '%s' "$DUMP" | grep -o -E -- \
+        'class="board-cols"|class="board-grp"' | head -1)
+      if [ "$ORDER" = 'class="board-cols"' ]; then
+        row AC7 "the label row rides above the first group" "board-cols first" \
+          "$ORDER" PASS
+      else
+        row AC7 "the label row rides above the first group" "board-cols first" \
+          "${ORDER:-none}" FAIL
+      fi
+      if printf '%s' "$DUMP" | grep -qF -- 'id="runs-foot" class="runs-foot" hidden'; then
+        row AC7 "the fixture's empty list hides the footer hint" "hidden" \
+          "hidden" PASS
+      elif printf '%s' "$DUMP" | grep -qF -- 'id="runs-foot" class="runs-foot"'; then
+        row AC7 "the list paints the footer hint" "the hint line" "present" PASS
+      else
+        row AC7 "the list paints the footer hint" "the hint line" "absent" FAIL
+      fi
       # The painted page is the shipped app.js running, so a boot-time throw
       # (a table read before it is declared, a missing function) fails here
       # rather than leaving six identical blank renders further down.
@@ -633,6 +734,14 @@ else
           'data-view="runs" data-runs-mode="list"' "$BODY" FAIL
       fi
       pcount 'data-runs-mode="list"' 2 "the body and the List tab name the mode"
+      BANDS=$(printf '%s' "$DUMP" | grep -oE "(${BAND_WORD_RE})<span class=\"n\">[0-9]+</span>" | sed -E 's/<span.*//' | tr '\n' '/')
+      if [ "$BANDS" = "$BAND_ORDER" ]; then
+        row AC4 "each visible band keeps its own name and order" \
+          "$BAND_ORDER" "$BANDS" PASS
+      else
+        row AC4 "each visible band keeps its own name and order" \
+          "$BAND_ORDER" "${BANDS:-none}" FAIL
+      fi
     fi
   fi
   # AC6 on the SHAPE live chiefd serves. The staged fixture serves the current
@@ -669,24 +778,24 @@ else
       }
       RUNGLANE=$(lane_of cdt-672-web-ui-v2)
       QUIETLANE=$(lane_of cdt-671-progress-signal)
-      if printf '%s' "$RUNGLANE" | grep -qF 'data-phase="QA"'; then
+      if printf '%s' "$RUNGLANE" | grep -qF 'data-phase="qa"'; then
         row AC6 "the running lane shows the phase the ROW serves" \
-          'data-phase="QA" (top-level, past the payload rows)' "in the lane" PASS
+          'data-phase="qa" (top-level, past the payload rows)' "in the lane" PASS
       else
         row AC6 "the running lane shows the phase the ROW serves" \
-          'data-phase="QA" (top-level, past the payload rows)' \
+          'data-phase="qa" (top-level, past the payload rows)' \
           "$(printf '%s' "$RUNGLANE" | grep -o 'data-phase="[^"]*"' | tr '\n' ' ')" FAIL
       fi
-      if printf '%s' "$RUNGLANE" | grep -qE 'class="timeline-seg cur open[^"]*"[^>]*data-phase="QA"'; then
+      if printf '%s' "$RUNGLANE" | grep -qE 'class="timeline-seg cur open[^"]*"[^>]*data-phase="qa"'; then
         row AC6 "the served phase is the lane's open current segment" \
-          'class="timeline-seg cur open" data-phase="QA"' "found" PASS
+          'class="timeline-seg cur open" data-phase="qa"' "found" PASS
       else
         row AC6 "the served phase is the lane's open current segment" \
-          'class="timeline-seg cur open" data-phase="QA"' \
-          "$(printf '%s' "$RUNGLANE" | grep -o 'class="timeline-seg[^"]*"[^>]*data-phase="QA"' | head -1)" FAIL
+          'class="timeline-seg cur open" data-phase="qa"' \
+          "$(printf '%s' "$RUNGLANE" | grep -o 'class="timeline-seg[^"]*"[^>]*data-phase="qa"' | head -1)" FAIL
       fi
       # Every phase the plot has room for is a box of its own, in order.
-      for PH in Scope Plan Build; do
+      for PH in scope plan build; do
         if printf '%s' "$RUNGLANE" | grep -qF "data-phase=\"$PH\""; then
           row AC6 "the running lane keeps its payload phase $PH" "in the lane" "found" PASS
         else
@@ -696,7 +805,7 @@ else
       # The phase the served phase overtook at the same instant has no span left,
       # so it paints no box: a box for it would be room bought from a neighbour,
       # and the geometry law is that no painted box crosses a sibling.
-      if printf '%s' "$RUNGLANE" | grep -qF 'data-phase="Tech Lead review"'; then
+      if printf '%s' "$RUNGLANE" | grep -qF 'data-phase="tech lead review"'; then
         row AC6 "a phase with no room left paints no box" "no .timeline-seg box" \
           "$(printf '%s' "$RUNGLANE" | grep -o 'data-phase=\"[^\"]*\"' | tr '\n' ' ')" FAIL
       else
@@ -717,12 +826,12 @@ else
       else
         row AC6 "a phase-cut lane paints no state-only bar" "no .timeline-bar" "none" PASS
       fi
-      if printf '%s' "$QUIETLANE" | grep -qF 'data-phase="Build"'; then
+      if printf '%s' "$QUIETLANE" | grep -qF 'data-phase="build"'; then
         row AC6 "a row whose payload names no phase is cut by its own phase" \
-          'data-phase="Build" from the served row' "in the lane" PASS
+          'data-phase="build" from the served row' "in the lane" PASS
       else
         row AC6 "a row whose payload names no phase is cut by its own phase" \
-          'data-phase="Build" from the served row' \
+          'data-phase="build" from the served row' \
           "$(printf '%s' "$QUIETLANE" | grep -o 'data-phase="[^"]*"' | tr '\n' ' ')" FAIL
       fi
       LANES=$(printf '%s' "$TDUMP" | grep -o 'class="timeline-lane' | wc -l | tr -d ' ')

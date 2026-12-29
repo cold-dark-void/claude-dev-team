@@ -307,6 +307,8 @@ jobs:
       - name: Build chief-conformance:cdt-714 and run the conformance lanes
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq netpbm
           docker build -t chief-conformance:cdt-714 \
             control-plane/cmd/chiefd/web/conformance
           bash control-plane/cmd/chiefd/web/conformance/check-geometry.sh
+          bash control-plane/cmd/chiefd/web/conformance/check-mockup-pixels.sh

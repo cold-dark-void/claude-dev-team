@@ -41,6 +41,11 @@ set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB=$(CDPATH= cd -- "$HERE/.." && pwd)
+source "$HERE/phone-no-mockup.sh"
+NO_MOCKUP_RENDER=""
+for SLOT in $CDT904_NO_MOCKUP_PHONE; do
+  NO_MOCKUP_RENDER="$NO_MOCKUP_RENDER ${SLOT#*:}"
+done
 # The repo root owns the committed reference/mockup assets this script stages
 # from, and the fixed container-I/O roots the lanes mount. Resolve from $HERE,
 # not the cwd, so the script works from any directory (the lanes' form). Fail
@@ -65,7 +70,7 @@ fi
 case "$MODE" in
   live|ref|render)
     [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> <dest-dir>" >&2; exit 2; }
-    case " Runs Needs Detail Today Kanban Timeline Chat RunTicket RunTicketChat RunTicketRuns RunTicketResult RunTicketError Phone PhoneNeeds PhoneDetail " in
+    case " Runs Needs Detail Today Kanban Timeline Chat RunTicket RunTicketChat RunTicketRuns RunTicketResult RunTicketError Phone PhoneNeeds PhoneDetail$NO_MOCKUP_RENDER " in
       *" $SCREEN "*) ;;
       *) echo "stage: unknown screen: $SCREEN" >&2; exit 2 ;;
     esac
@@ -144,6 +149,7 @@ if [ "$MODE" = live ] || [ "$MODE" = render ]; then
   # fold reads the sentence), so the staged fold and the shipped board share it.
   cp "$WEB/halt-question.js" "$DEST/"
   cp "$WEB/app.js" "$DEST/"
+  cp "$HERE/cdt904-dom.js" "$DEST/"
   # The page's own paths are the server's; the harness serves it from a file
   # root. Fixtures and stubs load before app.js, the driver last (ruling r1).
   # The render mode slots render-boot.js into the pre-app chain (T23): the
@@ -151,7 +157,7 @@ if [ "$MODE" = live ] || [ "$MODE" = render ]; then
   # rides the boot's load listener.
   if [ "$MODE" = live ]; then
     PRE='<script src="conf-boot.js"></script><script src="fixture-view.js"></script><script src="stub.js"></script>'
-    TAIL='<script src="measure.js"></script>'
+    TAIL='<script src="cdt904-dom.js"></script><script src="measure.js"></script>'
   else
     cp "$HERE/render-boot.js" "$DEST/"
     # Every shot rides a frame harness: chromium 156 reserves 143 px of window
@@ -160,14 +166,12 @@ if [ "$MODE" = live ] || [ "$MODE" = render ]; then
     # --window-size=1280,820 measures innerHeight 677). Ship the frame the
     # screen shoots through: the 390 px frame for the phone, the 1280x820 frame
     # for the desktop screens.
-    if [ "$SCREEN" = Phone ] || [ "$SCREEN" = PhoneNeeds ] \
-      || [ "$SCREEN" = PhoneDetail ]; then
-      cp "$HERE/frame-phone.html" "$DEST/"
-    else
-      cp "$HERE/frame-desktop.html" "$DEST/"
-    fi
+    case " Phone PhoneNeeds PhoneDetail$NO_MOCKUP_RENDER " in
+      *" $SCREEN "*) cp "$HERE/frame-phone.html" "$DEST/" ;;
+      *) cp "$HERE/frame-desktop.html" "$DEST/" ;;
+    esac
     PRE='<script src="conf-boot.js"></script><script src="fixture-view.js"></script><script src="stub.js"></script><script src="render-boot.js"></script>'
-    TAIL=''
+    TAIL='<script src="cdt904-dom.js"></script>'
   fi
   sed -e 's#src="/static/app.js"#src="app.js"#' \
       -e 's#src="/static/halt-question.js"#src="halt-question.js"#' \

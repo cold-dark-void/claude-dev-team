@@ -167,10 +167,11 @@ func TestTheUIRidesTheAPISPort(t *testing.T) {
 	}
 	page := readAll(t, res)
 	// CDT-868 AC1/AC5: the page is the four-page shell, so the landmarks this
-	// proof reads are the one Runs page, the chat page, and the drawer's
-	// "Last output" label — the reading the retired Console's tail left behind.
+	// proof reads are the one Runs page, the chat page, and the overlay's
+	// output pane — the reading the retired Console's tail left behind
+	// (CDT-904 R5: the drawer's "Last output" label retired with the panel).
 	for _, marker := range []string{`aria-label="Runs"`, `aria-label="Chief chat"`,
-		`id="board-drawer-log-label">Last output<`} {
+		`id="detail-output" class="output"`} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("the page lacks the %q section", marker)
 		}

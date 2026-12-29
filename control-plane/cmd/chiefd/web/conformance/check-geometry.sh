@@ -76,14 +76,51 @@ DS_THEMES=${DS_THEMES:-"light dark"}
 # AC3 matrix's head/toolbar geometry.
 DS5_SCREENS=${DS5_SCREENS:-"Runs Kanban Timeline Detail RunTicket Needs Chat Today"}
 DS5_390_SCREENS=${DS5_390_SCREENS:-"Phone PhoneNeeds PhoneDetail"}
+# CDT-904 AC4/AC5: the two width laws' own matrix. Every top-level page (Runs in
+# its three modes, Needs you, Chat, Today) owes `ds-page-header-width`, and the
+# run-detail overlay owes `ds-detail-overlay-width`; both run in light and dark
+# at the true 1440x900 and 1280x820 frames, plus the phone's 390 px frame. The
+# matrix answers only those two tokens — the overlay covers the viewport by
+# design, so the AC3 head/toolbar laws stay on the pages that own them.
+DSW_SCREENS=${DSW_SCREENS:-"Runs Kanban Timeline Needs Chat Today Detail"}
+# CDT-904 recovery r3 (D1): the 390 px matrix covers every screen the render set
+# names — the four Runs views, Needs you, Run a ticket, Chat, Today, the run
+# overlay, and the two phone compositions — in light and dark. Each owes the
+# phone's frame law, so a screen that keeps a desktop rail (or insets its content
+# behind one) at 390 px is named by name.
+DSW_390_SCREENS=${DSW_390_SCREENS:-"Runs Kanban Timeline Needs RunTicket Chat Today Detail Phone PhoneNeeds"}
+# The width laws and the panel each screen owes them: the header law is every
+# page's, the overlay law the run detail's, and the rail-collapse law every
+# screen at every width (DRIVER-RULING-904-RENDER-1 D1). A named law that emits
+# no row on the screen that owns it fails closed. The second argument is the
+# frame label: the phone frame adds its own content-start law (CDT-904 recovery
+# r3, D1), and the dialog screens owe no header law in any frame.
+dsw_tokens() { # screen label
+  local base
+  case "$1" in
+    Detail) base="ds-page-header-width ds-detail-overlay-width ds-rail-collapse-640" ;;
+    PhoneDetail) base="ds-detail-overlay-width ds-rail-collapse-640" ;;
+    RunTicket) base="ds-rail-collapse-640" ;;
+    *) base="ds-page-header-width ds-rail-collapse-640" ;;
+  esac
+  case "$2" in
+    390-frame) base="$base ds-phone-content-start" ;;
+  esac
+  # CDT-904 AC7 (rework R6): the runs list owes its labelled columns at the
+  # phone's frame too — the list screen, and the page the overlay opens over it.
+  case "$1/$2" in
+    Runs/390-frame|Detail/390-frame) base="$base ds-phone-runs-list-columns" ;;
+  esac
+  printf '%s\n' "$base"
+}
 # The panels AC5 names, per screen — the audit fails closed when a named
 # panel emits no row, so a screen that stopped rendering its panel is a FAIL
 # and not a quiet pass.
 ds5_panels() {
   case "$1" in
-    Runs) echo "rail head toolbar list foot" ;;
-    Kanban) echo "rail head toolbar board foot" ;;
-    Timeline) echo "rail head toolbar timeline foot" ;;
+    Runs) echo "rail head list foot" ;;
+    Kanban) echo "rail head board foot" ;;
+    Timeline) echo "rail head timeline foot" ;;
     Detail) echo "rail detail" ;;
     RunTicket) echo "rail run-ticket" ;;
     Needs) echo "rail head inbox foot" ;;
@@ -100,13 +137,22 @@ ds5_panels() {
   esac
 }
 # Every design-system law geometry.js emits; the self-test proves each one fires.
-DS_TOKENS="ds-header-48-brand-48 ds-head-row-centre ds-toolbar-row-centre \
+# CDT-904 R5 retired the Runs toolbar row (ds-toolbar-row-centre left with the
+# markup) and the runs-list grid gained its labelled-column law.
+DS_TOKENS="ds-header-48-brand-48 ds-head-row-centre \
 ds-controls-are-28px ds-segments-are-24px ds-shared-x ds-no-cut-label \
 ds-list-row-36px ds-list-row-centre ds-list-row-baseline \
-ds-inbox-row-rides-the-36px-floor"
+ds-inbox-row-rides-the-36px-floor ds-page-header-width ds-detail-overlay-width \
+ds-runs-list-columns"
 # The AC5 audit laws the synthetic phone page must break — the phone's own
-# fail-closed proof (CDT-890 AC5 rework).
-DS5_PHONE_TOKENS="ds-tok-detail-colour ds-tok-detail-space"
+# fail-closed proof (CDT-890 AC5 rework). CDT-904 recovery r3 (D1) adds the
+# phone's frame law: the same page that keeps a fixed 224 px rail must fail the
+# content-start law too.
+DS5_PHONE_TOKENS="ds-tok-detail-colour ds-tok-detail-space ds-phone-content-start"
+# CDT-904 AC7 (rework R6): the phone's own runs-list law. Its synthetic page
+# folds the labelled column row away — the defect AC7 names at 390 px — and the
+# self-test proves the law fires on it.
+DS_PHONE_RUNS_TOKENS="ds-phone-runs-list-columns"
 # chromium 156 reserves this much window chrome inside --window-size (measured),
 # so a frame that lays the page out at WxH runs at --window-size=W,(H+CHROME_PX).
 CHROME_PX=143
@@ -308,8 +354,83 @@ run_screen_ds() { # screen theme frame-w frame-h label
   fi
 }
 
-# run_screen_audit: the CDT-890 AC5 computed-DOM token audit. One staged live
-# page per screen (theme seed light, CHIEF_STAGE_AUDIT=1), measured through the
+# run_screen_width: the CDT-904 AC4/AC5 width matrix. One staged live page per
+# screen, theme, and desktop frame (the frame-ds.html shape run_screen_ds uses),
+# and the lane emits only the two width-law rows the screen owns. Every named law
+# must answer with a row: a screen that stopped painting its header, or an
+# overlay that stopped opening, fails closed on the missing row.
+run_screen_width() { # screen theme frame-w frame-h label
+  local s="$1" theme="$2" fw="$3" fh="$4" label="$5" sub d win rows t
+  sub="width-$s-$label-$theme"
+  d=$(CHIEF_STAGE_THEME="$theme" CHIEF_STAGE_DS=1 \
+    bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 0
+  cp "$HERE/geometry.js" "$HERE/frame-ds.html" "$HERE/frame-copy.js" "$d/"
+  sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
+    "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
+  win="$fw,$((fh + CHROME_PX))"
+  if ! dump_geometry "$sub" "frame-ds.html?w=$fw&h=$fh" "$win" 3000; then
+    row "width-$s" "$label-$theme" "container-run" "exit 0 ($label $theme)" \
+      "$G_WHY — the $label frame never measured" "FAIL"
+    return 0
+  fi
+  if [ -n "$G_ERR" ]; then
+    row "width-$s" "$label-$theme" "harness-fault" "no fault ($label $theme)" \
+      "$G_ERR" "FAIL"
+    return 0
+  fi
+  jq '{rows: [.rows[] | select(.token == "ds-page-header-width"
+        or .token == "ds-detail-overlay-width"
+        or .token == "ds-rail-collapse-640"
+        or .token == "ds-phone-content-start")]}' "$G_JSON" \
+    >"$WORK/$sub.width"
+  emit_rows "width-$s" "$WORK/$sub.width"
+  for t in $(dsw_tokens "$s" "$label"); do
+    rows=$(jq -r --arg t "$t" '[.rows[] | select(.token == $t)] | length' "$G_JSON")
+    if [ "${rows:-0}" = "0" ]; then
+      row "width-$s" "$label-$theme" "$t" \
+        "the law answers for the screen that owns it" "no $t row" "FAIL"
+    fi
+  done
+}
+
+# run_screen_width_390: the same two laws at the phone's true 390 px frame
+# (frame390.html — chromium clamps a direct 390 px window). The overlay is the
+# phone's bottom sheet there, so it owes the sheet's own width law.
+run_screen_width_390() { # screen theme label
+  local s="$1" theme="$2" label="$3" sub d rows t
+  sub="width390-$s-$theme"
+  d=$(CHIEF_STAGE_THEME="$theme" CHIEF_STAGE_DS=1 \
+    bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 0
+  cp "$HERE/geometry.js" "$HERE/frame390.html" "$HERE/frame-copy.js" "$d/"
+  sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
+    "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
+  if ! dump_geometry "$sub" frame390.html "1280,900" 3000; then
+    row "width390-$s" "$label-$theme" "container-run" \
+      "exit 0 ($label $theme)" "$G_WHY — the 390 px frame never measured" "FAIL"
+    return 0
+  fi
+  if [ -n "$G_ERR" ]; then
+    row "width390-$s" "$label-$theme" "harness-fault" \
+      "no fault ($label $theme)" "$G_ERR" "FAIL"
+    return 0
+  fi
+  jq '{rows: [.rows[] | select(.token == "ds-page-header-width"
+        or .token == "ds-detail-overlay-width"
+        or .token == "ds-rail-collapse-640"
+        or .token == "ds-phone-content-start"
+        or .token == "ds-phone-runs-list-columns")]}' "$G_JSON" \
+    >"$WORK/$sub.width"
+  emit_rows "width390-$s" "$WORK/$sub.width"
+  for t in $(dsw_tokens "$s" "$label"); do
+    rows=$(jq -r --arg t "$t" '[.rows[] | select(.token == $t)] | length' "$G_JSON")
+    if [ "${rows:-0}" = "0" ]; then
+      row "width390-$s" "$label-$theme" "$t" \
+        "the law answers at innerWidth 390" "no $t row" "FAIL"
+    fi
+  done
+}
+
+# run_screen_audit: the CDT-890 AC5 computed-DOM token audit. One staged live# page per screen (theme seed light, CHIEF_STAGE_AUDIT=1), measured through the
 # parameterized desktop frame at 1440x900, or through frame390.html for the
 # phone set. geometry.js walks every named panel's visible boxes and answers
 # four laws per panel (colour, type, radius, space) with the theme's own token
@@ -392,34 +513,63 @@ selftest_geometry() {
   rows="$WORK/selftest-rows.json"
   if ! selftest_page st-runs Runs dark "frame-ds.html?w=1440&h=900" \
       "1440,$((900 + CHROME_PX))" \
-      '.page-head{height:60px !important;align-items:flex-start !important}\
-.brand{height:40px !important}\
-.page-head .b{height:34px !important}\
-.page-toolbar .page-seg>*{height:30px !important}\
-.page-toolbar{padding-left:64px !important}\
-.page-title{width:1px !important;overflow:hidden !important;white-space:nowrap !important}\
-.page-toolbar .runs-filter-menu{margin-top:8px !important}\
-.board-row{height:44px !important;align-items:flex-start !important}\
-.board-title{padding-top:6px !important}'; then
+      'main > header{height:60px !important;align-items:flex-start !important}\
+aside .ws{height:40px !important}\
+main > header .b{height:34px !important}\
+main > header .modes > *{height:30px !important}\
+main > header{padding-left:64px !important}\
+main > header h1{width:1px !important;overflow:hidden !important;white-space:nowrap !important}\
+main > header .acts .b.g{margin-top:8px !important}\
+.list .row{height:44px !important;align-items:flex-start !important}\
+.list .row .ti{padding-top:6px !important}\
+.list .row .ph{display:none !important}'; then
     echo "selftest: the Runs page: $G_WHY" >&2
     return 1
   fi
   cp "$G_JSON" "$WORK/selftest-runs.json"
   if ! selftest_page st-needs Needs light "frame-ds.html?w=1440&h=900" \
       "1440,$((900 + CHROME_PX))" \
-      '.inbox-row{min-height:20px !important}'; then
+      '.inbox .it{height:20px !important;min-height:20px !important;overflow:hidden !important}'; then
     echo "selftest: the Needs page: $G_WHY" >&2
     return 1
   fi
   cp "$G_JSON" "$WORK/selftest-needs.json"
+  # CDT-904 AC4/AC5: the two width laws fire on a synthetic violating page — a
+  # header that owns 60 % of the content box and a centred 900 px dialog
+  # (the shape the ticket names as the defect) over a Runs page. The Detail
+  # screen opens the overlay through the page's own seam, so the overlay law
+  # has a box to measure.
+  if ! selftest_page st-detail Detail dark "frame-ds.html?w=1440&h=900" \
+      "1440,$((900 + CHROME_PX))" \
+      'main > header{width:60% !important}\
+.card2{left:10% !important;right:auto !important;\
+transform:none !important;top:96px !important}'; then
+    echo "selftest: the Detail page: $G_WHY" >&2
+    return 1
+  fi
+  cp "$G_JSON" "$WORK/selftest-detail.json"
   jq -s '{rows: ([.[].rows[]])}' "$WORK/selftest-runs.json" \
-    "$WORK/selftest-needs.json" >"$rows"
+    "$WORK/selftest-needs.json" "$WORK/selftest-detail.json" >"$rows"
+  # DRIVER-RULING-904-RENDER-1 (D1): the phone page that keeps its fixed
+  # 224 px rail is the violation the collapse law must catch.
   if ! selftest_page st-phone PhoneDetail light "frame390.html" "1280,900" \
-      '.detail{padding:7px !important;background:rgb(1,2,3) !important}'; then
+      '.sheet{padding:7.5px !important;background:rgb(1,2,3) !important;margin-left:224px !important}\
+body[data-screen="mobile"] .ph-h{display:flex !important;position:fixed\
+!important;left:0;top:0;width:224px !important;height:100% !important}\
+body[data-screen="mobile"] .card{margin-left:224px !important}'; then
     echo "selftest: the phone page: $G_WHY" >&2
     return 1
   fi
   cp "$G_JSON" "$WORK/selftest-phone.json"
+  # CDT-904 AC7 (rework R6): the phone's own runs-list law. The synthetic page
+  # folds the labelled column row away — the defect AC7 names at 390 px — and
+  # the law must say so.
+  if ! selftest_page st-phone-runs Runs light "frame390.html" "1280,900" \
+      'body[data-screen="mobile"] .card .ti{display:none !important}'; then
+    echo "selftest: the phone runs list: $G_WHY" >&2
+    return 1
+  fi
+  cp "$G_JSON" "$WORK/selftest-phone-runs.json"
   for t in $DS_TOKENS; do
     if selftest_law "synthetic violating" "$rows" "$t"; then
       fired=$((fired + 1))
@@ -429,6 +579,14 @@ selftest_geometry() {
   done
   for t in $DS5_PHONE_TOKENS; do
     if selftest_law "synthetic phone" "$WORK/selftest-phone.json" "$t"; then
+      fired=$((fired + 1))
+    else
+      missing=$((missing + 1))
+    fi
+  done
+  for t in $DS_PHONE_RUNS_TOKENS; do
+    if selftest_law "synthetic phone runs list" \
+        "$WORK/selftest-phone-runs.json" "$t"; then
       fired=$((fired + 1))
     else
       missing=$((missing + 1))
@@ -455,6 +613,19 @@ for S in $DS_SCREENS; do
   for T in $DS_THEMES; do
     run_screen_ds "$S" "$T" 1440 900 "1440x900"
     run_screen_ds "$S" "$T" 1280 820 "1280x820"
+  done
+done
+# CDT-904 AC4/AC5: the width matrix — every top-level page's header and the
+# run-detail overlay, light and dark, at the true 1440x900 and 1280x820 frames.
+for S in $DSW_SCREENS; do
+  for T in $DS_THEMES; do
+    run_screen_width "$S" "$T" 1440 900 "1440x900"
+    run_screen_width "$S" "$T" 1280 820 "1280x820"
+  done
+done
+for S in $DSW_390_SCREENS; do
+  for T in $DS_THEMES; do
+    run_screen_width_390 "$S" "$T" "390-frame"
   done
 done
 # CDT-890 AC5: the computed-DOM token audit — every named page and panel at

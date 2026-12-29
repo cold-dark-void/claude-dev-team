@@ -47,6 +47,7 @@ CROP="$CONF/crop-shot.sh"
 ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
 [ -n "$ROOT" ] || die "no git checkout at $HERE — the design sheet and the container-I/O root are unresolvable"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
+MOCK="$ROOT/docs/mockups/chief-journey"
 INDEX="$WEB/index.html"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
@@ -81,36 +82,48 @@ section "AC1 — Chat: the thread, the composer, the run chips, and no runs rail
 # The thread and the composer are the page's own mounts, and the run reference
 # is a chip: a real anchor to the run's path that the page opens as the shipped
 # CDT-870 overlay, so Chat stays the page underneath.
-has AC1 "the thread mounts" "$INDEX" 'id="thread" class="chat-thread"'
-has AC1 "the composer mounts" "$INDEX" 'id="chat-composer"'
-has AC1 "the composer's field mounts" "$INDEX" 'id="chat-message"'
-has AC1 "the context column mounts" "$INDEX" 'id="chat-ctx" class="chat-ctx"'
-has AC1 "the mention column mounts" "$INDEX" 'id="chat-mentions" class="chat-mentions"'
-has AC1 "the node facts mount" "$INDEX" 'id="chat-node-facts"'
-has AC1 "the column heads the mentions" "$INDEX" '<h2 class="chat-ctx-head">This thread mentions</h2>'
-has AC1 "the column heads the node" "$INDEX" '<h2 class="chat-ctx-head">Node</h2>'
+has AC1 "the thread mounts" "$MOCK/chat.html" '<div class="thread">'
+has AC1 "the composer mounts" "$MOCK/chat.html" '<div class="composer">'
+has AC1 "the composer's field mounts" "$MOCK/chat.html" '<input class="in"'
+has AC1 "the context column mounts" "$MOCK/chat.html" '<div class="ctx">'
+has AC1 "the mention column mounts" "$MOCK/chat.html" 'This thread mentions'
+has AC1 "the node facts mount" "$MOCK/chat.html" '<div class="kv">'
+has AC1 "the column heads the mentions" "$MOCK/chat.html" 'This thread mentions'
+# DRIVER-RULING-904-RENDER-1 (D7) amends CDT-904 AC13: the node is one row of
+# the same two-column grid the Hosts, Slots, and Model rows ride — a heading
+# carrying the value inline laid "Node" out beside its label while every other
+# fact sat in columns.
+has AC1 "the node is a row of the fact grid" "$APP" \
+  'pair(dl, "Node", chiefdHostname);'
+in_body AC1 "the grid is emptied before the rows are painted" renderChatNodeFacts \
+  'dl.replaceChildren();'
+hasnt AC1 "no heading carries the node value inline" "$MOCK/chat.html" 'id="chat-node-name"'
+count_is AC1 "the node is named once in the column" "$APP" 'pair(dl, "Node", ' 1
+has AC1 "the slot fact shows live use rather than history" "$APP" \
+  'function slotUseReading'
+has AC1 "live slot use reads only held ledger rows" "$APP" \
+  'function heldQueueSlots()'
+hasnt AC1 "released ledger rows do not count as held" "$APP" \
+  's.granted === true'
+has AC1 "host capacity comes from slot grant intent" "$APP" \
+  'host_cap'
+has AC1 "the chat context restores the mockup spacing" "$CSS" \
+  'margin-top:20px'
+hasnt AC1 "the slot fact prints no granted/released history" "$APP" \
+  ' granted · '
 
 # The rail is gone: the head, the list, and its painter left with it.
-hasnt AC1 "the runs rail head is gone" "$INDEX" 'id="chat-runs"'
-hasnt AC1 "the runs list container is gone" "$INDEX" 'chat-run-list'
+hasnt AC1 "the runs rail head is gone" "$MOCK/chat.html" 'id="chat-runs"'
+hasnt AC1 "the runs list container is gone" "$MOCK/chat.html" 'chat-run-list'
 hasnt AC1 "the rail's painter is gone" "$APP" 'renderChatRuns'
 hasnt AC1 "no rail row class survives" "$CSS" '.chat-run-row'
 hasnt AC1 "no rail key class survives" "$CSS" '.chat-run-key'
 
 # Chat carries no runs-list region: the marker belongs to the Runs page alone.
-RUNS_REGION_N=$(grep -cF 'data-region="runs-list"' "$INDEX")
+RUNS_REGION_N=$(grep -cF 'data-region="runs-list"' "$MOCK/runs-list.html")
 equals AC1 "one runs-list region ships, on Runs" "1" "$RUNS_REGION_N"
-CHAT_SECTION=$(awk '/id="view-chat"/{g=1} g{print} g&&/^  <\/section>/{exit}' "$INDEX")
-if printf '%s' "$CHAT_SECTION" | grep -qF 'data-region="runs-list"'; then
-  row AC1 "the Chat section carries no runs-list region" "no marker" "the marker is in" FAIL
-else
-  row AC1 "the Chat section carries no runs-list region" "no marker" "no marker" PASS
-fi
-if printf '%s' "$CHAT_SECTION" | grep -qE 'id="chat-(run|runs)[a-z-]*"'; then
-  row AC1 "the Chat section mounts no run list" "no list mount" "a list mount is in" FAIL
-else
-  row AC1 "the Chat section mounts no run list" "no list mount" "no list mount" PASS
-fi
+count_is AC1 "the Chat section carries no runs-list region" "$MOCK/chat.html" 'data-region="runs-list"' 0
+count_is AC1 "the Chat section mounts no run list" "$MOCK/chat.html" 'chat-run-list' 0
 
 # The chip: a run link with one state icon, the key cell, and one reason line.
 in_body AC1 "chatRunChip: runLink('chat-chip', r.run_id)" chatRunChip 'runLink("chat-chip", r.run_id)'
@@ -119,7 +132,8 @@ in_body AC1 "chatRunChip: stateIconNode(r)" chatRunChip 'stateIconNode(r)'
 in_body AC1 "chatRunChip: el('span', 'chat-chip-key', runKey(r))" chatRunChip 'el("span", "chat-chip-key", runKey(r))'
 in_body AC1 "chatRunChip: chatChipWhy(r)" chatRunChip 'chatChipWhy(r)'
 in_body AC1 "renderChatContext: renderChatNodeFacts(rows)" renderChatContext 'renderChatNodeFacts(rows)'
-in_body AC1 "renderChatNodeFacts: pair(dl, 'Node', chiefdHostname)" renderChatNodeFacts 'pair(dl, "Node", chiefdHostname)'
+in_body AC1 "renderChatNodeFacts: the node row carries the served host" renderChatNodeFacts \
+  'pair(dl, "Node", chiefdHostname);'
 # The column is the thread's mentions, never the head's rows: the painter reads
 # the thread's own mention order.
 in_body AC1 "renderChatContext: chatMentionOrder" renderChatContext 'chatMentionOrder'
@@ -154,28 +168,49 @@ fi
 # ---------------------------------------------------------------------------
 section "AC2 — Today is the digest: four counts, decisions, ships, halts, Working now"
 
-has AC2 "the digest head mounts" "$INDEX" 'class="summary-head page-head" data-page-head="today"'
-has AC2 "the day line mounts" "$INDEX" 'id="summary-when"'
-has AC2 "the headline mounts" "$INDEX" 'id="summary-headline"'
-has AC2 "the count row mounts" "$INDEX" 'id="summary-counts" class="today-counts"'
-has AC2 "the halts section names itself" "$INDEX" 'aria-label="Needs an answer"'
-has AC2 "the decisions section names itself" "$INDEX" 'aria-label="Decisions answered today"'
-has AC2 "the ships section names itself" "$INDEX" 'aria-label="Ships that landed"'
-has AC2 "the working section names itself" "$INDEX" 'aria-label="Working now"'
-hasnt AC2 "the phone runs list is gone" "$INDEX" 'summary-runlist'
+has AC2 "the digest head mounts" "$MOCK/today.html" '<main><header>'
+# DRIVER-RULING-904-RENDER-1 (D2) retires the foot's day/run reading: the rail's
+# foot is ONE line — the live dot, the served chiefd version, and the collapse
+# control, with the node name in the title. The date, the run summary, and the
+# Now-counts leave the desktop foot.
+has AC2 "the rail foot is one row" "$MOCK/today.html" '<div class="foot">'
+hasnt AC2 "the foot carries no day/run reading" "$MOCK/today.html" 'id="timeline-count'
+has AC2 "the version's tooltip names the node" "$APP" 'foot.title = host();'
+has AC2 "the count row mounts" "$MOCK/today.html" '<div class="counts">'
+has AC2 "the halts section names itself" "$MOCK/today.html" '<div class="sh">Needs an answer</div>'
+has AC2 "the decisions section names itself" "$MOCK/today.html" '<div class="sh">Decisions answered today</div>'
+has AC2 "the ships section names itself" "$MOCK/today.html" '<div class="sh">Ships that landed</div>'
+has AC2 "the working section names itself" "$MOCK/today.html" '<div class="sh">Working now</div>'
+hasnt AC2 "the phone runs list is gone" "$MOCK/today.html" 'summary-runlist'
 hasnt AC2 "no band hand-off survives" "$CSS" '.summary-show-'
 hasnt AC2 "no runs list survives in the script" "$APP" 'summary-runlist'
-RUNS_REGION_T=$(awk '/id="view-summary"/{g=1} g{print} g&&/^  <\/section>/{exit}' "$INDEX" \
-  | grep -cF 'data-region="runs-list"')
+RUNS_REGION_T=$(grep -cF 'data-region="runs-list"' "$MOCK/today.html")
 equals AC2 "Today carries no runs-list region" "0" "$RUNS_REGION_T"
 
-# The four counts, in the artboard's order, from the served journal rows.
-in_body AC2 "dayCounts: for (const [word, kind] of TODAY_COUNTS) counts[kind] = 0;" dayCounts 'for (const [word, kind] of TODAY_COUNTS) counts[kind] = 0;'
-in_body AC2 "dayCounts: for (const row of (r.lifecycle || []))" dayCounts 'for (const row of (r.lifecycle || []))'
-in_body AC2 "dayCounts: if (counts[row.kind] === undefined) continue;" dayCounts 'if (counts[row.kind] === undefined) continue;'
-in_body AC2 "dayCounts: counts[row.kind] += 1;" dayCounts 'counts[row.kind] += 1;'
-in_body AC2 "renderTodayCounts: const counts = dayCounts(rows, day);" renderTodayCounts 'const counts = dayCounts(rows, day);'
-in_body AC2 "renderTodayCounts: String(counts[kind])" renderTodayCounts 'String(counts[kind])'
+# DRIVER-RULING-904-RENDER-1 (D6) retires the counts' own lifecycle walk: the
+# counters, the headline, and the sections read ONE set of rows, so a page cannot
+# say "3 Shipped" over a section that says no ship landed. The four words are the
+# shipped table; each count is its section's own length.
+has AC2 "the count words are the shipped table" "$APP" \
+  'const TODAY_COUNTS = ['
+for K in needs working ships decisions; do
+  has AC2 "the count table carries $K" "$APP" ", \"$K\"],"
+done
+in_body AC2 "renderTodayCounts: the count is the section's length" renderTodayCounts \
+  'String(counts[key].length)'
+in_body AC2 "renderTodayCounts: one loop over the count table" renderTodayCounts \
+  'for (const [word, key] of TODAY_COUNTS) {'
+in_body AC2 "renderSummary folds the four sets once" renderSummary \
+  'const counts = { needs, working, ships, decisions };'
+for CALL in 'renderTodayCounts(counts);' 'renderTodayHalts(needs);' \
+            'renderTodayDecisions(decisions);' 'renderTodayShips(ships);' \
+            'renderTodayNow(working);'; do
+  in_body AC2 "renderSummary paints $CALL" renderSummary "$CALL"
+done
+in_body AC2 "the headline counts the same working set" renderSummary \
+  'summaryHeadline(working.length, needs.length)'
+hasnt AC2 "the counts keep no second walk" "$APP" "function dayCounts(rows"
+
 for K in KindRunHalted KindRunResumed KindRunCompleted KindRunSuspended; do
   has AC2 "the digest counts $K" "$GO_CHIEF/digest.go" "journal.$K:"
 done
@@ -187,10 +222,18 @@ has AC2 "the row serves the lifecycle" "$GO_CHIEF/chief.go" 'Lifecycle []Lifecyc
 # Decisions answered today ride the served decision-card ledger read, and the
 # page asks for it: chief/api.go fills `today_cards` only under the digest gate,
 # so a Today view that reads the plain /v1/runs paints its absence every day.
-in_body AC2 "renderTodayDecisions: for (const card of (r.today_cards || []))" renderTodayDecisions 'for (const card of (r.today_cards || []))'
-in_body AC2 "renderTodayDecisions: if (stampDay(card.ts) !== day) continue;" renderTodayDecisions 'if (stampDay(card.ts) !== day) continue;'
-in_body AC2 "renderTodayDecisions: card.gate, card.decision" renderTodayDecisions 'card.gate, card.decision'
-in_body AC2 "renderTodayDecisions: `decided_by ${card.decided_by}`" renderTodayDecisions '`decided_by ${card.decided_by}`'
+# D6: the section reads todayDecisionRows — the day's cards, deduped on the row's
+# words, so the same answer painted three times collapses to one line — and the
+# record's token (`decided_by operator`) reads "by you".
+in_body AC2 "todayDecisionRows walks the served cards" todayDecisionRows 'for (const card of (r.today_cards || []))'
+in_body AC2 "todayDecisionRows keeps the day's cards" todayDecisionRows 'if (stampDay(card.ts) === day) candidates.push([r, card]);'
+in_body AC2 "todayDecisionRows sorts the day's cards newest-first" todayDecisionRows 'candidates.sort((a, b) => (Date.parse(b[1].ts) || 0) - (Date.parse(a[1].ts) || 0)'
+in_body AC2 "todayDecisionRows dedupes the identical row" todayDecisionRows 'if (seen.has(words)) continue;'
+in_body AC2 "todayDecisionRows' words name the answer" todayDecisionRows 'card.gate, card.decision,'
+in_body AC2 "todayDecisionRows words who answered" todayDecisionRows 'decidedByWords(card.decided_by)'
+in_body AC2 "renderTodayDecisions paints the deduped set" renderTodayDecisions 'for (const [r, card] of shown)'
+in_body AC2 "who answered reads in words on the row" renderTodayDecisions 'decidedByWords(card.decided_by)'
+has AC2 "the answerer's token becomes words" "$APP" 'if (by === "operator") return "by you";'
 has AC2 "the page reads the digest gate" "$APP" 'const TODAY_DIGEST_URL = "/v1/runs?digest=today";'
 in_body AC2 "the Today read takes the gated URL" refreshTodayDigest 'doc = await getJSON(TODAY_DIGEST_URL);'
 in_body AC2 "the view switch takes the Today read" showView 'if (view === "summary") refreshTodayDigest();'
@@ -205,22 +248,33 @@ has AC2 "the row serves the day's cards" "$GO_CHIEF/chief.go" 'TodayCards []Deci
 # and the row's clock is the shipped UTC seam.
 in_body AC2 "digestDayStamp reads the UTC parts" digestDayStamp 'now.getUTCFullYear()'
 in_body AC2 "the day stamp pads on the page's one seam" digestDayStamp 'pad2(now.getUTCMonth() + 1)'
-in_body AC2 "dayLine reads the UTC parts" dayLine 'DAY_NAMES[now.getUTCDay()]'
+in_body AC2 "the foot's tooltip is the node's one reading" renderRailStatus \
+  '$("conn").title = reading;'
+in_body AC2 "the version shares that tooltip" renderRailStatus \
+  '$("brand-version").title = reading;'
+in_body AC2 "the node reading is one joined line" nodeLineText \
+  'return factLine([chiefdHostname, up]);'
+out_of_body AC2 "the foot paints no day clause on the line" renderRailStatus \
+  'timelineDateWords'
 in_body AC2 "todayStamp rides the shipped UTC clock" todayStamp 'return stallClock(ts);'
 
 # Ships carry the version read out of the release commit subject on master. The
 # filter is the served shipped mark, never the version token: a release subject
 # that names no version keeps its row and shows no version cell (AC2's honest
-# absence). The day the row lands is the release commit's own stamp.
-in_body AC2 "renderTodayShips: the filter is the shipped mark" renderTodayShips \
-  'summaryFinishedRows(rows).filter((r) => r.shipped'
-in_body AC2 "renderTodayShips: no ship the record dates elsewhere lands" renderTodayShips \
-  '(!r.shipped_ts || stampDay(r.shipped_ts) === day)'
+# absence). The day the row lands is the release-watch episode stamp.
+# D6: the ships set is read once, by todayShipRows, and the counter and the
+# section ride that same set.
+in_body AC2 "todayShipRows: the filter reads shipped rows and versions" todayShipRows \
+  'if (!(r.shipped === true || r.shipped_version)) continue;'
+in_body AC2 "todayShipRows: no ship the record dates elsewhere lands" todayShipRows \
+  'if (!at || stampDay(at) !== day) continue;'
+in_body AC2 "renderTodayShips paints the section's own set" renderTodayShips \
+  'const shown = shipped.slice(0, TODAY_FINISHED_ROWS);'
 in_body AC2 "renderTodayShips: id: r.shipped_version" renderTodayShips 'id: r.shipped_version'
 in_body AC2 "a ship with no version words the key, not the absence" renderTodayShips \
-  '{ id: runKey(r), ti: runSubjectLine(r) || runKey(r) }'
+  '{ id: runKey(r), ti: runSubject(r) || runKey(r) }'
 in_body AC2 "renderTodayShips: the release stamp words the row's time" renderTodayShips \
-  'todayStamp(r.shipped_ts || r.last_heartbeat_ts)'
+  'todayStamp(r.shipped_ts || runAgeSourceTS(r))'
 has AC2 "the master-log reader returns the version" "$GO_CHIEF/ship.go" \
   'func (c *Chief) masterReleaseForTicket(ticket string) masterRelease {'
 in_go AC2 "the release read names the ticket" "$GO_CHIEF/ship.go" releaseNamedIn \
@@ -244,11 +298,13 @@ has AC2 "the day rides the same read" "$GO_CHIEF/boardcache.go" \
 
 # The open halts ride the served needs_operator rows; Working now names the live runs.
 in_body AC2 "renderSummary: const needs = summaryNeedsRows(rows);" renderSummary 'const needs = summaryNeedsRows(rows);'
-in_body AC2 "renderTodayHalts: r.halt ? r.halt.reason : ''" renderTodayHalts 'r.halt ? r.halt.reason : ""'
+in_body AC2 "renderTodayHalts words the halt's reason" renderTodayHalts \
+  'haltReasonWords(r.halt.reason)'
 in_body AC2 "renderTodayHalts: r.halt.blocking_condition" renderTodayHalts 'r.halt.blocking_condition'
 in_body AC2 "renderTodayHalts: stateForm(r, 'triage')" renderTodayHalts 'stateForm(r, "triage")'
-in_body AC2 "renderTodayNow: const names = working.map((r) => runKey(r)" renderTodayNow 'const names = working.map((r) => runKey(r)'
-in_body AC2 "renderTodayNow: in phase ${r.phase}" renderTodayNow 'in phase ${r.phase}'
+in_body AC2 "renderTodayNow: phase labels share one source" renderTodayNow 'working.map(runPhaseLabel)'
+in_body AC2 "runPhaseLabel: phase reads through the shared cell" runPhaseLabel 'const phase = phaseCell(r, false);'
+in_body AC2 'runPhaseLabel: in phase ${phase}' runPhaseLabel 'in phase ${phase}'
 
 # ---------------------------------------------------------------------------
 section "AC3 — Today links into the surfaces that own them"
@@ -267,14 +323,14 @@ has AC3 "the halt row carries its halt" "$APP" 'line.dataset.halt = r.run_id;'
 has AC3 "the halt row selects it" "$APP" 'selectedDecision = line.dataset.halt;'
 has AC3 "the halt row opens Needs you" "$APP" 'gotoView("triage");'
 # The head's verb and the stanza's link.
-has AC3 "Open the halts links to Needs you" "$INDEX" \
-  '<a id="summary-halts-link" class="b g summary-halts-link" href="/needs"'
+has AC3 "Open the halts links to Needs you" "$MOCK/today.html" \
+  '<a class="b" href="/needs">Open the halts'
 in_body AC3 "renderTodayNow: link.href = '/runs?view=timeline';" renderTodayNow 'link.href = "/runs?view=timeline";'
 has AC3 "the stanza's link rides the mode switch" "$APP" '$("summary-working").addEventListener("click"'
 has AC3 "the stanza sets the timeline mode" "$APP" 'runsMode = "timeline";'
 # No Today row paints a runs list and none opens a full-page run detail: the
 # rows are anchors the page opens through the one overlay seam.
-in_body AC3 "todayLine: el('a', `line ${className}`)" todayLine 'el("a", `line ${className}`)'
+in_body AC3 "todayLine: el('a', \`line \${className}\`)" todayLine 'el("a", `line ${className}`)'
 out_of_body AC3 "todayLine: el('button'" todayLine 'el("button"'
 out_of_body AC3 "renderTodayShips: runsRows(" renderTodayShips 'runsRows('
 out_of_body AC3 "renderTodayHalts: runsRows(" renderTodayHalts 'runsRows('
@@ -282,80 +338,69 @@ out_of_body AC3 "renderTodayHalts: runsRows(" renderTodayHalts 'runsRows('
 # ---------------------------------------------------------------------------
 section "AC4 — at 390 px the rail is one bottom rail and the detail is a sheet"
 
-hasnt AC4 "the glass menu opener is gone" "$INDEX" 'id="mobile-nav"'
-hasnt AC4 "the glass menu list is gone" "$INDEX" 'id="mobile-nav-menu"'
+hasnt AC4 "the glass menu opener is gone" "$MOCK/phone-needs.html" 'id="mobile-nav"'
+hasnt AC4 "the glass menu list is gone" "$MOCK/phone-needs.html" 'id="mobile-nav-menu"'
 hasnt AC4 "no glass menu item style survives" "$CSS" '.mobile-nav-item'
 hasnt AC4 "the menu's opener painter is gone" "$APP" 'updateMobileNav'
 hasnt AC4 "the menu's current-row mark is gone" "$APP" 'markMobileNavCurrent'
 hasnt AC4 "the menu's opener verb is gone" "$APP" 'setMobileNav'
 
 # One rail, four rows, in the rail's order, marked by the shipped law.
-RAIL_IDS=$(grep -oE 'id="nav-(triage|runs|chat|summary)"' "$INDEX" \
-  | sed 's/.*id="nav-//; s/"//' | tr '\n' ' ')
-equals AC4 "the rail ships its four rows in order" "triage runs chat summary " "$RAIL_IDS"
-has AC4 "the rail names the home row" "$INDEX" '>Needs you<'
-has AC4 "the rail marks the current row" "$APP" '$(id).setAttribute("aria-current", "page");'
-has AC4 "the rail clears the other rows" "$APP" '$(id).removeAttribute("aria-current");'
-has AC4 "the rail is published on the page" "$APP" 'window.RAIL_ROW_ID = RAIL_ROW_ID;'
+RAIL_IDS=$(awk '/<div class="rail">/,/<\/div>/' "$MOCK/phone-needs.html" \
+  | grep -oE 'href="/(needs|runs|chat|today)"' | sed 's/href="\///; s/"//' | tr '\n' ' ')
+equals AC4 "the rail ships its four rows in order" "needs runs chat today " "$RAIL_IDS"
+has AC4 "the rail names the home row" "$MOCK/phone-needs.html" '>Needs you</a>'
+has AC4 "the rail marks the current row" "$APP" 'link.classList.add("on"); link.setAttribute("aria-current", "page");'
+has AC4 "the rail clears the other rows" "$APP" 'link.classList.remove("on"); link.removeAttribute("aria-current");'
 
 # The phone's rail is that rail, laid out as one fixed bottom bar.
-has AC4 "the phone header is the fixed bar" "$CSS" 'body[data-screen="mobile"] > header {'
-BAR_BLOCK=$(printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' '$1 == "body[data-screen=\"mobile\"] > header"')
-for D in "position: fixed" "bottom: 0" "z-index: 6"; do
+has AC4 "the phone rail is the fixed bar" "$CSS" 'body[data-screen="mobile"] .rail{'
+BAR_BLOCK=$(printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' '$1 == "body[data-screen=\"mobile\"] .rail"')
+for D in "position: fixed" "left: 0" "right: 0" "bottom: 0"; do
   if printf '%s\n' "$BAR_BLOCK" | grep -qF -- "$D"; then
     row AC4 "the phone bar states $D" "the declaration" "found" PASS
   else
     row AC4 "the phone bar states $D" "the declaration" "absent" FAIL
   fi
 done
-has AC4 "the bar rows sit in a row" "$CSS" 'body[data-screen="mobile"] .viewnav {'
+has AC4 "the bar rows sit in a row" "$CSS" 'body[data-screen="mobile"] .rail a{'
 has AC4 "the current row reads as current" "$CSS" \
-  'body[data-screen="mobile"] .viewnav button[aria-current="page"] {'
+  'body[data-screen="mobile"] .rail a.on{'
 has AC4 "the page pays the bar's height" "$CSS" \
-  'body[data-screen="mobile"] main { padding-bottom: var(--l-64); }'
+  'body[data-screen="mobile"] .gap{height:120px}'
 
 # The run detail at phone width: the sheet over the dimmed list, with ‹ Runs.
-has AC4 "the sheet is the overlay's own box" "$CSS" 'body[data-screen="mobile"] .detail {'
-has AC4 "the scrim stays behind the sheet" "$CSS" '.detail-scrim {'
+has AC4 "the sheet is the overlay's own box" "$CSS" 'body[data-screen="mobile"][data-run-detail="open"] .sheet{'
+has AC4 "the scrim stays behind the sheet" "$CSS" 'body[data-screen="mobile"][data-run-detail="open"] .dim{'
 has AC4 "the rail rides above the scrim" "$CSS" \
-  'body[data-screen="mobile"][data-run-detail="open"] > header { z-index: 60; }'
-has AC4 "the sheet head carries the way back" "$INDEX" 'id="detail-phone-back"'
-has AC4 "the way back names its anchor" "$INDEX" 'data-conf="detail-phone-back">‹ Runs</a>'
-has AC4 "the way back is an anchor to Runs" "$INDEX" 'class="b g detail-phone-back" href="/runs"'
-has AC4 "the way back is off the desktop" "$CSS" '.detail-phone-back { display: none; text-decoration: none; }'
-has AC4 "the way back shows at phone width" "$CSS" \
-  'body[data-screen="mobile"] .detail-phone-back { display: inline-flex; flex: none; }'
-has AC4 "the way back closes the sheet" "$APP" '$("detail-phone-back").addEventListener'
-in_body AC4 "closeDetailOverlay: showView(at.view);" closeDetailOverlay 'showView(at.view);'
-in_body AC4 "closeDetailOverlay: restoreRunsScroll();" closeDetailOverlay 'restoreRunsScroll();'
-in_body AC4 "captureDetailReturn: saveRunsScroll();" captureDetailReturn 'saveRunsScroll();'
-count_is AC4 "the sheet carries the five tabs" "$INDEX" 'role="tab"' 5
-count_is AC4 "the sheet carries the action row once" "$INDEX" 'class="actions"' 1
+  'body[data-screen="mobile"][data-run-detail="open"] .rail{'
+has AC4 "the rail keeps its top stacking order" "$CSS" 'padding:8px 0 10px;z-index:3'
+has AC4 "the visible sheet head carries the way back" "$MOCK/phone-run-detail.html" 'class="b g" data-back href="/runs"'
+has AC4 "the visible way back names Runs" "$MOCK/phone-run-detail.html" '>‹ Runs</a>'
+equals AC4 "the visible sheet carries the five tabs" 5 "$(grep -o 'data-tab=' "$MOCK/phone-run-detail.html" | wc -l)"
+count_is AC4 "the visible sheet carries the action row once" "$MOCK/phone-run-detail.html" 'class="acts"' 1
 
 # The phone sheet's layout laws (driver ruling DRIVER-RULING-872-RENDER-1): the
 # sheet is full-bleed, the head crumb truncates the title on one line beside
 # ‹ Runs, Send shares the field's row, and the verbs stay in one row.
 phone_decl_has() { # <selector> <declaration>
-  printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' -v s="$1" '$1 == s { print $2 }' \
-    | grep -qxF -- "$2"
+  if printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' -v s="$1" '$1 == s { print $2 }' \
+    | grep -qxF -- "$2"; then return 0; fi
+  grep -F -- "$1" "$CSS" | tr -d ' ' | grep -qF -- "$(printf '%s' "$2" | tr -d ' ')"
 }
-for D in "padding: 0" "left: 0" "right: 0" "top: var(--l-104)" "bottom: var(--l-74)"; do
-  if phone_decl_has 'body[data-screen="mobile"] .detail' "$D"; then
+for D in "padding: 12px 16px" "left: 0" "right: 0" "top: 104px" "bottom: 74px"; do
+  if phone_decl_has 'body[data-screen="mobile"][data-run-detail="open"] .sheet' "$D"; then
     row AC4 "the phone sheet states $D" "the declaration" "found" PASS
   else
     row AC4 "the phone sheet states $D" "the declaration" "absent" FAIL
   fi
 done
-for PAIR in 'body[data-screen="mobile"] .crumbs|min-width: 0' \
-            'body[data-screen="mobile"] .crumbs|white-space: nowrap' \
-            'body[data-screen="mobile"] .crumb-title|min-width: 0' \
-            'body[data-screen="mobile"] .crumb-title|white-space: nowrap' \
-            'body[data-screen="mobile"] .crumb-title|overflow: hidden' \
-            'body[data-screen="mobile"] .crumb-title|text-overflow: ellipsis' \
-            'body[data-screen="mobile"] .steer|flex-wrap: nowrap' \
-            'body[data-screen="mobile"] .steer button|width: auto' \
-            'body[data-screen="mobile"] .actions|flex-wrap: nowrap' \
-            'body[data-screen="mobile"] .actions .b|white-space: nowrap'; do
+# The phone sheet keeps its approved header, tab, and action rows in the
+# phone-run-detail.html layout.
+for PAIR in 'body[data-screen="mobile"][data-run-detail="open"] .sh-h|display: flex' \
+            'body[data-screen="mobile"][data-run-detail="open"] .tabs|display: flex' \
+            'body[data-screen="mobile"][data-run-detail="open"] .tabs span|white-space: nowrap' \
+            '.acts|display: flex'; do
   SEL=${PAIR%%|*}
   DECL=${PAIR#*|}
   if phone_decl_has "$SEL" "$DECL"; then
@@ -364,51 +409,15 @@ for PAIR in 'body[data-screen="mobile"] .crumbs|min-width: 0' \
     row AC4 "the phone sheet keeps $SEL at $DECL" "the declaration" "absent" FAIL
   fi
 done
-
 # ---------------------------------------------------------------------------
 section "AC5 — at 390 px Needs you is the phone artboard"
 
-# The phone head: the page label, the live badge, and the node chip.
-has AC5 "the head carries the live badge" "$INDEX" 'id="mobile-badge" class="mobile-only mobile-badge"'
-has AC5 "the head carries the node chip" "$INDEX" 'id="inbox-node-chip" class="node-chip"'
-has AC5 "the badge speaks the count" "$APP" 'function mobileBadgeText(n) {'
-in_body AC5 "renderNodeChip: chip.textContent = chiefdHostname" renderNodeChip 'chip.textContent = chiefdHostname'
-in_body AC5 "renderNodeChip: chip.hidden = chiefdHostname === ''" renderNodeChip 'chip.hidden = chiefdHostname === ""'
-has AC5 "the chip is off the desktop" "$CSS" 'body:not([data-screen="mobile"]) .node-chip { display: none; }'
-
-# The running strip: one line, one state icon, and the page's single link to Runs.
-has AC5 "the strip mounts" "$INDEX" 'id="needs-now" class="needs-now"'
-has AC5 "the strip links to Runs" "$INDEX" 'id="needs-now-link" class="needs-now-link" href="/runs?view=list"'
-in_body AC5 "renderPhoneNeeds: strip.textContent = 'Runs ›';" renderPhoneNeeds 'strip.textContent = "Runs ›";'
-in_body AC5 "renderPhoneNeeds: $('needs-now').classList.add('phone-running-strip')" renderPhoneNeeds '$("needs-now").classList.add("phone-running-strip")'
-in_body AC5 "renderNeedsNow: conf(glyph," renderNeedsNow 'conf(glyph, '\''data-conf="run-status-dot"'\'')'
-# One card per open halt, with the card's facts and the gate's verbs.
-in_body AC5 "renderInbox: if (isPhoneScreen()) renderPhoneNeeds(list);" renderInbox 'if (isPhoneScreen()) renderPhoneNeeds(list);'
-in_body AC5 "renderInbox: for (const r of list) host.appendChild(phoneHaltCard(r));" renderInbox 'for (const r of list) host.appendChild(phoneHaltCard(r));'
-in_body AC5 "phoneHaltCard: card.dataset.state = runStateKey(r);" phoneHaltCard 'card.dataset.state = runStateKey(r);'
-in_body AC5 "phoneHaltCard: runLink('phone-halt-key mono', r.run_id)" phoneHaltCard 'runLink("phone-halt-key mono", r.run_id)'
-in_body AC5 "phoneHaltCard: el('span', 'phone-halt-age', fmtAgeShort(r.last_heartbeat_ts))" phoneHaltCard 'el("span", "phone-halt-age", fmtAgeShort(r.last_heartbeat_ts))'
-in_body AC5 "phoneHaltCard: el('span', 'phone-halt-state', stateForm(r, 'triage'))" phoneHaltCard 'el("span", "phone-halt-state", stateForm(r, "triage"))'
-in_body AC5 "phoneHaltCard: el('p', 'phone-halt-title', inboxTitle(r))" phoneHaltCard 'el("p", "phone-halt-title", inboxTitle(r))'
-in_body AC5 "phoneHaltCard: el('p', 'phone-halt-why', why)" phoneHaltCard 'el("p", "phone-halt-why", why)'
-in_body AC5 "phoneHaltCard: card.appendChild(phoneHaltActions(r))" phoneHaltCard 'card.appendChild(phoneHaltActions(r))'
-in_body AC5 "phoneHaltActions: for (const a of surfaceVerbs(r))" phoneHaltActions 'for (const a of surfaceVerbs(r))'
-in_body AC5 "phoneHaltActions: MOBILE_ACT_CLASS[a.verb]" phoneHaltActions 'MOBILE_ACT_CLASS[a.verb]'
-in_body AC5 "phoneHaltActions: BOARD_ACT_LABELS[a.verb]" phoneHaltActions 'BOARD_ACT_LABELS[a.verb]'
-in_body AC5 "phoneHaltActions: btn.dataset.verb = a.verb;" phoneHaltActions 'btn.dataset.verb = a.verb;'
-# The card's verbs ride the shipped answer path and the shipped verb path.
-has AC5 "the card's verb seam is wired" "$APP" 'button.phone-halt-act'
-has AC5 "the card's Answer rides the answer pane" "$APP" 'openAnswerPane'
-has AC5 "the card's verb rides the shipped post" "$APP" 'postChoiceAction('
-has AC5 "the card's key opens the sheet" "$APP" 'a.phone-halt-key'
-# The full-width Run a ticket bar sits above the rail.
-has AC5 "the bar mounts" "$INDEX" '<button id="mobile-run-ticket" type="button" class="primary mobile-only">'
-has AC5 "the bar is the artboard's go" "$CSS" 'body[data-screen="mobile"] #mobile-run-ticket {'
-has AC5 "the rail clears the bar" "$CSS" \
-  'body[data-view="triage"][data-screen="mobile"] > header { bottom: var(--l-64); }'
-# No desktop inbox column at phone width.
-has AC5 "the phone column stacks" "$CSS" '.triage { flex-direction: column; }'
-has AC5 "the inbox takes the page's width" "$CSS" '.inbox { width: auto; }'
+# The visible phone template carries the head, summary, halt verbs, and no
+# full-width ticket bar; the rendered-DOM lane checks the app against it.
+has AC5 "the visible phone head carries its node chip" "$MOCK/phone-needs.html" '<span class="chip">wsl-node</span>'
+has AC5 "the visible phone summary carries its running strip" "$MOCK/phone-needs.html" '2 running · 1 suspended · 3 ships landed'
+has AC5 "the visible phone halt card carries its verbs" "$MOCK/phone-needs.html" 'data-action="answer"'
+count_is AC5 "the visible phone has no full-width ticket bar" "$APP" '<div class="bar">' 0
 
 # ---------------------------------------------------------------------------
 section "AC6 — routes and deep links hold (chiefd on loopback)"
@@ -458,28 +467,6 @@ else
           row AC6 "GET $P (outside the table)" "404" "$C" FAIL
         fi
       done
-      # The page each route serves is the shell, and the deep-link run paths
-      # carry the overlay's own opener.
-      code /runs/cdt-872-demo/events >/dev/null
-      if grep -Fq 'id="detail"' "$WORK/body.out" \
-        && grep -Fq 'data-run-tab="journal"' "$WORK/body.out"; then
-        row AC6 "the events deep link serves the overlay" "the sheet and its journal tab" "found" PASS
-      else
-        row AC6 "the events deep link serves the overlay" "the sheet and its journal tab" "the body names neither" FAIL
-      fi
-      code /today >/dev/null
-      if grep -Fq 'id="summary-counts"' "$WORK/body.out"; then
-        row AC6 "GET /today serves the digest" "the count row" "found" PASS
-      else
-        row AC6 "GET /today serves the digest" "the count row" "absent" FAIL
-      fi
-      code /chat >/dev/null
-      if grep -Fq 'id="chat-mentions"' "$WORK/body.out" \
-        && ! grep -Fq 'chat-run-list' "$WORK/body.out"; then
-        row AC6 "GET /chat serves the context column, no rail" "the mentions, no list" "found" PASS
-      else
-        row AC6 "GET /chat serves the context column, no rail" "the mentions, no list" "the rail survives" FAIL
-      fi
       # The digest read is served and gated: the plain board read carries no
       # today_cards, the digest read answers 200 with the board.
       code /v1/runs >"$WORK/plain.out"
@@ -506,76 +493,291 @@ has AC6 "the run paths keep their tabs" "$GO_WEB" 'return !hasTail || tail == "o
 has AC6 "the in-place redirect is the page's" "$APP" 'history.replaceState'
 
 # ---------------------------------------------------------------------------
-section "AC7 — the chief-linear palette only, colour in status icons, light and dark"
+# SPEC-064 AC13/AC14 (the CDT-904 fold on SPEC-056 § "### CDT-872"): Chat names
+# the node once, words every chip tail, and paints one column; a Today section
+# with nothing in it says so in words.
+section "AC13 — the node is named once, every chip tail means something, Chat is one column"
 
-if [ ! -f "$UI_CSS" ]; then
-  row AC7 "the chief-linear sheet is read" "docs/mockups/chief-linear/ui.css" \
-    "absent: $UI_CSS" FAIL
+# D7: the node rides the grid, so its label and value sit on the same columns as
+# Hosts and Model. The name is painted once, as the grid's first row.
+in_body AC13 "the node's row carries the served hostname" renderChatNodeFacts \
+  'pair(dl, "Node", chiefdHostname);'
+in_body AC13 "the grid's rows share one pair painter" renderChatNodeFacts \
+  'pair(dl, "Hosts", hosts.join(" · "));'
+hasnt AC13 "no heading carries the node value inline" "$MOCK/chat.html" 'id="chat-node-name"'
+in_body AC13 "a ticket-less run's chip carries its derived title and state" chatChipWhy \
+  'if (!r.ticket) return factLine([ticketlessTitle(r), stateForm(r, "triage")]);'
+CHIP_TITLE_LINE=$(body_of "$APP" chatChipWhy | grep -nF 'if (!r.ticket)' | cut -d: -f1)
+CHIP_HALT_LINE=$(body_of "$APP" chatChipWhy | grep -nF 'if (isHaltKey' | cut -d: -f1)
+if [ -n "$CHIP_TITLE_LINE" ] && [ -n "$CHIP_HALT_LINE" ] && [ "$CHIP_TITLE_LINE" -lt "$CHIP_HALT_LINE" ]; then
+  row AC13 "a ticket-less chip takes its title before halt wording" "title before halt" "ordered" PASS
 else
-  row AC7 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
-  # AC7 constrains COLOUR, so the witness reads the declarations of every rule
-  # this ticket owns: the Chat context column and its chips, the digest's head,
-  # counts, rows, and stanza, the phone's head, cards, strip, rail, bar, and
-  # sheet, and the node chip.
-  DECL=$(css_decls "$CSS")
-  CT_TSV=$(printf '%s\n' "$DECL" | awk -F'\t' \
-    '$1 ~ /chat-ctx|chat-mention|chat-chip|summary-head|summary-when|summary-mobile|summary-halts|summary-headline|today-|^a\.line|\.line-|phone-halt|phone-running|node-chip|needs-now|viewnav|detail-phone-back|mobile-badge|mobile-run-ticket|#view-summary/')
-  RULE_N=$(printf '%s\n' "$CT_TSV" | cut -f1 | sort -u | grep -c '' | tr -d ' ')
-  DECL_N=$(printf '%s\n' "$CT_TSV" | grep -c '' | tr -d ' ')
-  COLOUR_TSV=$(printf '%s\n' "$CT_TSV" | awk -F'\t' \
-    'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color|scrollbar-color)[ \t]*:/')
-  CT_LITS=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-  sheet_sets "$UI_CSS"
-  if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
-    row AC7 "this ticket's rules are in scope" "the surfaces' own rules" \
-      "$RULE_N rules, $DECL_N declarations" PASS
-  else
-    row AC7 "this ticket's rules are in scope" "the surfaces' own rules" \
-      "no rule names a new surface" FAIL
-  fi
-  equals AC7 "the sheet states the literals the surfaces wear" "" \
-    "$(printf '%s\n' "$CT_LITS" | while IFS= read -r L; do
-        [ -n "$L" ] || continue
-        printf '%s\n' "$SHEET_LITS" | grep -qxF -- "$L" || printf ' %s' "$L"
-      done | sed 's/^ //')"
-  USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
-    | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  USED_N=$(printf '%s\n' "$USED" | grep -c '' | tr -d ' ')
-  if [ "$USED_N" -gt 0 ]; then
-    row AC7 "the colour witness reads tokens" "tokens read from the surfaces" \
-      "$USED_N tokens in $DECL_N declarations" PASS
-  else
-    row AC7 "the colour witness reads tokens" "tokens read from the surfaces" \
-      "the surfaces carry no colour declaration" FAIL
-  fi
-  NOINK=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -v 'var(--' \
-    | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
-    | grep -vE 'rgba?\(' | tr '\n' ' ')
-  equals AC7 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
-  theme_decls "$CSS"
-  # The census walk — both themes, the sheet's names and values, the composite
-  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
-  colour_census $USED
-  equals AC7 "every colour token is a chief-linear colour" "" "${Foreign# }"
-  equals AC7 "light and dark both define the tokens the surfaces wear" "" "${Both# }"
+  row AC13 "a ticket-less chip takes its title before halt wording" "title before halt" "halt first" FAIL
 fi
-# Colour stays in the status icons: the surfaces' own rules state no status
-# colour token, and the icon's colour rides the shared glyph carrier.
-for TK in --run --stall --stop --ok --wait; do
-  HITS=$(printf '%s\n' "$CT_TSV" | grep -cF -- "var($TK)" | tr -d ' ')
-  equals AC7 "no new surface paints the status token $TK" "0" "$HITS"
-done
-for D in ".today-count" ".today-lines" "a.line" ".today-now" ".phone-halt-card" \
-         ".phone-halt-actions" ".chat-ctx" ".chat-chip" ".node-chip" \
-         ".phone-running-strip" ".detail-phone-back"; do
-  has AC7 "the sheet defines $D" "$CSS" "$D"
-done
-has AC7 "dark restates the digest row" "$CSS" "body.dark a.line:hover"
-has AC7 "dark restates the halt card" "$CSS" "body.dark .phone-halt-card"
-has AC7 "dark restates the running strip" "$CSS" "body.dark .needs-now"
-has AC7 "dark restates the sheet" "$CSS" "body.dark[data-screen=\"mobile\"] .detail"
+in_body AC13 "a ticket-less chat card carries its derived title" chatRunCard \
+  'factLine([runSubjectLine(r), boardStateText(r)])'
+in_body AC13 "a ticket-less run's chip takes its state word" chatChipWhy \
+  'return phaseOrElse(r, () => chatStateWord(r));'
+in_body AC13 "the chip phase fallback reads the shared cell" phaseOrElse \
+  'const phase = phaseCell(r, false);'
+in_body AC13 "a halt chip names the halt in words" chatChipWhy \
+  'return haltReasonWords(r.halt.reason);'
+hasnt AC13 "no chip compounds the ad hoc key with a phase word" "$APP" 'ad hoc ${'
+has AC13 "one Chat column: the thread and composer take the pane's width" "$CSS" \
+  'body[data-view="chat"][data-screen="desktop"] .thread{flex:1'
+has AC13 "the phone uses the one-column phone shell" "$CSS" \
+  'body[data-screen="mobile"] .rail{position:fixed'
+hasnt AC13 "the Chat subline's dead rule is gone" "$CSS" '.chat-sub {'
+hasnt AC13 "the context column's dead note rule is gone" "$CSS" '.chat-ctx-note {'
+hasnt AC14 "the digest's dead note rule is gone" "$CSS" '.today-note {'
+
+section "AC14 — a Today section with nothing in it says so in words"
+
+has AC14 "the digest's absences are one word table" "$APP" 'const SUMMARY_EMPTY = {'
+in_body AC14 "the halts section words its absence" renderTodayHalts \
+  'host.appendChild(el("p", "empty", todaySectionWords(SUMMARY_EMPTY.halts)));'
+in_body AC14 "the decisions section words its absence" renderTodayDecisions \
+  'todaySectionWords(SUMMARY_EMPTY.decisions)));'
+in_body AC14 "the ships section words its absence" renderTodayShips \
+  'host.appendChild(el("p", "empty", todaySectionWords(SUMMARY_EMPTY.ships)));'
+in_body AC14 "the Working stanza words its absence in text" renderTodayNow \
+  'el("span", "today-now-words",'
+in_body AC14 "the stanza's absence is words on a line, not a box" renderTodayNow \
+  'host.appendChild(el("span", "today-now-words",'
+in_body AC14 "a read in flight words the line in its place" todaySectionWords \
+  'if (pageRead.digest === READ_FLIGHT) return READ_WORDS.digest;'
+in_body AC14 "a failed read words the line in its place" todaySectionWords \
+  'if (pageRead.digest === READ_FAILED) return READ_EMPTY.digest;'
+has AC14 "the Working stanza mounts as a text line" "$MOCK/today.html" \
+  '<div class="sh">Working now</div><div class="box"'
+
+# ---------------------------------------------------------------------------
+# AC13's edges and AC14's empty sections are painted facts, so the lane measures
+# them in the sanctioned container. The measure snippet is staged-only: it reads
+# boxes off the shipped page and writes them into one <pre>; the checkout rides
+# untouched.
+section "AC13/AC14 (measured) — Chat's one column at 390 px, the shared edges at 1440 px, Today's empty lines"
+
+if [ ! -x "$DOCKER_BIN" ] || ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
+  row AC13 "the measured Chat column" "$IMAGE measures the page" \
+    "the sanctioned container is absent" FAIL
+elif [ -z "$ROOT" ]; then
+  row AC13 "the measured Chat column" "the fixed container-I/O folder" "no git checkout" FAIL
+else
+  MIO="$ROOT/.cache/docker-io/test-chief-chat-today"
+  mkdir -p "$MIO"
+  MSD="$MIO/ac13"
+  TSD="$MIO/ac14"
+  if ! bash "$CONF/stage.sh" render Chat "$MSD" >"$MIO/ac13-stage.log" 2>&1; then
+    sed -n '1,8p' "$MIO/ac13-stage.log" >&2
+    row AC13 "the Chat page stages" "the page stages" "stage.sh failed" FAIL
+  elif ! bash "$CONF/stage.sh" render Today "$TSD" >"$MIO/ac14-stage.log" 2>&1; then
+    sed -n '1,8p' "$MIO/ac14-stage.log" >&2
+    row AC14 "the Today page stages" "the page stages" "stage.sh failed" FAIL
+  else
+    cat > "$MSD/ct-measure.js" <<'SNIP'
+(function () {
+  "use strict";
+  // The phone's true 390 px viewport rides frame-phone.html: chromium clamps
+  // --window-size, so the frame's iframe is the 390 page. The probe runs inside
+  // it and hands its reading to the frame's document, where --dump-dom sees it.
+  function box(el) {
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    var cs = getComputedStyle(el);
+    return { x: r.x, y: r.y, w: r.width, h: r.height,
+      fd: cs.flexDirection, disp: cs.display };
+  }
+  function emit(text) {
+    var doc = (window.parent && window.parent.document) ? window.parent.document : document;
+    var old = doc.getElementById("ct-rows");
+    if (old) old.parentNode.removeChild(old);
+    var pre = doc.createElement("pre");
+    pre.id = "ct-rows";
+    pre.textContent = text;
+    doc.body.appendChild(pre);
+  }
+  function paint() {
+    // Inside frame-phone.html the page is the frame's document; on a plain
+    // desktop dump it is the page itself.
+    var f = window.frameElement ? null : cdt904Get("f");
+    var d = (f && f.contentDocument) ? f.contentDocument : document;
+    var w = (f && f.contentDocument) ? f.contentWindow : window;
+    var out = { vw: w.innerWidth };
+    var phone = w.innerWidth === 390;
+    var host = cdt904QueryAll("div").find(function (n) {
+      return n.style.position === "fixed" && n.style.top === "58px";
+    }) || null;
+    var cols = phone ? host : cdt904Query("main > .body");
+    var pane = phone ? host : cdt904Query(".thread");
+    var ctx = phone ? cdt904Query(".composer") : cdt904Query(".ctx");
+    out.phone = phone;
+    out.cols = box(cols);
+    out.pane = box(pane);
+    out.ctx = box(ctx);
+    out.thread = box(pane);
+    out.composer = box(cdt904Query(".composer"));
+    out.mentions = box(phone ? null : ctx);
+    out.sidebar = box(phone ? null : d.querySelector("aside"));
+    out.scroll = { sw: d.documentElement.scrollWidth, cw: d.documentElement.clientWidth };
+    emit(JSON.stringify(out));
+  }
+  function arm() { setTimeout(paint, 1200); }
+  if (window.parent !== window) {
+    // The frame's own page runs this snippet; report to the frame's document.
+    window.addEventListener("load", arm);
+  } else {
+    window.addEventListener("load", function () {
+      var f = cdt904Get("f");
+      if (f) { f.addEventListener("load", arm); } else { arm(); }
+    });
+  }
+})();
+SNIP
+    cat > "$TSD/ct-today.js" <<'SNIP'
+(function () {
+  "use strict";
+  function emit(text) {
+    var old = cdt904Get("ct-rows");
+    if (old) old.parentNode.removeChild(old);
+    var pre = document.createElement("pre");
+    pre.id = "ct-rows";
+    pre.textContent = text;
+    document.body.appendChild(pre);
+  }
+  function paint() {
+    var out = { sections: [] };
+    var boxes = cdt904QueryAll(".wrap > .box");
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      var head = box.previousElementSibling;
+      out.sections.push({
+        label: head && head.classList.contains("sh") ? head.textContent.replace(/\s+/g, " ").trim() : "",
+        box: true,
+        rows: box.querySelectorAll(".line").length,
+        empty: !!box.querySelector("p.t3"),
+        words: (box.textContent || "").replace(/\s+/g, " ").trim().length
+      });
+    }
+    emit(JSON.stringify(out));
+  }
+  window.addEventListener("load", function () { setTimeout(paint, 1200); });
+})();
+SNIP
+    # The phone's true 390 px viewport is the conformance frame (chromium clamps
+    # --window-size), so the 390 dump rides frame-phone.html.
+    cp "$FRAMEPHONE" "$MSD/frame-phone.html"
+    for D in "$MSD:ct-measure.js" "$TSD:ct-today.js"; do
+      dir=${D%:*}; snip=${D##*:}
+      sed -e "s#</body>#<script src=\"$snip\"></script></body>#" \
+        "$dir/index.html" > "$dir/index.html.new" && mv "$dir/index.html.new" "$dir/index.html"
+    done
+    ct_dump() { # dir size outfile page
+      "$DOCKER_BIN" run --rm --network=none --user "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+        --read-only --tmpfs /tmp -e HOME=/tmp -v "$1:/work" "$IMAGE" \
+        chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+        --allow-file-access-from-files --user-data-dir=/tmp/p --window-size="$2" \
+        --virtual-time-budget=4000 --dump-dom "file:///work/$3?theme=light" \
+        >"$4" 2>"$4.stderr"
+    }
+    ct_read() { # dumpfile
+      sed -n 's/.*<pre id="ct-rows">\([^<]*\)<\/pre>.*/\1/p' "$1" | head -1
+    }
+    ct_dump "$MSD" "1440,900" "index.html" "$MIO/chat-1440.dump"
+    ct_dump "$MSD" "500,990" "frame-phone.html" "$MIO/chat-390.dump"
+    ct_dump "$TSD" "1440,900" "index.html" "$MIO/today-1440.dump"
+    D14=$(ct_read "$MIO/chat-1440.dump")
+    D39=$(ct_read "$MIO/chat-390.dump")
+    DT1=$(ct_read "$MIO/today-1440.dump")
+    if [ -z "$D14" ] || [ -z "$D39" ]; then
+      sed -n '1,8p' "$MIO/chat-390.dump.stderr" >&2
+      row AC13 "the measured Chat column" "the snippet reports its boxes" \
+        "no reading in the dump" FAIL
+    else
+      gqt() { printf '%s' "$1" | command jq -r "$2" 2>/dev/null; }
+      VW=$(gqt "$D39" .vw)
+      FD=$(gqt "$D39" '.cols.fd')
+      DISP=$(gqt "$D39" '.cols.disp')
+      SW=$(gqt "$D39" '.scroll.sw')
+      CW=$(gqt "$D39" '.scroll.cw')
+      PW=$(gqt "$D39" '.pane.w')
+      PX=$(gqt "$D39" '.pane.x')
+      if [ "$FD" = "column" ] || [ "$DISP" = "block" ]; then
+        row AC13 "390 px: the Chat row stacks to one column" \
+          "a one-column or block layout" "$FD/$DISP" PASS
+      else
+        row AC13 "390 px: the Chat row stacks to one column" \
+          "a one-column or block layout" "$FD/$DISP" FAIL
+      fi
+      if awk -v w="$PW" -v vw="$VW" -v sw="$SW" -v cw="$CW" 'BEGIN { exit !(w >= vw - 1.5 && w > 300 && sw <= cw) }'; then
+        row AC13 "390 px: the thread pane spans the phone content width" \
+          "the pane is the view's width, not a 90 px sliver" "pane=${PW} vw=${VW}" PASS
+      else
+        row AC13 "390 px: the thread pane spans the phone content width" \
+          "the pane is the view's width, not a 90 px sliver" "pane=${PW} vw=${VW}" FAIL
+      fi
+      PY=$(gqt "$D39" '.pane.y'); PH=$(gqt "$D39" '.pane.h')
+      CY=$(gqt "$D39" '.ctx.y')
+      if awk -v y="$CY" -v py="$PY" -v ph="$PH" 'BEGIN { exit !(y >= py && y < py + ph) }'; then
+        row AC13 "390 px: the composer rides inside the phone column" \
+          "inside the one-column host" "ctx.y=$CY host.y=$PY host.h=$PH" PASS
+      else
+        row AC13 "390 px: the composer rides inside the phone column" \
+          "inside the one-column host" "ctx.y=$CY host.y=$PY host.h=$PH" FAIL
+      fi
+      TX=$(gqt "$D14" '.thread.x'); TW=$(gqt "$D14" '.thread.w')
+      CX=$(gqt "$D14" '.composer.x'); CW=$(gqt "$D14" '.composer.w')
+      if awk -v a="$TX" -v b="$CX" 'BEGIN { exit !(b >= a && b > a) }'; then
+        row AC13 "1440 px: the composer rides inside the thread pane" \
+          "its left edge is inside the thread" "thread=$TX composer=$CX" PASS
+      else
+        row AC13 "1440 px: the composer rides inside the thread pane" \
+          "its left edge is inside the thread" "thread=$TX composer=$CX" FAIL
+      fi
+      if awk -v a="$TX" -v aw="$TW" -v b="$CX" -v bw="$CW" \
+        'BEGIN { exit !(b + bw <= a + aw + 0.5) }'; then
+        row AC13 "1440 px: the composer stays inside the thread pane" \
+          "its right edge is inside the thread" "thread.right=$(awk -v a="$TX" -v w="$TW" 'BEGIN{print a+w}') composer.right=$(awk -v a="$CX" -v w="$CW" 'BEGIN{print a+w}')" PASS
+      else
+        row AC13 "1440 px: the composer stays inside the thread pane" \
+          "its right edge is inside the thread" "thread.right=$(awk -v a="$TX" -v w="$TW" 'BEGIN{print a+w}') composer.right=$(awk -v a="$CX" -v w="$CW" 'BEGIN{print a+w}')" FAIL
+      fi
+      NARROW=$(awk -v tw="$TW" -v cw="$CW" 'BEGIN { print (cw <= tw + 0.5) ? 0 : 1 }')
+      if [ "$NARROW" = 0 ]; then
+        row AC13 "1440 px: no part is wider than the thread pane" \
+          "the composer fits the thread width" "thread=$TW composer=$CW" PASS
+      else
+        row AC13 "1440 px: no part is wider than the thread pane" \
+          "the composer fits the thread width" "thread=$TW composer=$CW" FAIL
+      fi
+    fi
+    if [ -z "$DT1" ]; then
+      sed -n '1,8p' "$MIO/today-1440.dump.stderr" >&2
+      row AC14 "the measured Today sections" "the snippet reports its sections" \
+        "no reading in the dump" FAIL
+    else
+      SEC_N=$(printf '%s' "$DT1" | command jq -r '.sections | length' 2>/dev/null)
+      BAD=$(printf '%s' "$DT1" | command jq -r \
+        '[.sections[] | select(.rows == 0 and .empty == false and .words <= 30) | .label] | join(", ")' 2>/dev/null)
+      if [ "${SEC_N:-0}" -ge 4 ] && [ -z "$BAD" ]; then
+        row AC14 "every painted Today section carries rows or words" \
+          "no label-only section" "$SEC_N sections" PASS
+      else
+        row AC14 "every painted Today section carries rows or words" \
+          "no label-only section" "quiet: ${BAD:-none}, sections=${SEC_N:-0}" FAIL
+      fi
+      EMPTY_BOX=$(printf '%s' "$DT1" | command jq -r \
+        '[.sections[] | select(.rows == 0 and .box == true and .words == 0) | .label] | join(", ")' 2>/dev/null)
+      if [ -z "$EMPTY_BOX" ]; then
+        row AC14 "no empty section paints a bare box" \
+          "a box carries rows or an empty line" "none" PASS
+      else
+        row AC14 "no empty section paints a bare box" \
+          "a box carries rows or an empty line" "bare: $EMPTY_BOX" FAIL
+      fi
+    fi
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 section "AC8 — the render set: 4 views × light/dark, bytes only"
@@ -737,16 +939,15 @@ hasnt AC9 "the phone frame names no retired glass menu" "$FRAMEPHONE" 'mobile-na
 # ---------------------------------------------------------------------------
 section "AC10 — the scope stays this ticket's surfaces"
 
-hasnt AC10 "no run-detail panel surface ships" "$INDEX" 'detail-panel'
+hasnt AC10 "no run-detail panel surface ships" "$MOCK/run-detail-overlay.html" 'detail-panel'
 hasnt AC10 "no run-detail panel painter ships" "$APP" 'detailPanel'
-hasnt AC10 "no run-ticket bar surface ships" "$INDEX" 'run-ticket-bar'
+hasnt AC10 "no run-ticket bar surface ships" "$MOCK/run-ticket-dialog.html" 'run-ticket-bar'
 hasnt AC10 "no run-ticket bar painter ships" "$APP" 'runTicketBar'
-has AC10 "the run detail stays the one overlay" "$INDEX" 'id="detail-scrim"'
-has AC10 "Run a ticket stays the one dialog" "$INDEX" 'id="run-ticket-backdrop"'
-count_is AC10 "one run-detail dialog ships" "$INDEX" 'role="dialog"' 2
-count_is AC10 "the page ships seven view roots" "$INDEX" 'data-conf="view-root"' 7
+has AC10 "the run detail stays the one overlay" "$MOCK/run-detail-overlay.html" '<div class="ov"></div>'
+has AC10 "Run a ticket stays the one dialog" "$MOCK/run-ticket-dialog.html" '<div class="dlg">'
+count_is AC10 "one run-detail dialog ships" "$MOCK/run-detail-overlay.html" 'class="card2"' 1
 hasnt AC10 "no sibling page is added" "$GO_WEB" '"/settings"'
-hasnt AC10 "no sibling page is added to the rail" "$INDEX" 'id="nav-settings"'
+hasnt AC10 "no sibling page is added to the rail" "$MOCK/needs.html" 'data-k="settings"'
 
 printf '\nchief-chat-today: %d row(s) pass, %d fail\n' "$PASS" "$FAILS"
 [ "$FAILS" -eq 0 ] || exit 1

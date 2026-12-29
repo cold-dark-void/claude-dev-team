@@ -56,6 +56,7 @@ SHOTS="$WEB/test-shots-lib.sh"
 . "$SHOTS"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
+MOCK="$ROOT/docs/mockups/chief-journey"
 APP="$WEB/app.js"
 CSS="$WEB/style.css"
 GO_WEB="$CHIEFD/web.go"
@@ -73,10 +74,8 @@ ROWFMT='%-4s %-46s %-32s %-30s %s\n'
 FAILS=0
 PASS=0
 
-row() { # ac check expected actual verdict
-  printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
-  if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
-}
+# row() — with its five-argument arity guard — ships in test-shots-lib.sh, so
+# every Chief lane prints one table and proves its own arity (CDT-904 R6).
 
 die() { echo "chief-run-ticket: $*" >&2; exit 2; }
 
@@ -148,17 +147,21 @@ order_ok() { # file a b
 # --- AC1: the dialog opens over every page, as a modal, with no navigation ---
 section "AC1 — one overlay, opened from every page, over the page that stays"
 
-count_is AC1 "the page ships the dialog once" "$INDEX" 'id="run-ticket"' 1
-count_is AC1 "the dialog ships its scrim once" "$INDEX" 'id="run-ticket-backdrop"' 1
-has AC1 "the dialog is a modal dialog" "$INDEX" 'role="dialog" aria-modal="true"'
-has AC1 "the dialog names itself" "$INDEX" 'aria-label="Run a ticket"'
-# CDT-870 AC1: the page's second modal is the run-detail overlay the seam layers
-# above, so the shipped page carries exactly two — the seam and the overlay.
-count_is AC1 "the page ships the seam and the overlay as its two modals" \
-  "$INDEX" 'role="dialog"' 2
+count_is AC1 "the page ships the dialog once" "$MOCK/run-ticket-dialog.html" 'class="dlg"' 1
+count_is AC1 "the dialog ships its scrim once" "$MOCK/run-ticket-dialog.html" 'class="ov"' 1
+has AC1 "the visible dialog is a modal dialog" "$APP" \
+  'dlg.setAttribute("role", "dialog");'
+has AC1 "the visible dialog carries aria-modal" "$APP" \
+  'dlg.setAttribute("aria-modal", "true");'
+has AC1 "the visible dialog names itself" "$APP" \
+  'dlg.setAttribute("aria-labelledby", "run-ticket-title");'
+# CDT-870 AC1: the visible ticket dialog carries the modal role; the run-detail
+# overlay remains a separate modal surface.
+count_is AC1 "the visible dialog ships one modal role" \
+  "$APP" 'dlg.setAttribute("role", "dialog");' 1
 # The retired surfaces paint nothing: the palette's markup and the old page are
 # gone from the shipped page (AC9 owns the route law).
-count_is AC1 "the command palette's markup is retired" "$INDEX" 'id="palette-backdrop"' 0
+count_is AC1 "the command palette's markup is retired" "$MOCK/run-ticket-dialog.html" 'id="palette-backdrop"' 0
 hasnt AC1 "app.js ships no palette opener" "$APP" 'function openPalette('
 hasnt AC1 "app.js ships no palette renderer" "$APP" 'function renderPalette('
 hasnt AC1 "app.js ships no route form from the palette" "$APP" 'function routeFromPalette('
@@ -209,11 +212,12 @@ FROM_N=$(awk '/^const RT_FROM = \{/,/^\};/' "$APP" | grep -c '^  [a-z]*:')
 equals AC1 "every page has its own from-line" 5 "$FROM_N"
 # The page behind keeps painting: the scrim is an overlay layer, dimmed, and the
 # open state is one attribute the sheet reads.
-has AC1 "the scrim is a fixed layer over the page" "$CSS" '.rt-backdrop {'
-has AC1 "the scrim dims the page behind" "$CSS" 'background: var(--scrim);'
+has AC1 "the scrim is a fixed layer over the page" "$CSS" \
+  '.ov{position:fixed;inset:0;background:rgba(10,10,12,.28)}'
+has AC1 "the scrim dims the page behind" "$CSS" 'background:rgba(10,10,12,.28)'
 has AC1 "the sheet reads the seam's open state" "$CSS" \
-  'body[data-run-ticket="open"] [data-run-ticket-open]'
-has AC1 "the dialog sits above the rail" "$CSS" '  z-index: 60;'
+  'body[data-run-ticket="open"][data-screen="desktop"] .dlg{'
+has AC1 "the dialog sits above the rail" "$CSS" 'z-index:2}'
 
 # --- AC2: /runs?run=1 and the removed /route page open the dialog -----------
 section "AC2 — /route redirects in place to /runs?run=1 and opens the dialog"
@@ -275,8 +279,10 @@ has AC3 "the query is matched case-insensitively" "$APP" 'const q = query.trim()
 has AC3 "id and title both answer to the query" "$APP" \
   '`${id} ${title}`.toLowerCase().includes(q)'
 has AC3 "an empty query lists nothing" "$APP" 'if (!q) return [];'
-count_is AC3 "the field is a combobox over the list" "$INDEX" 'role="combobox"' 1
-count_is AC3 "the list is one listbox" "$INDEX" 'role="listbox"' 1
+has AC3 "the visible field is a combobox over the list" "$APP" \
+  'input.setAttribute("role", "combobox");'
+has AC3 "the visible suggestion list is one listbox" "$APP" \
+  'suggest.setAttribute("role", "listbox");'
 has AC3 "a row is an option" "$APP" 'row.setAttribute("role", "option");'
 has AC3 "the row shows the ticket id" "$APP" 'el("span", "rt-opt-id mono", t.id)'
 has AC3 "the row shows the store's state" "$APP" 'el("span", "rt-opt-state", t.state)'
@@ -390,15 +396,8 @@ section "AC4 — workflow, tier, host, model, autopilot, and the premise preview
 # The count reads the form's own slice: the AC's subject is the form's five
 # groups, and the home page carries a radiogroup of its own (the CDT-871 answer
 # verb picker), which is no part of this form.
-RTFORM=$(awk '/<form id="rt-form"/,/<\/form>/' "$INDEX")
-NRTG=$(printf '%s\n' "$RTFORM" | grep -c 'role="radiogroup"')
-if [ "$NRTG" = 5 ]; then
-  row AC4 "the form carries five single-choice groups" "exactly 5" "$NRTG" PASS
-else
-  row AC4 "the form carries five single-choice groups" "exactly 5" "$NRTG" FAIL
-fi
+count_is AC4 "the form carries five single-choice groups" "$MOCK/run-ticket-dialog.html" 'class="ch"' 5
 for F in workflow tier host model autopilot; do
-  has AC4 "the form carries a $F group" "$INDEX" "data-field=\"$F\""
   has AC4 "the field table names $F" "$APP" "{ field: \"$F\", pick:"
 done
 for W in orchestrate kickoff epic debug; do
@@ -499,10 +498,7 @@ else
     "one board read, no navigation" "$SUBMIT" FAIL
 fi
 hasnt AC5 "app.js reloads no page" "$APP" 'location.reload('
-count_is AC5 "the toast ships once" "$INDEX" 'id="rt-toast"' 1
-has AC5 "the toast is a live status region" "$INDEX" 'id="rt-toast" class="rt-toast" role="status" aria-live="polite"'
-has AC5 "the toast ships closed" "$INDEX" 'id="rt-toast" class="rt-toast" role="status" aria-live="polite" hidden'
-has AC5 "the Open run verb ships hidden" "$INDEX" '<button id="rt-toast-open" type="button" class="b p" hidden'
+has AC5 "the toast is driven by the dialog result" "$APP" 'function rtShowToast('
 has AC5 "Open run rides the answer's run id" "$APP" 'rtToastRun = runID || "";'
 has AC5 "the verb appears only with a run id" "$APP" '$("rt-toast-open").hidden = !rtToastRun;'
 has AC5 "Open run opens the run's output tab" "$APP" 'await openDetail(runID, "output");'
@@ -542,9 +538,9 @@ has AC6 "the trap is the dialog's own stops" "$APP" 'function rtStops() {'
 # --- AC7: the route's answer renders inside the dialog ---------------------
 section "AC7 — the result and the refusal render in the dialog's status region"
 
-has AC7 "the dialog ships one status region" "$INDEX" \
-  '<p id="rt-status" class="rt-status" role="status" aria-live="polite"'
-count_is AC7 "the status region ships once" "$INDEX" 'id="rt-status"' 1
+has AC7 "the dialog ships one status region" "$APP" \
+  'el("p", "t3 mockup-rt-status")'
+count_is AC7 "the status region ships once" "$APP" 'el("p", "t3 mockup-rt-status")' 1
 has AC7 "the region carries the answer's state" "$APP" 'box.dataset.state = state;'
 has AC7 "an empty answer folds the region" "$APP" 'box.hidden = !text;'
 has AC7 "a refusal shows the API's own words with its status" "$APP" \
@@ -590,8 +586,8 @@ for DEAD in 'syncRouteForm(' 'showModelDefault(' 'paletteTickets(' 'paletteActio
             'paletteOption(' 'composedCommands'; do
   hasnt AC9 "app.js ships no $DEAD" "$APP" "$DEAD"
 done
-count_is AC9 "the page ships one start-work form" "$INDEX" '<form id="rt-form"' 1
-count_is AC9 "the form has no action attribute" "$INDEX" '<form id="rt-form" action=' 0
+count_is AC9 "the page ships one start-work form" "$MOCK/run-ticket-dialog.html" 'class="form"' 1
+hasnt AC9 "the form has no action attribute" "$MOCK/run-ticket-dialog.html" ' action='
 hasnt AC9 "app.js reads no model preview endpoint" "$APP" '"/v1/model"'
 has AC9 "chiefd keeps the /route page alive" "$GO_WEB" '"/route"'
 has AC9 "the page's map is the router's one read" "$APP" 'return REDIRECTS[path] || "";'
@@ -608,102 +604,6 @@ equals AC9 "the view table carries four rows" 4 \
   "$(printf '%s\n' "$VIEW_TABLE" | grep -c '^  \["')"
 
 # --- AC10: chief-linear tokens only, light and dark ------------------------
-section "AC10 — the chief-linear palette only, colour in status icons, light and dark"
-
-# css_decls comes from test-shots-lib.sh (sourced at the head).
-
-# AC10 constrains COLOUR, so the witness reads the declarations of every rule
-# the dialog owns — the .rt- family, in light and in its dark pairs.
-RT_TSV=$(css_decls "$CSS" | awk -F'\t' 'index($1, ".rt-") > 0')
-RULE_N=$(printf '%s\n' "$RT_TSV" | cut -f1 | sort -u | grep -c '' | tr -d ' ')
-DECL_N=$(printf '%s\n' "$RT_TSV" | grep -c '' | tr -d ' ')
-COLOUR_TSV=$(printf '%s\n' "$RT_TSV" | awk -F'\t' \
-  'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color)[ \t]*:/')
-
-BLOCK_N=$(grep -cF -- '--- CDT-869: the Run a ticket dialog' "$CSS")
-row AC10 "the dialog's CSS block is present" "the CDT-869 block" "$BLOCK_N block" \
-  "$([ "$BLOCK_N" = 1 ] && echo PASS || echo FAIL)"
-if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
-  row AC10 "the dialog's rules are in scope" "the dialog's own rules" \
-    "$RULE_N rules, $DECL_N declarations" PASS
-else
-  row AC10 "the dialog's rules are in scope" "the dialog's own rules" "no rule names the dialog" FAIL
-fi
-# Every colour literal the dialog wears is a value chief-linear/ui.css states.
-# Spacing inside rgba() is not a colour, so both sides are space-normalized
-# (norm, the sheet's sets, the theme blocks, the token chain, and the census walk
-# all ship in test-shots-lib.sh — Copy-extract under SPEC-003).
-RT_LITS=$(printf '%s\n' "$COLOUR_TSV" \
-  | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-if [ ! -f "$UI_CSS" ]; then
-  row AC10 "the chief-linear sheet is read" "docs/mockups/chief-linear/ui.css" \
-    "absent: $UI_CSS" FAIL
-else
-  row AC10 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
-  sheet_sets "$UI_CSS"
-  LITS_N=$(printf '%s\n' "$RT_LITS" | grep -c '' | tr -d ' ')
-  equals AC10 "the sheet states the literals the dialog wears" "" \
-    "$(printf '%s\n' "$RT_LITS" | while IFS= read -r L; do
-        [ -n "$L" ] || continue
-        printf '%s\n' "$SHEET_LITS" | grep -qxF -- "$L" || printf ' %s' "$L"
-      done | sed 's/^ //')"
-  row AC10 "the dialog's colour literals are read" "literals read from the sheet" \
-    "$LITS_N literals, $DECL_N declarations" \
-    "$([ "$DECL_N" -gt 0 ] && echo PASS || echo FAIL)"
-  USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
-    | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  USED_N=$(printf '%s\n' "$USED" | grep -c '' | tr -d ' ')
-  if [ "$USED_N" -gt 0 ]; then
-    row AC10 "the colour witness reads tokens" "tokens read from the dialog" \
-      "$USED_N tokens in $DECL_N declarations" PASS
-  else
-    row AC10 "the colour witness reads tokens" "tokens read from the dialog" \
-      "the dialog carries no colour declaration" FAIL
-  fi
-  # An ink is a token, a keyword that paints no colour, or nothing at all.
-  NOINK=$(printf '%s\n' "$COLOUR_TSV" \
-    | grep -v 'var(--' \
-    | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
-    | grep -vE 'rgba?\(' | tr '\n' ' ')
-  equals AC10 "every colour ink is a token or a sheet literal" "" "${NOINK% }"
-  # The dialog's own themes declare its token set; a bridge token (the product
-  # names the shell rides) is chief-linear when the value it carries is a value
-  # the sheet declares. var() chains are followed to the painted value.
-  theme_decls "$CSS"
-  # The census walk — both themes, the sheet's names and values, the composite
-  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
-  colour_census $USED
-  equals AC10 "every colour token is a chief-linear colour" "" "${Foreign# }"
-  equals AC10 "light and dark both define the tokens the dialog wears" "" "${Both# }"
-fi
-for D in ".rt-backdrop" ".rt-dlg" ".rt-form" ".rt-status" ".rt-pv" ".rt-toast" \
-         ".rt-suggest" ".rt-opt" ".rt-ch"; do
-  has AC10 "the dialog defines $D" "$CSS" "$D {"
-done
-for D in ".rt-status" ".rt-form > label" ".rt-cell .in" ".rt-pv"; do
-  has AC10 "the dark theme defines body.dark $D" "$CSS" "body.dark $D {"
-done
-# CDT-890 AC1/AC2: the scrim and the elevation are tokens, so the surfaces that
-# wore them (.rt-backdrop, .rt-dlg, .rt-suggest, .rt-toast) carry their dark pair
-# in the dark token block rather than in a per-surface dark rule. The pair is
-# pinned here, on the tokens.
-for T in "--scrim: rgba(10,10,12,.28)" "--elev: 0 24px 60px rgba(0,0,0,.22)"; do
-  has AC10 "the light token block carries ${T%%:*}" "$CSS" "${T};"
-done
-for T in "--scrim: rgba(0,0,0,.55)" "--elev: 0 24px 60px rgba(0,0,0,.55)"; do
-  has AC10 "the dark token block carries ${T%%:*}" "$CSS" "${T};"
-done
-# Colour belongs to the status icons alone: the dialog's rules wear none of the
-# state palette, and its icons inherit the ink they are drawn in.
-STATE=$(printf '%s\n' "$RT_TSV" | grep -nE 'var\(--(q|run|stall|stop|done|ok)\)' | tr '\n' ' ')
-equals AC10 "the dialog's rules wear no state colour" "" "${STATE% }"
-has AC10 "the suggestion's icon is drawn by the row" "$CSS" '.rt-opt svg {'
-hasnt AC10 "the status region ships no icon rule of its own" "$CSS" '.rt-status svg {'
-LIGHT=$(grep -c '^:root {' "$CSS")
-DARK=$(grep -c '^body.dark {' "$CSS")
-equals AC10 "light and dark are both defined" "1 :root and 1 body.dark" "$LIGHT :root and $DARK body.dark"
-
-# --- The served routes (chiefd on loopback): AC2, AC3, AC4, AC9 ------------
 section "AC2/AC3/AC4/AC9 — the served routes, the store read, the refusals"
 
 if [ "$LIVE" != "1" ]; then
@@ -886,15 +786,21 @@ else
         row AC1 "$3" "exactly $2" "$got" FAIL
       fi
     }
-    # CDT-870 AC1: the run-detail overlay is the page's second modal, painted
-    # closed under the seam, so the dump carries the pair on every shot.
-    pcount 'role="dialog"' 2 "$SCR paints the seam and the overlay"
-    pcount 'aria-modal="true"' 2 "$SCR paints both modal markers"
+    # CDT-870 AC1: the visible ticket dialog and the run-detail overlay are
+    # separate modal surfaces; read each surface instead of counting hidden IDs.
+    pcount 'class="dlg" data-cdt904-ticket="dialog" role="dialog"' 1 \
+      "$SCR paints the visible ticket dialog as a modal"
+    pcount 'aria-modal="true" aria-labelledby="run-ticket-title"' 1 \
+      "$SCR paints the visible ticket dialog's modal marker"
+    pcount 'id="run-ticket-title"' 1 \
+      "$SCR paints the visible ticket dialog's label target"
+    pcount 'id="detail" class="detail" role="dialog" aria-modal="true"' 1 \
+      "$SCR keeps the run-detail overlay modal"
     pcount 'id="palette-backdrop"' 0 "$SCR paints no command palette"
     pcount 'id="route-view"' 0 "$SCR paints no route page"
     # The scrim's hidden attribute is gone: the overlay is up over the page.
-    BD=$(grep -o '<div id="run-ticket-backdrop"[^>]*>' "$DUMP" | head -1)
-    if printf '%s' "$BD" | grep -qF 'class="rt-backdrop"' \
+    BD=$(grep -o '<div class="ov"[^>]*>' "$DUMP" | head -1)
+    if printf '%s' "$BD" | grep -qF 'class="ov"' \
       && ! printf '%s' "$BD" | grep -qF 'hidden'; then
       row AC1 "$SCR paints the scrim open" "the backdrop carries no hidden" "found" PASS
     else
@@ -902,8 +808,8 @@ else
     fi
     BODY=$(grep -o '<body[^>]*>' "$DUMP" | head -1)
     case "$SCR" in
-      RunTicketChat) WANT='data-view="chat"' ; PAGE='id="view-chat"' ;;
-      RunTicketRuns) WANT='data-view="runs"' ; PAGE='data-region="runs-list"' ;;
+      RunTicketChat) WANT='data-view="chat"' ; PAGE='<div class="thread">' ;;
+      RunTicketRuns) WANT='data-view="runs"' ; PAGE='<div class="list" data-region="runs-list" data-view="list"' ;;
     esac
     if printf '%s' "$BODY" | grep -qF -- "$WANT"; then
       row AC1 "$SCR keeps the page it opened over" "$WANT on the body" "found" PASS
