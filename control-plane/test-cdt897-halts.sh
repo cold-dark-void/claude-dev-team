@@ -58,11 +58,7 @@ fi
 # construction (S49).
 suite_env_prepare cdt897-halts
 suite_rows_init cdt897-halts
-case "$DEVTEAM_MROOT" in
-  "$SUITE_TMP"/*) row ISO "the lane's record root is a temp tree, not the live root" "" PASS ;;
-  *) row ISO "the lane's record root is a temp tree, not the live root" \
-    "$DEVTEAM_MROOT is outside $SUITE_TMP" FAIL ;;
-esac
+suite_iso_temp_row "the lane's record root is a temp tree, not the live root"
 
 # The lane binds an ephemeral loopback port and never the live chiefd's :8090.
 # The Go proofs serve on httptest's own ephemeral port; this row proves the lane

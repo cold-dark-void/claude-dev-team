@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -222,11 +221,6 @@ func writeRideHost(t *testing.T, dir string) string {
 // once names two hosts.
 func writeRideHostNamed(t *testing.T, dir, name string) string {
 	t.Helper()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatalf("create %s: %v", bin, err)
-	}
-	path := filepath.Join(bin, name)
 	const script = `#!/bin/sh
 # CDT-829 fixture host: one turn, its markers in order on stdout and in the log.
 n=0
@@ -240,13 +234,7 @@ while [ "$n" -lt "$RIDE_MARKS" ]; do
 done
 exit 0
 `
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("write the fixture host: %v", err)
-	}
-	if _, err := exec.LookPath(path); err != nil {
-		t.Fatalf("the fixture host is not executable: %v", err)
-	}
-	return path
+	return writeFixtureHost(t, dir, name, script)
 }
 
 // seedRideRun writes the record of a run this node spawned before the chiefd
@@ -321,19 +309,7 @@ func stintLabel(raw json.RawMessage) string {
 // (SPEC-044 CDT-829 AC2).
 func assertStartIntents(t *testing.T, eng *journal.Engine, runID string, want int) {
 	t.Helper()
-	rows, err := eng.Events(context.Background(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := 0
-	for _, r := range rows {
-		if r.Kind != journal.KindSideEffect || !r.IntentRow() {
-			continue
-		}
-		if strings.Contains(string(r.Payload), `"`+agent.EffectStart+`"`) {
-			got++
-		}
-	}
+	got := countEffectIntents(t, eng, runID, agent.EffectStart)
 	if got != want {
 		t.Fatalf("run %s carries %d %s intents, want %d — the attempt count moved "+
 			"across the restart", runID, got, agent.EffectStart, want)

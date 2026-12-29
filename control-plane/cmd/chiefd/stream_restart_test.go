@@ -323,15 +323,7 @@ func openStreamJournal(t *testing.T, db string) *journal.Engine {
 // the feed is bound to carry.
 func claimStart(t *testing.T, eng *journal.Engine, runID, owner string) {
 	t.Helper()
-	ctx := context.Background()
-	m := runmachine.New(eng, runID)
-	token, err := m.Claim(ctx, owner, runID, "orchestrate", "sonnet")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Start(ctx, owner, token, "sonnet"); err != nil {
-		t.Fatal(err)
-	}
+	claimStartWithModel(t, eng, runID, runID, owner, "sonnet")
 }
 
 // stints writes n stint_started rows on a started run — the cheap in-scope row,

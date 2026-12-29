@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -356,6 +357,91 @@ func waitForFile(t *testing.T, path, marker string, timeout time.Duration,
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// appendEffect writes one side-effect intent and optionally its outcome.
+func appendEffect(t *testing.T, eng *journal.Engine, runID, effect string,
+	payload map[string]any, key string, closed bool) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
+		Effect: effect, Intent: raw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.IdempotencyKey = key
+	seq, _, err := eng.AppendChecked(context.Background(), intent)
+	if err != nil {
+		t.Fatalf("append %s %s intent: %v", runID, effect, err)
+	}
+	if !closed {
+		return
+	}
+	out, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
+		Effect: effect, Intent: raw, Outcome: raw, IntentSeq: seq,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := eng.AppendChecked(context.Background(), out); err != nil {
+		t.Fatalf("append %s %s outcome: %v", runID, effect, err)
+	}
+}
+
+// countEffectIntents counts only intent rows for one effect.
+func countEffectIntents(t *testing.T, eng *journal.Engine, runID, effectName string) int {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, row := range rows {
+		if row.Kind != journal.KindSideEffect || !row.IntentRow() {
+			continue
+		}
+		var effect journal.Effect
+		if json.Unmarshal(row.Payload, &effect) == nil && effect.Effect == effectName {
+			n++
+		}
+	}
+	return n
+}
+
+// claimStartWithModel writes the claim/start prefix for one run.
+func claimStartWithModel(t *testing.T, eng *journal.Engine, runID, ticket, owner, model string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	m := runmachine.New(eng, runID)
+	token, err := m.Claim(ctx, owner, ticket, "orchestrate", model)
+	if err != nil {
+		t.Fatalf("claim %s: %v", runID, err)
+	}
+	if err := m.Start(ctx, owner, token, model); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	return token
+}
+
+// writeFixtureHost writes one executable fixture host under dir/bin/name.
+func writeFixtureHost(t *testing.T, dir, name, script string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatalf("create %s: %v", bin, err)
+	}
+	path := filepath.Join(bin, name)
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("write the fixture host: %v", err)
+	}
+	if _, err := exec.LookPath(path); err != nil {
+		t.Fatalf("the fixture host is not executable: %v", err)
+	}
+	return path
 }
 
 // read returns a file's content, "" when it is unreadable.

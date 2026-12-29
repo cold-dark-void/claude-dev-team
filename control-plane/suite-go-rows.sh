@@ -78,3 +78,21 @@ gorun() {
     printf '%s\n' "$out" | tail -25
   fi
 }
+
+# suite_iso_temp_row <check>: prove the lane record root is inside its temp root.
+suite_iso_temp_row() {
+  local check="$1"
+  case "$DEVTEAM_MROOT" in
+    "$SUITE_TMP"/*) row ISO "$check" "" PASS ;;
+    *) row ISO "$check" "$DEVTEAM_MROOT is outside $SUITE_TMP" FAIL ;;
+  esac
+}
+
+# suite_iso_outside_row <root> <check>: prove the lane record root is outside root.
+suite_iso_outside_row() {
+  local root="$1" check="$2"
+  case "$DEVTEAM_MROOT" in
+    "$root"|"$root"/*) row ISO "$check" "$DEVTEAM_MROOT is under $root" FAIL ;;
+    *) row ISO "$check" "" PASS ;;
+  esac
+}

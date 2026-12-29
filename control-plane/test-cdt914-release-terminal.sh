@@ -13,10 +13,7 @@ PLANE="$HERE"
 ROWFMT='%-4s %-56s %-26s %s\n'
 suite_env_prepare cdt914-release-terminal
 suite_rows_init cdt914-release-terminal
-case "$DEVTEAM_MROOT" in
-  "$SUITE_TMP"/*) row ISO "the lane uses an isolated record root" "" PASS ;;
-  *) row ISO "the lane uses an isolated record root" "$DEVTEAM_MROOT" FAIL ;;
-esac
+suite_iso_temp_row "the lane uses an isolated record root"
 
 gorun AC1 chief "supersede closes once and later releases write no row" \
   'TestCDT914SupersedeClosesEpisodeOnce' 180s

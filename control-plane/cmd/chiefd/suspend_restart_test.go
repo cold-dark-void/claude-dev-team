@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -222,11 +221,6 @@ func waitForParkUnload(t *testing.T, conn *shim.Client, pid int, bound time.Dura
 // environment the test sets for one process is no channel to the next.
 func writeParkHost(t *testing.T, dir string) string {
 	t.Helper()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatalf("create %s: %v", bin, err)
-	}
-	path := filepath.Join(bin, "grok")
 	script := fmt.Sprintf(`#!/bin/sh
 # CDT-834 fixture host: the ACP session opens with its id on stdout, and every
 # frame the client writes is logged in this process's own file.
@@ -238,13 +232,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done
 exit 0
 `, parkSessionID, filepath.Join(dir, "frames"))
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("write the fixture host: %v", err)
-	}
-	if _, err := exec.LookPath(path); err != nil {
-		t.Fatalf("the fixture host is not executable: %v", err)
-	}
-	return path
+	return writeFixtureHost(t, dir, "grok", script)
 }
 
 // seedParkStartOutcome closes the seeded run's open spawn intent with the
@@ -296,29 +284,9 @@ func seedParkStartOutcome(t *testing.T, eng *journal.Engine, runID string, pid i
 // attempt, the shape journalSessionID writes.
 func seedParkSession(t *testing.T, eng *journal.Engine, runID, id string) {
 	t.Helper()
-	ctx := context.Background()
-	raw, err := json.Marshal(map[string]any{"session_id": id, "attempt": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ev, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
-		Effect: agent.EffectSession, Intent: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ev.IdempotencyKey = fmt.Sprintf("agent:session:%s#1", runID)
-	seq, _, err := eng.AppendChecked(ctx, ev)
-	if err != nil {
-		t.Fatalf("append the session intent: %v", err)
-	}
-	out, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
-		Effect: agent.EffectSession, Intent: raw, Outcome: raw, IntentSeq: seq})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := eng.AppendChecked(ctx, out); err != nil {
-		t.Fatalf("append the session outcome: %v", err)
-	}
+	appendEffect(t, eng, runID, agent.EffectSession, map[string]any{
+		"session_id": id, "attempt": 1,
+	}, fmt.Sprintf("agent:session:%s#1", runID), true)
 }
 
 // apiPost posts a body to the chiefd under test and answers the status and the
@@ -421,18 +389,7 @@ func waitForParkStartIntents(t *testing.T, eng *journal.Engine, runID string,
 // countParkStartIntents counts a run's agent.start intent rows.
 func countParkStartIntents(t *testing.T, eng *journal.Engine, runID string) int {
 	t.Helper()
-	rows, err := eng.Events(context.Background(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, r := range rows {
-		if r.Kind == journal.KindSideEffect && r.IntentRow() &&
-			strings.Contains(string(r.Payload), `"`+agent.EffectStart+`"`) {
-			n++
-		}
-	}
-	return n
+	return countEffectIntents(t, eng, runID, agent.EffectStart)
 }
 
 // newestResumePayload is the payload of the run's newest run_resumed row.

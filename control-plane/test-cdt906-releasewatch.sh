@@ -31,11 +31,7 @@ ROWFMT='%-4s %-56s %-26s %s\n'
 
 suite_env_prepare cdt906-releasewatch
 suite_rows_init cdt906-releasewatch
-case "$DEVTEAM_MROOT" in
-  "$SUITE_TMP"/*) row ISO "the lane's record root is a temp tree, not the live root" "" PASS ;;
-  *) row ISO "the lane's record root is a temp tree, not the live root" \
-    "$DEVTEAM_MROOT is outside $SUITE_TMP" FAIL ;;
-esac
+suite_iso_temp_row "the lane's record root is a temp tree, not the live root"
 
 if [ -z "$GO" ]; then
   echo "cdt906-releasewatch: no go toolchain on PATH" >&2

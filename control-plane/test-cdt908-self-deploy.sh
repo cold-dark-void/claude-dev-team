@@ -68,16 +68,8 @@ lane_cleanup() {
 suite_env_prepare cdt908-self-deploy
 suite_rows_init cdt908-self-deploy
 trap lane_cleanup EXIT
-case "$DEVTEAM_MROOT" in
-  "$SUITE_TMP"/*) row ISO "the lane's record root is a temp tree, not the live root" "" PASS ;;
-  *) row ISO "the lane's record root is a temp tree, not the live root" \
-    "$DEVTEAM_MROOT is outside $SUITE_TMP" FAIL ;;
-esac
-case "$DEVTEAM_MROOT" in
-  "$ROOT"*) row ISO "the lane writes nothing under the repository record root" \
-    "$DEVTEAM_MROOT" FAIL ;;
-  *) row ISO "the lane writes nothing under the repository record root" "" PASS ;;
-esac
+suite_iso_temp_row "the lane's record root is a temp tree, not the live root"
+suite_iso_outside_row "$ROOT" "the lane writes nothing under the repository record root"
 
 # --- AC1: setup.sh resolves its tools with no login shell --------------------
 
