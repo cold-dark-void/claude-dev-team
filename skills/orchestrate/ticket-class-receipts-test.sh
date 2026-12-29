@@ -96,6 +96,23 @@ _lines() {
 # _flat <text> — one-line form for a failure detail.
 _flat() { printf '%s' "$1" | tr '\n' '|'; }
 
+# run_bare_lane <log> <command...> — retain both output streams and the real rc.
+run_bare_lane() {
+  local log=$1
+  shift
+  "$@" >"$log" 2>&1 || return "$?"
+}
+
+# lane_failure_detail <rc> <log> — keep the assertion/error evidence in one line.
+lane_failure_detail() {
+  local rc=$1 log=$2 lines
+  lines=$(grep -E '^(FAIL:|.*(assert|Assertion|error|Error|failed|Failed|stderr))' "$log" 2>/dev/null | head -20)
+  if [ -z "$lines" ]; then
+    lines=$(tail -20 "$log" 2>/dev/null)
+  fi
+  printf 'rc=%s log=%s assertion/stderr=[%s]' "$rc" "$log" "$(_flat "$lines")"
+}
+
 # run_nested <target> [args...] — run a suite in a subprocess. Sets NOUT
 # (stdout), NERR (stderr), NRC (exit). NRC is seeded first: the assignment
 # sits under `||`, where a zero exit leaves $? untouched.
@@ -481,10 +498,11 @@ if want_ac; then
   # covers, run bare exactly as the runner invokes them. The repo-wide lane
   # is a CI surface — under parallel investigator load its foreign
   # timing-sensitive suites flake, and a foreign flake is not AC7 evidence.
-  LANE_RC=0
-  bash "$ROOT/skills/orchestrate/ticket-class-test.sh" >/dev/null 2>&1 || LANE_RC=1
-  bash "$ROOT/skills/orchestrate/router-static-test.sh" >/dev/null 2>&1 || LANE_RC=1
-  if [ "$LANE_RC" = 0 ]; then
+  tc_rc=0
+  run_bare_lane "$WORK/ticket-class-test.log" bash "$TC" || tc_rc=$?
+  rs_rc=0
+  run_bare_lane "$WORK/router-static-test.log" bash "$RS" || rs_rc=$?
+  if [ "$tc_rc" -eq 0 ] && [ "$rs_rc" -eq 0 ]; then
     ok portable-lane-exit-0
     printf 'lane bare runs: ticket-class-test rc=0 router-static-test rc=0\n'
     # Token exhibit: tools/run-all-tests.sh discovers the lane suites; its
@@ -494,7 +512,37 @@ if want_ac; then
       | grep -E '^skills/orchestrate/(ticket-class|router-static)-test\.sh$' \
       | sed 's/^/  discovered: /'
   else
-    bad portable-lane-exit-0 "lane bare run rc=1 (ticket-class-test / router-static-test)"
+    lane_detail=""
+    if [ "$tc_rc" -ne 0 ]; then
+      lane_detail="ticket-class-test $(lane_failure_detail "$tc_rc" "$WORK/ticket-class-test.log")"
+    fi
+    if [ "$rs_rc" -ne 0 ]; then
+      if [ -n "$lane_detail" ]; then
+        lane_detail="$lane_detail; "
+      fi
+      lane_detail="${lane_detail}router-static-test $(lane_failure_detail "$rs_rc" "$WORK/router-static-test.log")"
+    fi
+    bad portable-lane-exit-0 "$lane_detail"
+  fi
+
+  # Prove the same bad portable-lane-exit-0 path with a planted red lane. The
+  # subshell keeps the expected FAIL out of this suite's counters.
+  planted_rc=0
+  run_bare_lane "$WORK/planted-lane.log" env AC_RECEIPT_FORCE_FAIL=empty-file bash "$TC" || planted_rc=$?
+  planted_detail=$(lane_failure_detail "$planted_rc" "$WORK/planted-lane.log")
+  planted_bad=$(
+    CUR_AC=AC7
+    FAIL=0
+    FAILED_SLUGS=""
+    bad portable-lane-exit-0 "ticket-class-test $planted_detail" 2>&1
+  )
+  if [ "$planted_rc" -ne 0 ] \
+    && printf '%s\n' "$planted_bad" | grep -qF 'FAIL: AC7: portable-lane-exit-0:' \
+    && printf '%s\n' "$planted_bad" | grep -qF 'ticket-class-test rc=' \
+    && printf '%s\n' "$planted_bad" | grep -qF 'empty-file: planted'; then
+    ok portable-lane-diagnostic-planted
+  else
+    bad portable-lane-diagnostic-planted "rc=$planted_rc detail=[$planted_bad]"
   fi
 fi
 
