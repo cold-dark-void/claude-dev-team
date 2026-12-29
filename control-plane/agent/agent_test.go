@@ -5184,19 +5184,7 @@ func waitsFor(t *testing.T, what string, cond func() bool) {
 // waitsForWithin polls until cond or bound, optionally naming the last readings.
 func waitsForWithin(t *testing.T, what string, bound time.Duration, cond func() bool, last func() string) {
 	t.Helper()
-	deadline := time.Now().Add(bound)
-	for {
-		if cond() {
-			return
-		}
-		if time.Now().After(deadline) {
-			if last == nil {
-				t.Fatalf("timed out waiting for %s", what)
-			}
-			t.Fatalf("timed out waiting for %s: %s", what, last())
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	testutil.WaitsForWithin(t, what, bound, cond, last)
 }
 
 // fileGone reports whether a path does not exist.

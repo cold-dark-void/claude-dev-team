@@ -445,27 +445,32 @@ func TestSignalReachesTheRunner(t *testing.T) {
 	// The shim answers before the shell has installed its trap; a signal in
 	// that window kills the shell by default and proves nothing. Wait for the
 	// trap before signalling.
-	readyDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(readyDeadline) {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	last := func() string {
+		_, readyErr := os.Stat(ready)
+		_, termErr := os.Stat(marker)
+		rep, statusErr := c.Status()
+		return fmt.Sprintf("ready=%t (%v) term=%t (%v) runner=%+v statusErr=%v",
+			readyErr == nil, readyErr, termErr == nil, termErr, rep, statusErr)
 	}
+	testutil.WaitsForWithin(t, "the runner to install its SIGTERM trap",
+		testutil.LoadBound(5*time.Second), func() bool {
+			_, err := os.Stat(ready)
+			return err == nil
+		}, last)
 	if _, err := os.Stat(ready); err != nil {
 		t.Fatal("the runner never installed its SIGTERM trap")
 	}
 	if _, err := c.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("signal: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(marker); err == nil {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	testutil.WaitsForWithin(t, "the runner to see SIGTERM",
+		testutil.LoadBound(5*time.Second), func() bool {
+			_, err := os.Stat(marker)
+			return err == nil
+		}, last)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the runner never saw SIGTERM (no %s)", marker)
 	}
-	t.Fatalf("the runner never saw SIGTERM (no %s)", marker)
 }
 
 // fakeSystemdRun is the suite's view of the shared systemd-run stand-in

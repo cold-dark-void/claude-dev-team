@@ -261,6 +261,62 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot
   passes stays `decided_by: auto`, and no card uses `decided_by: user`.
 
+### CDT-851
+
+- **AC1.** Root cause and wait fix in `TestSignalReachesTheRunner`
+  (`control-plane/shim/shim_test.go`): the test already gates the signal on the
+  runner's `ready` marker (the shell's `TERM` trap is installed before
+  `c.Signal(syscall.SIGTERM)` is sent), so the flake is the fixed 5 s
+  wall-clock deadline, not a signal-before-handler race. Both fixed 5 s polls in
+  this test — the `ready`-marker poll and the `term`-marker poll — use the
+  CDT-955 load-scaled fail bound `testutil.LoadBound(5*time.Second)` and
+  last-marker diagnostics: CDT-955's `waitsForWithin` helper is hoisted into
+  `control-plane/internal/testutil` as `WaitsForWithin` and reused (with
+  `control-plane/agent/agent_test.go` `waitsForWithin` delegating to it), so no
+  second load-bound or wait helper is written. On timeout the failure names the
+  last observed `ready` and `term` marker states and the runner status; no
+  fixed 5 s deadline remains in this test; no retry mask, skip, delete, or flaky
+  marker.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** The test still proves the runner really sees SIGTERM: `term` is
+  written only by the runner shell's own `trap 'touch <marker>; exit 0' TERM`
+  handler, the test asserts `term` exists only after `c.Signal(syscall.SIGTERM)`
+  succeeds, and a missing marker fails with the AC1 diagnostics; the
+  trap-installed `ready` gate and every existing assertion stand unchanged. The
+  sibling tests in `control-plane/shim` (`TestGapBufferReplaysBeforeLiveOutput`,
+  `TestStreamDetachRearmsTheGapAtOnce`,
+  `TestStopEndsTheRunnerAndRemovesTheSocket`, and every other) keep their
+  assertions and pass unchanged. Product code (`control-plane/shim/*.go`) is
+  unchanged unless a product bug is proven; if proven, fix the product, add a
+  deterministic pin, and name the product bug in the release note.
+  Verify: bash control-plane/test.sh
+
+- **AC3.** [process] Load proof: `cd control-plane && go test -count=20 -run
+  '^TestSignalReachesTheRunner$' ./shim/` passes with zero failures while eight
+  copies of that command run concurrently (eight-way parallel load, 160 runs
+  total); the exact command and pass count are recorded in the ticket comment
+  and § Validation; `bash control-plane/test.sh` exits 0.
+
+- **AC4.** Scope: the diff changes `control-plane/shim/shim_test.go`,
+  `control-plane/internal/testutil/` (the hoisted `WaitsForWithin` helper only —
+  `LoadBound` unchanged), and `control-plane/agent/agent_test.go` (`waitsForWithin`
+  delegating to `testutil.WaitsForWithin`, no behavior change), plus this spec
+  and the CDT-851 plan. No product code unless a product bug is proven; any
+  other flaky test found is listed in a ticket comment, not fixed here.
+  Verify: bash control-plane/test.sh
+
+- **AC5.** [process] CI stays green: the `control-plane` job (`go build ./...
+  && go vet ./... && go test ./...` in the G-02 golang image) passes on the push
+  with no rerun; no test is skipped without a named reason.
+
+- **AC6.** [process] Shipped as one patch with `/release`, subject ending
+  `(CDT-851)`; no run journal, `.db` file, render, or file whose name is shell
+  or SQL text is committed; no new Linear projects or tickets; decision-card
+  provenance: a card recording an answer the driver relayed as a correction
+  uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot
+  passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
