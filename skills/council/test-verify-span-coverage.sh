@@ -175,6 +175,31 @@ assert_record() {
   fi
 }
 
+# assert_first_err "<ok-label>|<fail-label>" <expected-prefix> [required-substring]
+assert_first_err() {
+  local labels="$1" expected_prefix="$2" required="${3-}"
+  local ok_label="${labels%%|*}" fail_label="${labels#*|}"
+  local first_err
+  first_err="$(head -1 "$VSC_ERR")"
+  case "$first_err" in
+    "$expected_prefix"*) ;;
+    *) fail_msg "$fail_label: $first_err"; return 0 ;;
+  esac
+  if [ -n "$required" ] && ! grep -qF -- "$required" <<<"$first_err"; then
+    fail_msg "$fail_label: $first_err"
+    return 0
+  fi
+  ok "$ok_label"
+}
+
+# flip_lead_hex <sha> — return sha with its first hex char changed
+flip_lead_hex() {
+  case "$1" in
+    0*) printf '1%s\n' "${1#?}" ;;
+    *)  printf '0%s\n' "${1#?}" ;;
+  esac
+}
+
 # =============================================================================
 # 1. AC1 — the all-covered fixture exits 0, one summary line, silent stderr
 # =============================================================================
@@ -222,11 +247,8 @@ fi
 B_QM="$TMP/bundles-no-quote.json"
 drop "$B_QM" quote_1 "$BUNDLES_A"
 vsc 8 "2a missing Step-1 quote bundle is uncovered" "$CLAIMS_A" "$B_QM"
-first_err="$(head -1 "$VSC_ERR")"
-case "$first_err" in
-  "span-audit: case 1: "*) ok "2a first stderr line is the case-1 contract line" ;;
-  *) fail_msg "2a first stderr line: $first_err" ;;
-esac
+assert_first_err "2a first stderr line is the case-1 contract line|2a first stderr line" \
+  "span-audit: case 1: "
 assert_record "2a record names claim c0 / AC A / class quote" "quote" "spec.md:7"
 # A quote bundle anchored on a different path is not this claim's quote.
 B_QMIS="$TMP/bundles-misanchored-quote.json"
@@ -240,11 +262,8 @@ vsc 8 "2a quote bundle anchored on another path is not the quote" "$CLAIMS_A" "$
 B_SPAN="$TMP/bundles-no-span.json"
 drop "$B_SPAN" grep_1 "$BUNDLES_A"
 vsc 8 "3a uncovered backtick span is uncovered" "$CLAIMS_A" "$B_SPAN"
-first_err="$(head -1 "$VSC_ERR")"
-case "$first_err" in
-  "span-audit: case 2: "*) ok "3a first stderr line is the case-2 contract line" ;;
-  *) fail_msg "3a first stderr line: $first_err" ;;
-esac
+assert_first_err "3a first stderr line is the case-2 contract line|3a first stderr line" \
+  "span-audit: case 2: "
 assert_record "3a record names the backtick span" "backtick" "engine.sh span-audit"
 # Coverage is per token, not per bundle: `span-audit` is also held by the
 # grep_2 bundle, so dropping grep_1 alone must not report it.
@@ -302,11 +321,8 @@ b_stale="$(b grep_3 c0 "spec.md:9" "grep -nF -e 'engine-util.sh' -- spec.md" \
 B_STALE="$TMP/bundles-stale.json"
 jq --argjson x "$b_stale" 'map(select(.tool_use_id != "awk_2")) + [$x]' "$BUNDLES_A" > "$B_STALE"
 vsc 8 "4b stale-HEAD bundle is inadmissible" "$CLAIMS_A" "$B_STALE"
-first_err="$(head -1 "$VSC_ERR")"
-case "$first_err" in
-  "span-audit: case 3: "*) ok "4b first stderr line is the case-3 contract line" ;;
-  *) fail_msg "4b first stderr line: $first_err" ;;
-esac
+assert_first_err "4b first stderr line is the case-3 contract line|4b first stderr line" \
+  "span-audit: case 3: "
 if jq -e --arg s "$STALE_SHA" 'any(.[]; .token_class == "HEAD" and .token == $s)' "$VSC_OUT" >/dev/null; then
   ok "4b record names the offending stale sha"
 else
@@ -321,6 +337,49 @@ VSC_HEAD="$SHORT_HEAD"
 if [ $? -eq 0 ]; then ok "4c a 7-hex --head prefixes the bundles' full sha"; else
   fail_msg "4c short --head run: $(cat "$TMP/short.err")"
 fi
+
+# CDT-852: prose hex substrings are not SHA candidates; delimited 7/40-hex
+# runs still are, case-insensitively, and must match the audited HEAD.
+b_prose="$(b prose c0 "spec.md:10" "true" \
+  "mkdir %s succeeded under uid %d")"
+B_PROSE="$TMP/bundles-prose.json"
+with "$B_PROSE" "$BUNDLES_A" "$b_prose"
+vsc 0 "CDT-852 prose 'succeeded' is admissible in the all-covered fixture" \
+  "$CLAIMS_A" "$B_PROSE"
+
+WRONG7="$(flip_lead_hex "$SHORT_HEAD")"
+WRONG40="$(flip_lead_hex "$HEAD_SHA")"
+
+b_wrong7="$(b wrong7 c0 "spec.md:11" "true" "HEAD=$WRONG7")"
+B_WRONG7="$TMP/bundles-wrong7.json"
+with "$B_WRONG7" "$BUNDLES_A" "$b_wrong7"
+vsc 8 "CDT-852 delimited wrong 7-hex is inadmissible" "$CLAIMS_A" "$B_WRONG7"
+assert_first_err "CDT-852 wrong 7-hex emits the case-3 line|CDT-852 wrong 7-hex first stderr line" \
+  "span-audit: case 3: " "$WRONG7"
+assert_record "CDT-852 wrong 7-hex HEAD record" "HEAD" "$WRONG7"
+
+b_wrong40="$(b wrong40 c0 "spec.md:12" "true" "HEAD=$WRONG40")"
+B_WRONG40="$TMP/bundles-wrong40.json"
+with "$B_WRONG40" "$BUNDLES_A" "$b_wrong40"
+vsc 8 "CDT-852 delimited wrong 40-hex is inadmissible" "$CLAIMS_A" "$B_WRONG40"
+assert_first_err "CDT-852 wrong 40-hex emits the case-3 line|CDT-852 wrong 40-hex first stderr line" \
+  "span-audit: case 3: " "$WRONG40"
+assert_record "CDT-852 wrong 40-hex HEAD record" "HEAD" "$WRONG40"
+
+b_prose_wrong="$(b prose_wrong c0 "spec.md:13" "true" "fixed in $WRONG7")"
+B_PROSE_WRONG="$TMP/bundles-prose-wrong.json"
+with "$B_PROSE_WRONG" "$BUNDLES_A" "$b_prose_wrong"
+vsc 8 "CDT-852 prose short sha is inadmissible" "$CLAIMS_A" "$B_PROSE_WRONG"
+assert_first_err "CDT-852 prose short sha emits the case-3 line|CDT-852 prose short sha first stderr line" \
+  "span-audit: case 3: " "$WRONG7"
+assert_record "CDT-852 prose short sha HEAD record" "HEAD" "$WRONG7"
+
+HEAD7_UPPER=$(printf '%s' "$SHORT_HEAD" | tr 'a-f' 'A-F')
+b_head7="$(b head7 c0 "spec.md:14" "true" "HEAD=$HEAD7_UPPER")"
+B_HEAD7="$TMP/bundles-head7.json"
+with "$B_HEAD7" "$BUNDLES_A" "$b_head7"
+vsc 0 "CDT-852 delimited uppercase 7-hex HEAD prefix is admissible" \
+  "$CLAIMS_A" "$B_HEAD7"
 
 # =============================================================================
 # 5. Cap (d) elision lines — case 4

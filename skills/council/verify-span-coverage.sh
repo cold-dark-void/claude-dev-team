@@ -215,8 +215,20 @@ while [ "$i" -lt "$n_bundles" ]; do
   bad_sha=""
   if [ "$SPAN_CHECK_HEAD" = 1 ]; then
     LC_ALL=C awk '{
-        n = split($0, w, /[^0-9a-f]+/)
-        for (k = 1; k <= n; k++) { t = tolower(w[k]); if (length(t) == 40 || length(t) == 7) print t }
+        line = $0
+        n = length(line)
+        i = 1
+        while (i <= n) {
+          if (substr(line, i, 1) !~ /[0-9A-Fa-f]/) { i++; continue }
+          start = i
+          while (i <= n && substr(line, i, 1) ~ /[0-9A-Fa-f]/) i++
+          t = tolower(substr(line, start, i - start))
+          before = start == 1 ? "" : substr(line, start - 1, 1)
+          after = i > n ? "" : substr(line, i, 1)
+          if ((length(t) == 40 || length(t) == 7) \
+              && (start == 1 || before !~ /[0-9A-Za-z]/) \
+              && (i > n || after !~ /[0-9A-Za-z]/)) print t
+        }
       }' "$blob" > "$TMPD/hex.$i"
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue

@@ -1161,6 +1161,16 @@ Format and rules: SPEC-033 M14(g) and M14(h).
   Verify: bash skills/council/test-plan-forward-default.sh
 - **AC7.** Release lands as a patch fold: `CHANGELOG.md` gains the new `### v…` section at the top and `.claude-plugin/plugin.json` `"version"` (matching `package.json`) matches it; the release commit subject ends with `(CDT-917)`.
 
+### CDT-852
+
+- **A.** Case 3 HEAD admissibility in `skills/council/verify-span-coverage.sh` accepts a hex token only when the character immediately before it and the character immediately after it on the raw_blob line are each neither an ASCII letter nor an ASCII digit (line start and line end count as boundaries), matched case-insensitively. Token lengths stay 7 and 40 hex characters. A bundle whose raw_blob quotes prose containing the word `succeeded` (all-hex run `cceeded` embedded in a word) is admissible: no `cceeded` token is extracted and the all-covered fixture with that bundle exits 0.
+  Verify: bash skills/council/test-verify-span-coverage.sh
+- **B.** Delimited 7-character and 40-character hex tokens are still checked against the audited HEAD: a bundle naming a wrong 7-hex sha, a wrong 40-hex sha, or a boundary-delimited 7-hex sha in prose (e.g. `fixed in 44d7b1d`) is inadmissible — exit 8, a `span-audit: case 3:` stderr line naming the sha, and a HEAD record in the uncovered JSON. A bundle naming the audited HEAD (full sha, or a 7-hex prefix of the audited `--head`) passes.
+  Verify: bash skills/council/test-verify-span-coverage.sh
+- **C.** Scope and regression: the change touches case 3 only in `skills/council/verify-span-coverage.sh` and adds the fixtures to `skills/council/test-verify-span-coverage.sh`; cases 1, 2 and 4 are unchanged, and the existing stale-HEAD fixture and `SPAN_CHECK_HEAD` bite check still behave as before.
+  Verify: bash skills/council/test-verify-span-coverage.sh
+- **D.** Release lands as a patch fold: `CHANGELOG.md` gains a new `### v…` section at the top, `.claude-plugin/plugin.json` `"version"` matches `package.json` and the heading, and the release commit subject ends with `(CDT-852)`.
+
 ---
 
 ## Version History
