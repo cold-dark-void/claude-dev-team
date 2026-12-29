@@ -244,14 +244,15 @@ func quietReading(st *journal.State, now time.Time) bool {
 }
 
 // foldLiveWork derives the served fields for every row (AC1). Rows
-// group by ticket; the newest attempt of a group is the row that carries the
-// ticket (R1), a later run_completed resolves the halts it follows (R2), a
-// halt older than archiveAge archives (R4), and needs_operator is what is
-// left of the halts and the quiet runs after all three (R3, R5). The fold is
-// in place: it sets flags, it never drops a row, and it rewrites no journal
-// row — the shipped flag CDT-812 AC3 serves rides the ship card and the master
-// commit the same way, so a stopped run on a ticket that shipped says shipped to
-// the page while its run_halted row stands untouched.
+// group by ticket; the newest live-or-result attempt of a group is the row that
+// carries the ticket (R1, amended by CDT-956), a later run_completed resolves
+// the halts it follows (R2), a halt older than archiveAge archives (R4), and
+// needs_operator is what is left of the halts and the quiet runs after all
+// three (R3, R5). The fold is in place: it sets flags, it never drops a row,
+// and it rewrites no journal row — the shipped flag CDT-812 AC3 serves rides
+// the ship card and the master commit the same way, so a stopped run on a
+// ticket that shipped says shipped to the page while its run_halted row stands
+// untouched.
 func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 	groups := map[string][]int{}
 	for i := range runs {
@@ -260,21 +261,30 @@ func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 	}
 	for _, idx := range groups {
 		newest := idx[0]
-		for _, i := range idx[1:] {
+		carrier := -1
+		for _, i := range idx {
 			if liveWorkNewer(runs[i], runs[newest]) {
 				newest = i
 			}
+			if liveWorkCarriesTicket(runs[i], now) &&
+				(carrier < 0 || liveWorkNewer(runs[i], runs[carrier])) {
+				carrier = i
+			}
+		}
+		if carrier >= 0 {
+			newest = carrier
 		}
 		for _, i := range idx {
 			rs := &runs[i]
-			if i != newest {
+			if i == newest {
+				rs.SupersededBy = ""
+			} else {
 				rs.SupersededBy = runs[newest].RunID
 			}
 			if rs.status == journal.StatusHalted && rs.haltSeq > 0 {
 				rs.ResolvedBy = liveWorkResolver(runs, idx, rs)
 			}
-			rs.Archived = rs.status == journal.StatusHalted &&
-				journalOlderThan(rs.newestTS, now, archiveAge)
+			rs.Archived = liveWorkArchived(*rs, now)
 			// The shipped stop (SPEC-044 CDT-812 AC3): the halt the operator
 			// chose on a ticket that carries the ship card and the master fold.
 			// The journal row stays
@@ -287,6 +297,36 @@ func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 				rs.SupersededBy == "" && rs.ResolvedBy == "" && !rs.Archived
 		}
 	}
+}
+
+// liveWorkCarriesTicket reports whether an attempt can carry its ticket under
+// the amended R1: a live attempt, an unarchived halt the operator did not
+// choose, or an attempt that ended with a result. The existing newest-attempt
+// order remains the fallback when no attempt qualifies.
+func liveWorkCarriesTicket(rs RunStatus, now time.Time) bool {
+	if rs.status == journal.StatusCompleted || rs.shippedNow {
+		return true
+	}
+	switch rs.status {
+	case journal.StatusClaimed, journal.StatusRunning, journal.StatusSuspended:
+		return true
+	case journal.StatusHalted:
+		return liveWorkUnchosenHalt(rs) && !liveWorkArchived(rs, now)
+	default:
+		return false
+	}
+}
+
+// liveWorkArchived reports whether a halted attempt is beyond the archive bound.
+func liveWorkArchived(rs RunStatus, now time.Time) bool {
+	return rs.status == journal.StatusHalted &&
+		journalOlderThan(rs.newestTS, now, archiveAge)
+}
+
+// liveWorkUnchosenHalt reports whether a halt still asks the operator, rather
+// than the operator's own stop. A missing halt report is not a live halt.
+func liveWorkUnchosenHalt(rs RunStatus) bool {
+	return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt
 }
 
 // liveWorkNewer picks the ticket's newest row (R1): the highest attempt the
@@ -340,8 +380,7 @@ func liveWorkNeeds(rs RunStatus) bool {
 	}
 	switch rs.status {
 	case journal.StatusHalted:
-		return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt &&
-			!rs.shippedNow
+		return liveWorkUnchosenHalt(rs) && !rs.shippedNow
 	case journal.StatusRunning:
 		// A failed correction on a live run pages the operator (SPEC-057
 		// CDT-855-C1 AC7) while it stands open (SPEC-045 ### CDT-888 AC2): the

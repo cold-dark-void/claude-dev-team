@@ -1351,7 +1351,79 @@ proposal there.
   `claude-opus-driver` card itself; a gate halt ends the turn and waits for
   the driver. Record the live checks as post-deploy evidence, not UNVERIFIED.
 
+### CDT-956
+
+- **AC1.** A live attempt is never hidden behind a stopped one. `GET /v1/runs`
+  serves `superseded_by` as the ticket's carrying attempt (R1 amended): the
+  newest attempt of the ticket that is live — `claimed`, `running`,
+  `suspended`, or a halted attempt the operator did not choose (any
+  `halted:<reason>` other than `operator_halt`, not archived) — or ended with a
+  result (`completed`, or the shipped `operator_halt` stop); when no attempt
+  qualifies, the newest attempt by the existing R1 order (attempt number, then
+  newest journal event, then run id). Every other attempt of the ticket names
+  that carrier in `superseded_by`; the carrier carries none. A newer
+  `operator_halt` or `failed` attempt therefore never supersedes a live or
+  completed older attempt, and `needs_operator` keeps its reading with the
+  carrier not subtracted. Proof: a test journal with `CDT-904-r3` `running` and
+  `r4`..`r8` `halted:operator_halt` serves `r3` with no `superseded_by` and
+  `r4`..`r8` naming `r3` (fails before the fix); an older `halted:stalled`
+  attempt with a newer `operator_halt` serves the stalled attempt as carrier;
+  an older `halted:workflow_halt` attempt with a newer `failed` attempt serves
+  the workflow halt as carrier; a later `completed` attempt still carries its
+  ticket (the existing six-halt fold unchanged); no journal row is rewritten.  
+  Verify: bash control-plane/test.sh
+- **AC2.** Chief's page never hides a live run as superseded: `ticketRows`
+  keeps a row carrying `superseded_by` when the row is live — `running`,
+  `claimed`, `suspended`, or `halted` waiting for an answer (a halt the
+  operator did not choose, not archived). A `running` row with `superseded_by`
+  set therefore still appears under Running on Runs (list, board, timeline),
+  counts in the active-run count and the running tallies of Today ("Working
+  now", working count) and the phone views ("Now: N running"), and is listed
+  with its carrier's earlier attempts. Proof:
+  `control-plane/cmd/chiefd/web_test.go` — a served row set with a `running`
+  row carrying `superseded_by` plus its carrier keeps the running row in the
+  page's folded row set, the Running band claims it, and the counts include it;
+  `control-plane/cmd/chiefd/web/test-chief-runs.sh` updated pin.  
+  Verify: bash control-plane/test.sh
+- **AC3.** Read-model copy parity and honest pins. The staged fold
+  (`control-plane/cmd/chiefd/web/conformance/fixture-view.js`) restates the
+  AC1 carrier rule and `fixture.json`'s `provenance.live_work_note` names it;
+  the expectations that encoded the newest-attempt-supersedes rule are updated
+  in place, never weakened (`control-plane/chief/board_test.go` failed/stopped
+  carrier cases, `control-plane/cmd/chiefd/web_test.go`'s `oneRowPerTicket`
+  pattern, `TestTheStagedFoldMirrorsTheGoLiveWorkConstants` literals and the
+  folded-row model, `control-plane/cmd/chiefd/web/test-chief-runs.sh`'s ticket
+  fold pin); the CDT-788 R2/R4/R5 readings and the snapshot lane
+  (`control-plane/chief/snapshot_test.go`) keep their readings and no journal
+  row is added, deleted, or rewritten.  
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] Post-deploy driver check: after the patch release deploys
+  and the live chiefd runs it, the driver opens Chief and confirms `CDT-904-r3`
+  (or any run live at that moment) shows under Running on Runs (list, board,
+  timeline), Today, and the phone views, and `GET /v1/runs` serves no
+  `superseded_by` on that running run; record the evidence in Linear CDT-956.
+- **AC5.** [process] Ship as a patch with `/release`: `bash
+  control-plane/test.sh`, `bash tools/spec-lint.sh`, and `bash
+  skills/docs-drift/test.sh` pass; `control-plane/VERSION` bumps where the diff
+  touches `control-plane/` (CDT-692 gate); the plugin version triple
+  (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root `package.json`) matches;
+  the release commit subject ends `(CDT-956)`; no run journal, `.db`, render,
+  or file whose name is shell or SQL text is committed. Decision cards: a card
+  recording an answer the driver sent as a correction uses actor
+  `claude-opus-driver`, `decided_by: operator`; an autopilot-passed gate stays
+  `decided_by: auto`; never `decided_by: user`.
+
 ## Alternatives considered
+
+- **Fix only the page.** Rejected for CDT-956: the server would keep serving
+  `superseded_by: <stopped run>` on the ticket's live run, so every other
+  reader of the payload (the rail count, the detail doc, the staged lane)
+  would still read the wrong carrier; the operator ruled the fold is fixed
+  server-side with the page rule as a safety net.
+- **Never set `superseded_by` on any live row server-side.** Rejected for
+  CDT-956: a later `completed`/`shipped` attempt must still carry the ticket
+  (R1), and leaving a live row's `superseded_by` unset would put two carrier
+  rows in the payload; the page keeps the live row visible instead (AC2).
 
 - **Print the lifecycle's vertex ids on the bar instead of mapping them.**
   Rejected for CDT-813 AC1: the six words are the artboard's fixed chrome
@@ -1505,11 +1577,21 @@ with landed proof as the work merges):
 - CDT-888 AC5: `bash control-plane/test.sh` and
   `bash skills/control-plane/test.sh` green at the patch release; the live
   Grok correction close and the live Acknowledge UI check are post-deploy
+- CDT-956 AC1–AC3: `control-plane/chief/board_test.go` and
+  `control-plane/chief/cdt956_carrier_test.go` — the carrier fold (`r3`
+  running with `r4`..`r8` `operator_halt`; stalled/workflow-halt carrier over a
+  newer stopped/failed attempt; completed carrier unchanged) and the updated
+  board expectations; `control-plane/cmd/chiefd/web_test.go` and
+  `control-plane/cmd/chiefd/web/test-chief-runs.sh` — the page's live-row
+  safety net, the Running band and count membership, the staged fold mirror,
+  and the updated pins. AC4–AC5: the post-deploy live check and the patch
+  release are process evidence
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-28 | **`### CDT-956` ACs added:** a live attempt is never hidden behind a stopped one — `GET /v1/runs`'s `superseded_by` names the ticket's newest live (claimed/running/suspended, or a halt the operator did not choose) or result-bearing (completed/shipped) attempt, falling back to the newest attempt when none qualifies, so a newer `operator_halt`/`failed` attempt never supersedes a live or completed older attempt (AC1); the page's `ticketRows` keeps a live row even when `superseded_by` is set, so a running run stays under Running on Runs (list, board, timeline), Today, and the phone views and counts (AC2); the staged fold mirror and existing pinned expectations update in place (AC3); the post-deploy driver check (AC4, [process]) and the patch-release rules (AC5, [process]). |
 | 2026-12-20 | **`### CDT-888` ACs added:** a correction the host session receives closes `injected` on a Grok ACP delivery witness (a live non-replayed `user_message_chunk` carrying `[correction_seq=<seq>]` or the correction text, or a non-replayed turn-begin frame after the write) with no JSON-RPC answer required (AC1); a failed correction stops making a live run read `needs_operator: true` once progress lands strictly after the failure stamp or the operator acknowledges it (AC2); served `needs_operator` — the one flag Needs you and Today count from — pages only for an open non-`operator_halt` halt (including `operator_ask`), a quiet running run, or an unacknowledged, progress-unfollowed failed correction (AC3); the operator's Acknowledge control posts `POST /v1/runs/{run}/acknowledge`, appends to the control-plane-owned `acknowledged.jsonl` (record-ownership row 16), and sets an additive `acknowledged: true` on the correction report while its state stays `failed` (AC4); and the patch ships with `/release` with the live Grok close and live Acknowledge UI check recorded post-deploy (AC5, [process]). `### CDT-788` AC1 and AC6 amended explicitly with the failed-correction reading and its clear rule. The correction-closure and clear-rule subset is also carried by SPEC-057 `### CDT-888` AC1–AC2; SPEC-057 `### CDT-855` AC2–AC3, `### CDT-855-C1` AC5–AC7, and SPEC-058 `### CDT-874` AC3 are amended explicitly to point at it. |
 | 2026-12-15 | **`### CDT-836` AC1 amended again (driver render review, DRIVER-RULING-836-RENDER-2, on the 16-PNG set):** the counted fold's head carries one chevron marker as an element — an `.helper-fold-marker` box centred on the head's own text line, right when closed and down when open — and no second glyph; the head sheds the page-wide `details` card chrome and the `+`/`-` pseudo-glyph that drew a chevron over a stray mark. A type with one finished helper draws a plain row, not a fold. Proved by the DOM metrics the ruling names (one marker per head, zero "×" text nodes, marker centre within 2 px of the row-text centre, the x1 plain row) in the stream lane and the render witness. No AC moved; the M14 split grammar is unchanged. |
 | 2026-12-15 | **`### CDT-836` AC1–AC4 amended (driver render review, DRIVER-RULING-836-RENDER, on the six-PNG set):** AC1's row shape is the operator's order — the cancelled and failed helpers lead, one row each, and the finished helpers fold into one counted row per type ("finder x27 completed") that opens on a click or the keyboard; a row's time pair is the start's clock time and the helper's length ("21:05Z · 7 min"). AC2's helper error text rides its row, muted, after the description, and the rendered not-continued line comes from a fixture whose run takes no turn after the cancel. AC3 gains the transcript's own marker row at the restart point, pins a road's cause to the journal's named words (the command line a start intent carries is never a cause; a road with no named cause keeps its kind word), and keeps a rail marker to one line with the whole reading on the row's tooltip. AC4 carries the stalled reading on the Board's card as well as the run-detail badge. No AC moved; the M14 split grammar is unchanged. |

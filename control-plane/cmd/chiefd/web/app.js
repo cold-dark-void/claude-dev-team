@@ -3438,13 +3438,12 @@ function runsWhy(r) {
   return decisionWhy(r);
 }
 
-// ticketRows is R1's fold (CDT-788 AC2): the ticket's newest attempt carries
-// the ticket on every list, and its older attempts leave every list — they
-// live on that newest attempt's Run detail, under "Earlier attempts". The
-// served `superseded_by` flag is the rule's answer; the page keeps no copy of
-// the attempt grammar.
+// ticketRows is R1's fold (CDT-788 AC2): the ticket's carrying attempt leads,
+// and other attempts leave the lists under that carrier's "Earlier attempts".
+// CDT-956 keeps a live row visible through the shared isLiveRow reader in
+// halt-question.js when a result carrier supersedes it.
 function ticketRows(rows) {
-  return rows.filter((r) => !r.superseded_by);
+  return rows.filter((r) => !r.superseded_by || isLiveRow(r));
 }
 
 // isActiveRow is the Active filter's membership (R5, AC6): live work only —

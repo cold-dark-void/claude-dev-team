@@ -682,7 +682,7 @@ else
       'CHIEF_DS_BASELINE is unset and the merge base is empty'
     has AC9 "the baseline tree is unpacked outside the repo" "$SHOTS_LIB" \
       'git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web'
-    # The set: 16 desktop frames (8 surfaces x 2 widths) and 6 phone frames.
+    # The set: 18 desktop frames (9 surfaces x 2 widths) and 7 phone frames.
     DESK=0; PHONE=0; MISSING=0; DIMBAD=0
     for F in "$RENDER_DIR"/after/*.png; do
       B=$(basename "$F"); B=${B%.png}; B=${B%-light}; B=${B%-dark}
@@ -697,13 +697,13 @@ else
         [ "$(ihdr "$RENDER_DIR/after/$B-$TH.png")" = "$WANT" ] || DIMBAD=$((DIMBAD + 1))
       done
     done
-    equals AC9 "the after-set is the 16 desktop frames" "32" "$DESK"
-    equals AC9 "the after-set is the 6 phone frames" "12" "$PHONE"
+    equals AC9 "the after-set is the 18 desktop frames" "36" "$DESK"
+    equals AC9 "the after-set is the 7 phone frames" "14" "$PHONE"
     equals AC9 "every frame ships a light and a dark pair" "0" "$MISSING"
     equals AC9 "every frame carries its declared size" "0" "$DIMBAD"
     if [ -d "$RENDER_DIR/before" ]; then
       N=$(( $(ls -1 "$RENDER_DIR"/before/*.png 2>/dev/null | wc -l) ))
-      equals AC9 "the before-set carries the same 44 frames" "44" "$N"
+      equals AC9 "the before-set carries the same 50 frames" "50" "$N"
     else
       row AC9 "the before-set" "$RENDER_DIR/before holds the baseline set" "absent" FAIL
     fi
@@ -734,7 +734,7 @@ else
       fi
     fi
     baseline_summary_row AC9 "every affected after frame differs from its baseline twin" "$NOCHANGE" "$WEB_DIFF" "$BASE"
-    row AC9 "the render set is complete" "44 PNGs, light+dark, after+before" \
+    row AC9 "the render set is complete" "50 PNGs, light+dark, after+before" \
       "$PAIRS pairs in $RENDER_DIR" PASS
     case "$RENDER_DIR" in
       "$ROOT"/*) row AC9 "the renders stay out of the repo" "a path outside the checkout" \

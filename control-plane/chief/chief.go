@@ -2295,10 +2295,11 @@ type RunStatus struct {
 	// runner every run on this node rides. Empty when the node has no
 	// selection.
 	RunnerType string `json:"runner_type,omitempty"`
-	// SupersededBy names the ticket's newest attempt (CDT-788 R1, AC1): the
-	// run id of the row that carries the ticket on every list, set on every
-	// older attempt. The newest attempt carries none, and the older attempts
-	// live on its detail under "Earlier attempts" (AC2).
+	// SupersededBy names the ticket's carrying attempt (CDT-788 R1, AC1, amended
+	// by CDT-956): the newest live-or-result attempt, falling back to the newest
+	// attempt when none qualifies. Every other attempt names that carrier; the
+	// carrier carries none, and the other attempts live on its detail under
+	// "Earlier attempts" (AC2).
 	SupersededBy string `json:"superseded_by,omitempty"`
 	// ResolvedBy names the completed attempt that resolved this halted
 	// attempt (CDT-788 R2, AC3): a later run_completed on the same ticket

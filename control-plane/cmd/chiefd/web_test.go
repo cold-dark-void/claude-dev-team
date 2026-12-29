@@ -317,11 +317,11 @@ var (
 	// The detail pane is the secondary pane: it ships closed and opens on
 	// select (SPEC-045 AC5).
 	detailPane = regexp.MustCompile(`<aside id="detail" class="detail"[^>]*hidden[^>]*>`)
-	// CDT-788 AC2 (R1): every list carries the ticket's newest attempt, the
-	// fold rides the served superseded_by flag, and the older attempts read on
-	// that newest attempt's detail. The CDT-753-C6 "Group by ticket" toggle
-	// retires with the grouping that is now unconditional.
-	oneRowPerTicket = regexp.MustCompile(`(?s)function ticketRows\(rows\) \{.*rows\.filter\(\(r\) => !r\.superseded_by\)`)
+	// CDT-788 AC2 (R1), amended by CDT-956 AC2: every list carries the ticket's
+	// carrier, while a live superseded row stays visible as a safety net. The
+	// CDT-753-C6 "Group by ticket" toggle retires with the grouping that is now
+	// unconditional.
+	oneRowPerTicket = regexp.MustCompile(`(?s)function ticketRows\(rows\) \{.*rows\.filter\(\(r\) => !r\.superseded_by \|\| isLiveRow\(r\)\)`)
 	// CDT-790 AC1: the board's row set is the ticket fold fed to the page's one
 	// sort, so the list's order is sortRuns' and nothing else's.
 	ticketFoldIn    = regexp.MustCompile(`(?s)function boardRows\(rows\) \{.*sortRuns\(ticketRows\(rows\)\)`)
@@ -377,6 +377,78 @@ func TestTheBoardListsOneRowPerTicketWithEarlierAttemptsOnTheDetail(t *testing.T
 	mustMatch(t, "style.css", css, regexp.MustCompile(`html \{ -webkit-text-size-adjust: 100%`))
 	if strings.Contains(css, "overflow-x: hidden") {
 		t.Error("style.css hides page overflow instead of preventing it")
+	}
+}
+
+// MUST/CDT-956 AC2: a running row carrying superseded_by remains in the folded
+// row set, the Running band, and every live count, even beside a result carrier.
+func TestCDT956LiveSupersededRowStaysInEveryLiveCount(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, oneRowPerTicket)
+	shared := webAsset(t, "halt-question.js")
+	mustMatch(t, "halt-question.js", shared, regexp.MustCompile(
+		`(?s)function isLiveRow\(r, archived\) \{.*r\.archived.*archived.*key === "running".*key === "claimed".*key === "suspended".*key === "halted".*!!r\.halt.*operator_halt`))
+	if strings.Contains(js, "function isLiveRow(") {
+		t.Error("app.js carries a second isLiveRow predicate: the page and staged fold must share halt-question.js (Copy-extract)")
+	}
+	for _, want := range []string{
+		"const live = ticketRows(rows).filter(isActiveRow).length;",
+		`return summaryGroupRows(rows, ["running", "suspended"]);`,
+		`const band = (key) => rows.filter((r) => runGroupKey(r) === key).length;`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js no longer routes the live count through the folded rows: missing %q", want)
+		}
+	}
+
+	running := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "CDT-956-r3", State: "running", Ticket: "CDT-956",
+		LastHeartbeatTS: "2026-11-29T12:00:00Z", SupersededBy: "CDT-956-r4",
+	}}
+	carrier := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "CDT-956-r4", State: "completed", Ticket: "CDT-956",
+		LastHeartbeatTS: "2026-11-29T12:01:00Z",
+	}}
+	rows := []chief.RunDetail{running, carrier}
+
+	// The Go lane has no JS runtime, so apply the shared ticketRows model and
+	// then use the shipped band and count tables.
+	folded := jsTicketRows(t, rows)
+	if !containsString(runIDsOf(folded), running.RunID) {
+		t.Fatalf("ticketRows dropped the running superseded row: %v", runIDsOf(folded))
+	}
+
+	rules := summaryRulesFor(t, js)
+	readings := sortReadings(t, js, readInbox(rules.inbox, folded))
+	bands := jsRunBands(t, js)
+	active, phoneRunning := 0, 0
+	runningBand := ""
+	liveKeys := jsActiveRowKeys(t, js)
+	for _, b := range readings {
+		band := bandKeyOf(bands, b)
+		if b.row.RunID == running.RunID {
+			runningBand = band
+		}
+		if band == "running" {
+			phoneRunning++
+		}
+		if !b.row.Archived && (b.needsYou || containsString(liveKeys, b.key)) {
+			active++
+		}
+	}
+	if runningBand != "running" {
+		t.Errorf("the running superseded row band = %q, want running", runningBand)
+	}
+	if active != 1 {
+		t.Errorf("the rail active count = %d, want 1 including the running row", active)
+	}
+	if phoneRunning != 1 {
+		t.Errorf("the phone Now running count = %d, want 1", phoneRunning)
+	}
+	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
+	today := readSummary(t, rules, folded, ref)
+	if got := runIDsOf(today.working); len(got) != 1 || got[0] != running.RunID {
+		t.Errorf("Today working rows = %v, want only %s", got, running.RunID)
 	}
 }
 
@@ -444,6 +516,7 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 		lane[name] = string(raw)
 	}
 	js, board := lane["fixture-view.js"], lane["chief/board.go"]
+	shared := webAsset(t, "halt-question.js")
 	// The R2 kind scope folds in boardcache.go since CDT-822: the cache fold
 	// and the full read share one set of last-wins rules.
 	goFold := board + lane["chief/boardcache.go"]
@@ -494,13 +567,57 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 		t.Error("run/machine.go moved the operator-halt reason literal: every fold that " +
 			"excludes it needs the new words (CDT-788 AC4)")
 	}
-	if !strings.Contains(board, "rs.Halt.Reason != run.ReasonOperatorHalt") {
-		t.Error("chief/board.go no longer excludes the operator's own halt from " +
-			"needs_operator: the staged literal mirrors a moved rule (CDT-788 AC4)")
+	if !strings.Contains(board, "func liveWorkUnchosenHalt(rs RunStatus) bool") ||
+		!strings.Contains(board, "rs.Halt.Reason != run.ReasonOperatorHalt") ||
+		strings.Count(board, "liveWorkUnchosenHalt(rs)") != 2 {
+		t.Error("chief/board.go no longer shares the unchosen-halt guard between carrier and needs_operator: " +
+			"the staged literal mirrors a moved rule (CDT-788 AC4)")
 	}
-	if !strings.Contains(js, `d.halt.reason !== "operator_halt"`) {
-		t.Error("the staged fold pages the operator for a halt they chose: the render " +
-			"lane shows an inbox chiefd keeps clear (CDT-788 AC4)")
+	if !strings.Contains(shared, `!!r.halt && r.halt.reason !== "operator_halt"`) {
+		t.Error("the shared JS live-row guard pages a halt without a report or for an operator-chosen halt: " +
+			"the render lane shows an inbox chiefd keeps clear (CDT-788 AC4)")
+	}
+
+	// R1 — the carrier is the newest live-or-result attempt, not simply the
+	// newest attempt. Both lanes retain the old order as the no-carrier fallback.
+	for _, want := range []string{
+		"liveWorkCarriesTicket(runs[i], now)",
+		"case journal.StatusClaimed, journal.StatusRunning, journal.StatusSuspended:",
+		"rs.status == journal.StatusCompleted || rs.shippedNow",
+		"func liveWorkArchived(rs RunStatus, now time.Time) bool",
+		"journalOlderThan(rs.newestTS, now, archiveAge)",
+		"rs.Archived = liveWorkArchived(*rs, now)",
+		"!liveWorkArchived(rs, now)",
+		"if carrier >= 0 {",
+	} {
+		if !strings.Contains(board, want) {
+			t.Errorf("chief/board.go no longer selects the amended R1 carrier: missing %q", want)
+		}
+	}
+	for _, want := range []string{
+		"function carrierRow(d)",
+		`d.state === "completed"`,
+		"return isLiveRow(d, archivedRow(d));",
+		"if (carrier !== null) newest = carrier;",
+		`if (d === newest) d.supersededBy = "";`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the staged fold no longer mirrors the amended R1 carrier: missing %q", want)
+		}
+	}
+	if !strings.Contains(js, "function newerAttempt(a, b)") ||
+		!strings.Contains(js, "if (a.attempt !== b.attempt) return a.attempt > b.attempt;") ||
+		!strings.Contains(js, "if (a.newestTS !== b.newestTS) return a.newestTS > b.newestTS;") ||
+		!strings.Contains(js, "return a.run_id > b.run_id;") ||
+		strings.Count(js, "newerAttempt(d,") != 2 {
+		t.Error("the staged fold no longer shares one attempt-order helper between newest and carrier selection")
+	}
+	for _, want := range []string{
+		`key === "running"`, `key === "claimed"`, `key === "suspended"`, `key === "halted"`,
+	} {
+		if !strings.Contains(shared, want) {
+			t.Errorf("the shared JS live-row guard no longer names %q: the staged carrier lost a live state", want)
+		}
 	}
 
 	// The served keys: chief.go names them, board.go computes them, and the
@@ -3015,6 +3132,31 @@ func jsActiveRowKeys(t *testing.T, js string) []string {
 		keys = append(keys, m[1])
 	}
 	return keys
+}
+
+// jsTicketRows applies the page's ticket fold to served rows. The Go lane has
+// no JS runtime, so both callers use this one model of the pinned predicate
+// (Copy-extract); a halted row needs its halt report, just as the shared JS
+// helper and chief's fold require one.
+func jsTicketRows(t *testing.T, rows []chief.RunDetail) []chief.RunDetail {
+	t.Helper()
+	isLiveRow := func(r chief.RunDetail) bool {
+		if r.Archived {
+			return false
+		}
+		key := jsStateKey(r.State)
+		if key == "running" || key == "claimed" || key == "suspended" {
+			return true
+		}
+		return key == "halted" && r.Halt != nil && r.Halt.Reason != "operator_halt"
+	}
+	folded := make([]chief.RunDetail, 0, len(rows))
+	for _, r := range rows {
+		if r.SupersededBy == "" || isLiveRow(r) {
+			folded = append(folded, r)
+		}
+	}
+	return folded
 }
 
 // bandKeyOf is the band one row rides: the first band whose shipped test claims
@@ -16951,13 +17093,9 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
 	today := readSummary(t, rules, rows, ref)
 
-	// The runs list's row set (R1's ticket fold, then the one sort).
-	folded := make([]chief.RunDetail, 0, len(rows))
-	for _, r := range rows {
-		if r.SupersededBy == "" {
-			folded = append(folded, r)
-		}
-	}
+	// The runs list's row set (R1's carrier fold and CDT-956's live-row safety
+	// net, then the one sort), through the same test model as the count proof.
+	folded := jsTicketRows(t, rows)
 	// The list's tab the views open on (AC5): the served needs reading plus the
 	// live keys app.js names in isActiveRow.
 	liveKeys := jsActiveRowKeys(t, js)

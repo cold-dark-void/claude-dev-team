@@ -559,7 +559,7 @@ func TestAFailedRunNeverNeedsTheOperatorAndResolvesNothing(t *testing.T) {
 	if failed.NeedsOperator {
 		t.Error("the failed row carries needs_operator: a failed run is terminal history")
 	}
-	if failed.SupersededBy != "" || failed.ResolvedBy != "" || failed.Archived {
+	if failed.SupersededBy != "fail-run-r2" || failed.ResolvedBy != "" || failed.Archived {
 		t.Errorf("the failed row carries fold flags: %+v", failed)
 	}
 	// The two halts the failure follows stay unresolved: R2's scope is
@@ -570,12 +570,18 @@ func TestAFailedRunNeverNeedsTheOperatorAndResolvesNothing(t *testing.T) {
 			t.Errorf("%s resolved_by = %q, want empty: a later run_failed does not resolve (Q1)",
 				id, rs.ResolvedBy)
 		}
-		if rs.SupersededBy != "fail-run-r3" {
-			t.Errorf("%s superseded_by = %q, want fail-run-r3", id, rs.SupersededBy)
-		}
-		if rs.NeedsOperator {
-			t.Errorf("%s needs_operator = true, want false: R1 gives the ticket to its newest attempt", id)
-		}
+	}
+	if got := byID["fail-run"].SupersededBy; got != "fail-run-r2" {
+		t.Errorf("fail-run superseded_by = %q, want fail-run-r2", got)
+	}
+	if got := byID["fail-run-r2"].SupersededBy; got != "" {
+		t.Errorf("fail-run-r2 superseded_by = %q, want the carrier to carry none", got)
+	}
+	if !byID["fail-run-r2"].NeedsOperator {
+		t.Error("fail-run-r2 needs_operator = false, want the live halt to page the operator")
+	}
+	if byID["fail-run"].NeedsOperator {
+		t.Error("fail-run needs_operator = true, want false: the carrier is fail-run-r2")
 	}
 }
 
@@ -603,14 +609,14 @@ func TestARunTheOperatorStoppedNeverNeedsTheOperator(t *testing.T) {
 			t.Errorf("%s archived = true at seed time", id)
 		}
 	}
-	if byID["stop-run-r2"].SupersededBy != "" {
-		t.Error("stop-run-r2 is the newest attempt and reads superseded")
+	if got := byID["stop-run-r2"].SupersededBy; got != "stop-run" {
+		t.Errorf("stop-run-r2 superseded_by = %q, want stop-run", got)
 	}
-	if byID["stop-run"].NeedsOperator {
-		t.Error("stop-run needs_operator = true, want false: an older attempt is superseded (R1)")
+	if !byID["stop-run"].NeedsOperator {
+		t.Error("stop-run needs_operator = false, want the live halt to page the operator")
 	}
-	if byID["stop-run"].SupersededBy != "stop-run-r2" {
-		t.Errorf("stop-run superseded_by = %q, want stop-run-r2", byID["stop-run"].SupersededBy)
+	if byID["stop-run"].SupersededBy != "" {
+		t.Errorf("stop-run superseded_by = %q, want the carrier to carry none", byID["stop-run"].SupersededBy)
 	}
 }
 

@@ -348,7 +348,30 @@
   // the same ground SHIPPED_TICKETS stands on.
   const SHIPPED_RELEASES = (fx.provenance && fx.provenance.shipped_releases) || {};
 
-  // The fold: group by ticket, name the newest attempt, resolve the halts a
+  function archivedRow(d) {
+    return d.state.indexOf("halted") === 0 && Number.isFinite(SERVE_MS)
+      && !Number.isNaN(Date.parse(d.newestTS))
+      && (SERVE_MS - Date.parse(d.newestTS)) > ARCHIVE_MS;
+  }
+
+  // CDT-956 AC1: the newest live-or-result row carries the ticket. Completed
+  // and shipped stops are results; every other live arm is the shared isLiveRow
+  // reader loaded from halt-question.js, with archivedRow supplied explicitly.
+  function carrierRow(d) {
+    const halted = d.state.indexOf("halted") === 0;
+    if (d.state === "completed"
+        || (halted && SHIPPED_TICKETS.has(d.ticket || d.run_id))) return true;
+    return isLiveRow(d, archivedRow(d));
+  }
+
+  // liveWorkNewer (chief/board.go): highest attempt, newest journal event, then run id.
+  function newerAttempt(a, b) {
+    if (a.attempt !== b.attempt) return a.attempt > b.attempt;
+    if (a.newestTS !== b.newestTS) return a.newestTS > b.newestTS;
+    return a.run_id > b.run_id;
+  }
+
+  // The fold: group by ticket, name the newest live-or-result carrier, resolve the halts a
   // later completion follows, archive the halted rows 7 days idle, and set
   // needs_operator on what is left.
   const groups = new Map();
@@ -359,17 +382,20 @@
   }
   for (const group of groups.values()) {
     let newest = group[0];
+    let carrier = null;
     for (const d of group) {
-      if (d.attempt > newest.attempt
-          || (d.attempt === newest.attempt && d.newestTS > newest.newestTS)
-          || (d.attempt === newest.attempt && d.newestTS === newest.newestTS
-              && d.run_id > newest.run_id)) {
+      if (newerAttempt(d, newest)) {
         newest = d;
       }
+      if (carrierRow(d) && (carrier === null || newerAttempt(d, carrier))) {
+        carrier = d;
+      }
     }
+    if (carrier !== null) newest = carrier;
     for (const d of group) {
       const halted = d.state.indexOf("halted") === 0;
-      if (d !== newest) d.supersededBy = newest.run_id;
+      if (d === newest) d.supersededBy = "";
+      else d.supersededBy = newest.run_id;
       if (halted && d.halt) {
         let resolver = null;
         for (const o of group) {
@@ -380,9 +406,7 @@
         }
         if (resolver) d.resolvedBy = resolver.run_id;
       }
-      d.archived = halted && Number.isFinite(SERVE_MS)
-        && !Number.isNaN(Date.parse(d.newestTS))
-        && (SERVE_MS - Date.parse(d.newestTS)) > ARCHIVE_MS;
+      d.archived = archivedRow(d);
       // The shipped stop (chief/board.go foldLiveWork, SPEC-044 CDT-812 AC3):
       // the halt the operator chose on a ticket that carries the ship card and
       // the master fold. The journal row stays run_halted with reason

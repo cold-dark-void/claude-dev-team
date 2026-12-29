@@ -26,3 +26,15 @@ function readHaltQuestion(detail) {
   if (!m) return null;
   return { bc: m[1], gate: m[2], rationale: m[3] };
 }
+
+// isLiveRow is CDT-956 AC2's shared page predicate, loaded before app.js and
+// the staged fixture-view.js. Served rows use r.archived; the staged fold passes
+// archivedRow(d) before it writes d.archived. A halted row needs a halt report,
+// matching chief's fold and carrierRow's missing-halt behavior.
+function isLiveRow(r, archived) {
+  if (!r || r.archived || archived) return false;
+  const state = String(r.state || "");
+  const key = state === "halted" || state.startsWith("halted:") ? "halted" : state;
+  if (key === "running" || key === "claimed" || key === "suspended") return true;
+  return key === "halted" && !!r.halt && r.halt.reason !== "operator_halt";
+}

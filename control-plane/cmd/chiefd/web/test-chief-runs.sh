@@ -265,8 +265,8 @@ for s in completed failed stopped halted; do
     row AC4 "Done closes on the terminal state $s" "$s" "absent" FAIL
   fi
 done
-has AC4 "one row per ticket: the superseded attempt is folded" "$APP" \
-  'rows.filter((r) => !r.superseded_by)'
+has AC4 "one row per ticket: superseded history folds, live rows stay" "$APP" \
+  'rows.filter((r) => !r.superseded_by || isLiveRow(r))'
 has AC4 "the fold feeds the one sort" "$APP" 'return sortRuns(ticketRows(rows));'
 for CELL in 'el("span", "board-id mono", runKey(r))' 'el("span", "board-title", boardTitle(r))' \
             'el("span", "board-state", runsMeta(r))' 'el("span", "board-age", fmtAgeShort(r.last_heartbeat_ts))'; do
