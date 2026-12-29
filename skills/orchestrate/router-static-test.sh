@@ -27,6 +27,7 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 parse_ac_args "$@"
 
 PASS=0; FAIL=0; CUR_AC=""
+T38_SKIPPED=0
 
 # Most checks here are the internal T0–T34 taxonomy and evidence no classifier
 # AC, so CUR_AC is cleared and the helper's ok is a silent PASS++. Under
@@ -472,16 +473,8 @@ t17_fail=""
 if [ ! -f "$TASK_GRAPH" ]; then
   t17_fail="missing task-graph.md"
 else
-  extract_fence() {
-    # $1 = heading regex, $2 = file
-    awk -v pat="$1" '
-      $0 ~ pat { found=1 }
-      found && /^```/ { c++; if (c==1) { inblock=1; next }; if (c==2) { exit } }
-      inblock { print }
-    ' "$2"
-  }
-  WRITE_FENCE=$(extract_fence '^## Cycle pre-gate . write fence' "$TASK_GRAPH")
-  CHECK_FENCE=$(extract_fence '^## Cycle pre-gate . check fence' "$TASK_GRAPH")
+  WRITE_FENCE=$(fence_nth "$TASK_GRAPH" 'Cycle pre-gate — write fence' 1) || WRITE_FENCE=""
+  CHECK_FENCE=$(fence_nth "$TASK_GRAPH" 'Cycle pre-gate — check fence' 1) || CHECK_FENCE=""
   if [ -z "$WRITE_FENCE" ] || [ -z "$CHECK_FENCE" ]; then
     t17_fail="could not extract both fences by heading"
   else
@@ -1206,15 +1199,56 @@ fi
 if [ -z "$t37_fail" ]; then t_ok
 else t_bad "T37:$t37_fail"; fi
 
-# ---- Harness self-check: the suite defines 40 checks (T0-T37). Check numbers
-# follow the block label, not the run order (T34 sits next to T14). A total
-# below 40 means a check was skipped silently (stale copy of this file, an
-# early return, or an environment-dependent short-circuit) — turn that into
-# an explicit failure instead of a quietly-smaller PASS count. Under --ac the
-# run is a labeled subset, so 40 does not apply.
+# ---- T38: CDT-821 AC4 — T17 extraction is locale-invariant ----
 if [ -z "${AC_FILTER:-}" ]; then
-  EXPECTED_CHECKS=40
-  RUN_TOTAL=$((PASS + FAIL))
+  t38_extract() {
+    local locale=$1
+    LC_ALL="$locale" bash -c '
+      . "$1"
+      w=$(fence_nth "$2" "Cycle pre-gate — write fence" 1) || exit 1
+      c=$(fence_nth "$2" "Cycle pre-gate — check fence" 1) || exit 1
+      [ -n "$w" ] && [ -n "$c" ]
+    ' bash "$ROOT/tests/lib/fence.sh" "$TASK_GRAPH"
+  }
+  t38_fail=""
+  t38_c_out=$(t38_extract C 2>&1); t38_c_rc=$?
+  if [ "$t38_c_rc" -ne 0 ]; then
+    t38_fail="C rc=$t38_c_rc out=[$t38_c_out]"
+  fi
+  t38_utf8=""
+  for t38_candidate in C.utf8 C.UTF-8 en_US.UTF-8 en_US.utf8; do
+    if locale -a 2>/dev/null | grep -qixF "$t38_candidate"; then
+      t38_utf8=$t38_candidate
+      break
+    fi
+  done
+  if [ -z "$t38_utf8" ]; then
+    if [ -n "$t38_fail" ]; then
+      t_bad "T38:$t38_fail"
+    else
+      T38_SKIPPED=1
+      skip_ac "T38 dual-locale extraction (no UTF-8 locale)"
+    fi
+  else
+    t38_u_out=$(t38_extract "$t38_utf8" 2>&1); t38_u_rc=$?
+    if [ "$t38_u_rc" -ne 0 ]; then
+      t38_fail="$t38_fail UTF-8($t38_utf8) rc=$t38_u_rc out=[$t38_u_out]"
+    fi
+    if [ -z "$t38_fail" ]; then t_ok
+    else t_bad "T38:$t38_fail"; fi
+  fi
+fi
+
+# ---- Harness self-check: the suite defines 41 checks (T0-T38). Check numbers
+# follow the block label, not the run order (T34 sits next to T14). A total
+# below 41 means a check was skipped silently (stale copy of this file, an
+# early return, or an environment-dependent short-circuit) — turn that into
+# an explicit failure instead of a quietly-smaller PASS count. The explicit
+# no-UTF-8-locale skip counts as a run, not a pass. Under --ac the run is a
+# labeled subset, so 41 does not apply.
+if [ -z "${AC_FILTER:-}" ]; then
+  EXPECTED_CHECKS=41
+  RUN_TOTAL=$((PASS + FAIL + T38_SKIPPED))
   if [ "$RUN_TOTAL" -ne "$EXPECTED_CHECKS" ]; then
     t_bad "harness ran $RUN_TOTAL checks, expected $EXPECTED_CHECKS (a check did not run)"
   fi
