@@ -618,24 +618,7 @@ type outputLineFrame struct {
 // stampGrokOutputFrames clocks line data after the raw reader has produced its
 // byte-offset frames. The cursor still indexes the untouched transcript.
 func stampGrokOutputFrames(frames []outputEvent, path string) {
-	updates, err := readGrokOutputUpdates(path)
-	if err != nil {
-		return
-	}
-	for i := range frames {
-		if frames[i].name != "" {
-			continue
-		}
-		var frame outputLineFrame
-		if jsonUnmarshal(frames[i].data, &frame) != nil {
-			continue
-		}
-		stamped := stampGrokOutputLine(frame.Line, updates)
-		if stamped == frame.Line {
-			continue
-		}
-		frames[i].data, _ = json.Marshal(outputLineFrame{Line: stamped})
-	}
+	stampGrokOutputFramesIncremental(frames, path)
 }
 
 // outputSessionFrame is the session boundary's data document (SPEC-047 M4).

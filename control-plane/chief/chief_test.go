@@ -24,18 +24,18 @@ import (
 
 // newEngine opens one journal file in a private directory and points the
 // run state at it — the C6 test seam.
-func newEngine(t *testing.T) *journal.Engine {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("DEVTEAM_MROOT", dir)
-	t.Setenv("DEVTEAM_RUN_DB", filepath.Join(dir, "run.db"))
-	t.Setenv("DEVTEAM_STALL_LIMIT", "1")
-	t.Setenv("DEVTEAM_RUNNER", "native")
+func newEngine(tb testing.TB) *journal.Engine {
+	tb.Helper()
+	dir := tb.TempDir()
+	tb.Setenv("DEVTEAM_MROOT", dir)
+	tb.Setenv("DEVTEAM_RUN_DB", filepath.Join(dir, "run.db"))
+	tb.Setenv("DEVTEAM_STALL_LIMIT", "1")
+	tb.Setenv("DEVTEAM_RUNNER", "native")
 	eng, err := journal.OpenPath(context.Background(), os.Getenv("DEVTEAM_RUN_DB"))
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() { _ = eng.Close() })
+	tb.Cleanup(func() { _ = eng.Close() })
 	return eng
 }
 
@@ -184,9 +184,9 @@ func (f *fakeAgent) steered() []string {
 }
 
 // newTestChief builds a chief over the fakes.
-func newTestChief(t *testing.T, eng *journal.Engine, seam *fakeAgent,
+func newTestChief(tb testing.TB, eng *journal.Engine, seam *fakeAgent,
 	tickets *fakeTickets, models *fakeModels, phone *fakePhone) *Chief {
-	t.Helper()
+	tb.Helper()
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: seam},
 		WithTickets(tickets), WithModelMap(models), WithPhone(phone))
 	c.StartWait = 5 * time.Second

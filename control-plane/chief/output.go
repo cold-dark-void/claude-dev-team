@@ -23,6 +23,10 @@ const (
 	DefaultOutputLines = 200
 	MaxOutputLines     = 1000
 	OutputByteCap      = 64 << 10
+
+	// Shared p95 budgets for the CDT-961 incident-shape gate and its e2e reuse.
+	RunsP95Budget   = 100 * time.Millisecond
+	ChecksP95Budget = 50 * time.Millisecond
 )
 
 // The bounds of the helper-agent read (SPEC-045 ### CDT-836 AC1): the row
@@ -88,24 +92,10 @@ type grokOutputRecord struct {
 	Timestamp json.RawMessage `json:"timestamp"`
 }
 
-// readGrokOutputUpdates reads the update stream beside a Grok transcript. The
-// file is the host's record, not a clock synthesized by chiefd.
+// readGrokOutputUpdates returns the incremental index's correlation slice.
+// The host update file remains the timestamp source; no whole-file read occurs.
 func readGrokOutputUpdates(transcriptPath string) ([]grokOutputUpdate, error) {
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(transcriptPath), sessionUpdatesFile))
-	if err != nil {
-		return nil, err
-	}
-	var updates []grokOutputUpdate
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		var update grokOutputUpdate
-		if jsonUnmarshal([]byte(line), &update) == nil {
-			updates = append(updates, update)
-		}
-	}
-	return updates, nil
+	return readGrokOutputUpdatesIncremental(transcriptPath)
 }
 
 // grokOutputTimestamp applies make-snapshot.py's correlation: tool-call id
@@ -149,11 +139,17 @@ func grokOutputTimestamp(record grokOutputRecord, updates []grokOutputUpdate) st
 }
 
 func stampGrokOutputLine(line string, updates []grokOutputUpdate) string {
+	return stampGrokOutputLineWith(line, func(record grokOutputRecord) string {
+		return grokOutputTimestamp(record, updates)
+	})
+}
+
+func stampGrokOutputLineWith(line string, timestamp func(grokOutputRecord) string) string {
 	var record grokOutputRecord
 	if jsonUnmarshal([]byte(line), &record) != nil || record.Timestamp != nil {
 		return line
 	}
-	stamp := grokOutputTimestamp(record, updates)
+	stamp := timestamp(record)
 	if stamp == "" {
 		return line
 	}
@@ -165,14 +161,7 @@ func stampGrokOutputLine(line string, updates []grokOutputUpdate) string {
 }
 
 func stampGrokOutputLines(transcriptPath string, lines []string) []string {
-	updates, err := readGrokOutputUpdates(transcriptPath)
-	if err != nil {
-		return lines
-	}
-	for i, line := range lines {
-		lines[i] = stampGrokOutputLine(line, updates)
-	}
-	return lines
+	return stampGrokOutputLinesIncremental(transcriptPath, lines)
 }
 
 type transcriptRoots struct {
@@ -190,21 +179,11 @@ var outputRoots = transcriptRoots{home: os.UserHomeDir, cwd: os.Getwd}
 // never exceeds OutputByteCap bytes. An unknown run is the typed error; an
 // absent transcript is the empty result.
 func (c *Chief) RunOutput(ctx context.Context, runID string, lines int) (OutputTail, error) {
-	events, err := c.eng.Events(ctx, runID)
+	e, err := c.servedEntry(ctx, runID)
 	if err != nil {
 		return OutputTail{}, err
 	}
-	if len(events) == 0 {
-		return OutputTail{}, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
-	}
-	host, _, _ := detailFold(events)
-	// The session-id fold is takeover.go's — the newest agent.session row,
-	// its outcome payload first and its intent payload after. One extra
-	// journal read on a loopback poll is cheaper than a second copy of it.
-	sessionID, err := c.takeoverSessionID(ctx, runID)
-	if err != nil {
-		return OutputTail{}, err
-	}
+	host, sessionID := e.detail.host, e.detail.sessionID
 
 	bound := boundOutputLines(lines)
 	if host == "" {

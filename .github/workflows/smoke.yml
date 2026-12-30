@@ -282,7 +282,7 @@ jobs:
           docker pull "$IMAGE"
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src/control-plane \
             -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
-            -e GOFLAGS=-buildvcs=false -e DEVTEAM_RUNNER="$DEVTEAM_RUNNER" \
+            -e GOFLAGS=-buildvcs=false -e DEVTEAM_RUNNER="$DEVTEAM_RUNNER" -e CI \
             "$IMAGE" sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'
 
   # CDT-763-C12 (ruling R4): the conformance lane runs in CI. The lane builds

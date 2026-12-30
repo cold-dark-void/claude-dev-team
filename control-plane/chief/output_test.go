@@ -632,41 +632,41 @@ func seedHostedRun(t *testing.T, eng *journal.Engine, runID, ticket, command,
 
 // appendSeededEffect records one closed effect pair — the intent row and the
 // outcome row that closes it.
-func appendSeededEffect(t *testing.T, eng *journal.Engine, runID, effect string,
+func appendSeededEffect(tb testing.TB, eng *journal.Engine, runID, effect string,
 	payload map[string]any, key string) {
-	t.Helper()
+	tb.Helper()
 	ctx := context.Background()
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	intent, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
 		Effect: effect, Intent: raw})
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	intent.IdempotencyKey = key
 	seq, _, err := eng.AppendChecked(ctx, intent)
 	if err != nil {
-		t.Fatalf("append %s %s intent: %v", runID, effect, err)
+		tb.Fatalf("append %s %s intent: %v", runID, effect, err)
 	}
 	out, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
 		Effect: effect, Intent: raw, Outcome: raw, IntentSeq: seq})
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if _, _, err := eng.AppendChecked(ctx, out); err != nil {
-		t.Fatalf("append %s %s outcome: %v", runID, effect, err)
+		tb.Fatalf("append %s %s outcome: %v", runID, effect, err)
 	}
 }
 
 // useTranscriptRoots points the transcript seams at one fixture home and cwd.
 // The fixture paths are spelled out by the tests, so the encodings are pinned
 // against the layouts the probe records name, not against the reader's own.
-func useTranscriptRoots(t *testing.T, home, cwd string) {
-	t.Helper()
+func useTranscriptRoots(tb testing.TB, home, cwd string) {
+	tb.Helper()
 	saved := outputRoots
-	t.Cleanup(func() { outputRoots = saved })
+	tb.Cleanup(func() { outputRoots = saved })
 	outputRoots = transcriptRoots{
 		home: func() (string, error) { return home, nil },
 		cwd:  func() (string, error) { return cwd, nil },
