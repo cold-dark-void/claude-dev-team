@@ -351,6 +351,11 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		// dead halts lease_lost here, so takeover never silently re-spawns it.
 		_, _ = c.ScanRunners(ctx)
 		_, _ = c.TakeoverScan(ctx)
+		// SPEC-073 CDT-958: run correction restarts after takeover and before the
+		// provenance and recovery passes so their findings see the restarted run.
+		// A failed pass is isolated to this tick; the next tick retries without
+		// stopping Watch.
+		_ = c.ScanCorrectionRestarts(ctx)
 		// The provenance pass runs beside the pages (SPEC-044 ### CDT-854 AC3):
 		// an operator card the journal cannot link is quarantined and named on
 		// the run, and a pass that fails on one ledger is a smaller pass, never

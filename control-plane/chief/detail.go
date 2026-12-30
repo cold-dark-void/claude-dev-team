@@ -334,11 +334,11 @@ const attemptSuffix = "-r"
 
 // attemptFromTail reads the attempt number one attempt suffix's tail names:
 // the canonical digits the run-id allocator writes (`%s-r%d`). 0 is a tail
-// that names no attempt above the first. The attempt ladder (chief.attemptOf)
-// and the detail view read the grammar through here — one copy of the rule.
+// that names no attempt. The attempt ladder (chief.attemptOf) and the detail
+// view read the grammar through here — one copy of the rule.
 func attemptFromTail(tail string) int {
 	n, err := strconv.Atoi(tail)
-	if err != nil || n < 2 || strconv.Itoa(n) != tail {
+	if err != nil || n < 1 || strconv.Itoa(n) != tail {
 		return 0
 	}
 	return n

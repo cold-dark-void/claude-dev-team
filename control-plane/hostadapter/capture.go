@@ -1118,39 +1118,86 @@ func (c *Capture) noteWitness(requestID int) {
 // an empty tag; a frame whose text is nothing but the tag answers empty text,
 // and empty text witnesses nothing.
 func steerFrameSignature(frame string) (tag, text string) {
-	msg := steerFrameMessage(frame)
-	tag = correctionTagMarker(msg)
-	if tag != "" {
-		msg = msg[:strings.Index(msg, tag)]
-	}
-	return tag, strings.TrimSpace(msg)
+	tag, text, _ = DecodeSteerFrame(frame)
+	return tag, strings.TrimSpace(text)
 }
 
-// steerFrameMessage is the message text one written frame carries: the text the
-// host streams back. An ACP frame carries it in `params.prompt` (the prompt
-// content blocks) or `params.message`; a frame that decodes as neither — a plain
-// text correction on a transport with no framing — is its own message.
-func steerFrameMessage(frame string) string {
+// DecodeSteerFrame decodes the message carried by a host steer frame. It
+// returns the correction tag separately and removes that tag from the text so
+// callers compare the operator's message rather than its transport trailer.
+// The text is still returned for an unrelated JSON object with ok=false: the
+// capture's signature fold uses that fallback, while correction readers reject
+// it through ok.
+func DecodeSteerFrame(frame string) (tag, text string, ok bool) {
+	text, ok = steerFrameText(frame)
+	tag = correctionTagMarker(text)
+	if tag != "" {
+		text = strings.TrimSpace(text[:strings.Index(text, tag)])
+	}
+	return tag, text, ok
+}
+
+// steerFrameText is the single wire-layout decoder for ACP prompts, omp steer
+// commands, Claude stream-json user messages, JSON strings, and plain text.
+func steerFrameText(frame string) (string, bool) {
 	trimmed := strings.TrimSpace(frame)
-	if trimmed == "" || trimmed[0] != '{' {
-		return trimmed
+	if trimmed == "" {
+		return "", false
+	}
+	if trimmed[0] != '{' {
+		var text string
+		if json.Unmarshal([]byte(trimmed), &text) == nil {
+			return text, true
+		}
+		if trimmed[0] != '[' {
+			return trimmed, true
+		}
+		return trimmed, false
 	}
 	var f struct {
-		Params struct {
-			Message string          `json:"message"`
+		Method  string          `json:"method"`
+		Type    string          `json:"type"`
+		Message json.RawMessage `json:"message"`
+		Params  struct {
+			Message json.RawMessage `json:"message"`
 			Prompt  json.RawMessage `json:"prompt"`
 		} `json:"params"`
 	}
 	if json.Unmarshal([]byte(trimmed), &f) != nil {
-		return trimmed
+		return trimmed, false
 	}
-	if text := acpwire.ContentText(f.Params.Prompt); text != "" {
-		return text
+	if len(f.Params.Prompt) > 0 {
+		var text string
+		if json.Unmarshal(f.Params.Prompt, &text) == nil {
+			return text, true
+		}
+		return acpwire.ContentText(f.Params.Prompt), true
 	}
-	if f.Params.Message != "" {
-		return f.Params.Message
+	if len(f.Params.Message) > 0 {
+		var text string
+		if json.Unmarshal(f.Params.Message, &text) == nil {
+			return text, true
+		}
 	}
-	return trimmed
+	if f.Method == "session/prompt" {
+		return "", false
+	}
+	if f.Type == "steer" {
+		var text string
+		if json.Unmarshal(f.Message, &text) == nil {
+			return text, true
+		}
+		return "", true
+	}
+	if f.Type == "user" {
+		var message struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(f.Message, &message) == nil && len(message.Content) > 0 {
+			return acpwire.ContentText(message.Content), true
+		}
+	}
+	return trimmed, false
 }
 
 // steerEchoWitnesses reports whether one pair's accumulated echo witnesses the

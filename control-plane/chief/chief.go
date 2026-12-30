@@ -415,6 +415,9 @@ type Chief struct {
 	// page the same halt twice.
 	notifyMu sync.Mutex
 
+	// correctionRestartMu serializes correction-repair ticks for one chiefd.
+	correctionRestartMu sync.Mutex
+
 	// pageMu guards pageHook — the page record's read-byte seam (SPEC-062
 	// ### CDT-897 AC1). It is a separate lock because the reader counts bytes
 	// while it holds no other.

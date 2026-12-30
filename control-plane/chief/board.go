@@ -243,6 +243,30 @@ func quietReading(st *journal.State, now time.Time) bool {
 		st.SinceProgress(now) > time.Duration(st.ProgressLimitS)*time.Second
 }
 
+// liveWorkFamilyWinner selects the board's carrier, or the newest attempt when
+// no carrier exists. Both the served fold and the recovery-ladder skip use this
+// one ordering so they cannot name different superseders.
+func liveWorkFamilyWinner(runs []RunStatus, now time.Time) int {
+	if len(runs) == 0 {
+		return -1
+	}
+	newest := 0
+	carrier := -1
+	for i := range runs {
+		if liveWorkNewer(runs[i], runs[newest]) {
+			newest = i
+		}
+		if liveWorkCarriesTicket(runs[i], now) &&
+			(carrier < 0 || liveWorkNewer(runs[i], runs[carrier])) {
+			carrier = i
+		}
+	}
+	if carrier >= 0 {
+		return carrier
+	}
+	return newest
+}
+
 // foldLiveWork derives the served fields for every row (AC1). Rows
 // group by ticket; the newest live-or-result attempt of a group is the row that
 // carries the ticket (R1, amended by CDT-956), a later run_completed resolves
@@ -260,20 +284,11 @@ func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 		groups[key] = append(groups[key], i)
 	}
 	for _, idx := range groups {
-		newest := idx[0]
-		carrier := -1
-		for _, i := range idx {
-			if liveWorkNewer(runs[i], runs[newest]) {
-				newest = i
-			}
-			if liveWorkCarriesTicket(runs[i], now) &&
-				(carrier < 0 || liveWorkNewer(runs[i], runs[carrier])) {
-				carrier = i
-			}
+		family := make([]RunStatus, len(idx))
+		for j, i := range idx {
+			family[j] = runs[i]
 		}
-		if carrier >= 0 {
-			newest = carrier
-		}
+		newest := idx[liveWorkFamilyWinner(family, now)]
 		for _, i := range idx {
 			rs := &runs[i]
 			if i == newest {
@@ -299,11 +314,10 @@ func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 	}
 }
 
-// liveWorkCarriesTicket reports whether an attempt can carry its ticket under
-// the amended R1: a live attempt, an unarchived halt the operator did not
-// choose, or an attempt that ended with a result. The existing newest-attempt
-// order remains the fallback when no attempt qualifies.
-func liveWorkCarriesTicket(rs RunStatus, now time.Time) bool {
+// carrierAttempt is the CDT-956 carrier rule, shared by the board fold and the
+// recovery-ladder skip. A stopped operator stop, failure, or archived halt does
+// not carry a ticket over a live or result-bearing attempt.
+func carrierAttempt(rs RunStatus, now time.Time) bool {
 	if rs.status == journal.StatusCompleted || rs.shippedNow {
 		return true
 	}
@@ -315,6 +329,14 @@ func liveWorkCarriesTicket(rs RunStatus, now time.Time) bool {
 	default:
 		return false
 	}
+}
+
+// liveWorkCarriesTicket reports whether an attempt can carry its ticket under
+// the amended R1: a live attempt, an unarchived halt the operator did not
+// choose, or an attempt that ended with a result. The existing newest-attempt
+// order remains the fallback when no attempt qualifies.
+func liveWorkCarriesTicket(rs RunStatus, now time.Time) bool {
+	return carrierAttempt(rs, now)
 }
 
 // liveWorkArchived reports whether a halted attempt is beyond the archive bound.

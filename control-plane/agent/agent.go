@@ -3868,7 +3868,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 				if !steerRequestShared(sd, w.requestID, e.Seq) {
 					a.disarmSteerAnswer(runID, w.requestID)
 				}
-				reason := fmt.Sprintf("no host answer within %s: the steer frame's request id %d was never answered",
+				reason := fmt.Sprintf(SteerAnswerBoundPrefix+"%s: the steer frame's request id %d was never answered",
 					wait, w.requestID)
 				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, reason); err != nil {
 					return false, err
@@ -3985,6 +3985,11 @@ func (a *Agent) steerQueueWait() time.Duration {
 // outcome text only — the vocabulary of halt reasons and event kinds is
 // unchanged.
 const SteerQueueBoundPrefix = "no delivery within "
+
+// SteerAnswerBoundPrefix opens the closed reading of a written correction the
+// host never answered: the literal the answer-bound close journals
+// (SPEC-057 CDT-855-C1 AC5).
+const SteerAnswerBoundPrefix = "no host answer within "
 
 // steerQueueBoundReason names the queue-bound close: the bound and the fact
 // that the frame never reached the session.

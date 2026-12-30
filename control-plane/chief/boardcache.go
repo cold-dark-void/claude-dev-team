@@ -293,9 +293,7 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	// The shipped reading (SPEC-044 ### CDT-812 AC3) rides the serve-time
 	// fold as before: the ship card and the master commit are read now, so a
 	// release that lands between two polls reads Shipped on the next one.
-	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
-		c.shipCardForTicket(ctx, st.Ticket, c.seedCardLinks(ctx, st)) &&
-		c.masterCommitForTicket(st.Ticket)
+	rs.shippedNow = c.shippedAttemptReading(ctx, st)
 	// The version the release commit names, and the day it landed, ride the same
 	// cached master log (SPEC-056 ### CDT-872 AC2): the Today digest's ship row
 	// prints both, and an unshipped row never asks for them.
@@ -311,6 +309,14 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	rs.Host, rs.Title = string(e.detail.host), e.detail.title
 	c.finishStatus(ctx, &rs, st, slot, slotHost, fill, acked)
 	return rs
+}
+
+// shippedAttemptReading is the serve-time ship signal shared by the board and
+// the recovery-ladder carrier fold. The journal row remains an operator halt.
+func (c *Chief) shippedAttemptReading(ctx context.Context, st *journal.State) bool {
+	return st != nil && st.Status == journal.StatusHalted && st.Ticket != "" &&
+		c.shipCardForTicket(ctx, st.Ticket, c.seedCardLinks(ctx, st)) &&
+		c.masterCommitForTicket(st.Ticket)
 }
 
 // finishStatus fills the serve-time tail every status row shares: the title

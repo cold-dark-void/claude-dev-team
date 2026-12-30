@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
@@ -41,41 +42,96 @@ func (c *Chief) attemptStatesFrom(ctx context.Context, ids []string) (map[string
 	return states, nil
 }
 
-func higherAttempt(states map[string]*journal.State, st *journal.State) string {
-	if st == nil || st.Ticket == "" {
-		return ""
+// attemptRunStatus adapts a replayed attempt to the board's live-work view.
+// The optional shipped reading is the serve-time signal, not a journal field.
+func attemptRunStatus(st *journal.State, shipped ...bool) RunStatus {
+	if st == nil {
+		return RunStatus{}
 	}
-	attempt, ok := attemptOf(st.Ticket, st.RunID)
-	if !ok {
-		return ""
+	rs := RunStatus{RunID: st.RunID, Ticket: st.Ticket, status: st.Status, newestTS: st.LastTS}
+	if len(shipped) > 0 {
+		rs.shippedNow = shipped[0]
 	}
-	best, bestAttempt := "", attempt
-	for id, candidate := range states {
-		if candidate == nil || id == st.RunID || candidate.Ticket != st.Ticket {
-			continue
-		}
-		n, ok := attemptOf(st.Ticket, id)
-		if !ok || n <= attempt {
-			continue
-		}
-		if best == "" || n > bestAttempt || (n == bestAttempt && id < best) {
-			best, bestAttempt = id, n
-		}
+	if st.Halt != nil {
+		rs.Halt = &HaltReport{Reason: st.Halt.Reason}
 	}
-	return best
+	return rs
 }
 
-// supersededBy reports both terminal supersession and a strictly newer
-// attempt. The returned id is the newest higher attempt when one exists.
-func supersededBy(states map[string]*journal.State, st *journal.State) (string, bool) {
-	if st == nil {
+func attemptCarrier(st *journal.State, now time.Time, shipped ...bool) bool {
+	return carrierAttempt(attemptRunStatus(st, shipped...), now)
+}
+
+func attemptRunStatuses(states map[string]*journal.State, ticket string, shipped map[string]bool) []RunStatus {
+	out := make([]RunStatus, 0, len(states))
+	for id, st := range states {
+		if st == nil || st.Ticket != ticket {
+			continue
+		}
+		if _, ok := attemptOf(ticket, id); !ok {
+			continue
+		}
+		out = append(out, attemptRunStatus(st, shipped[id]))
+	}
+	return out
+}
+
+// attemptShipReadings supplies the same serve-time shipped signal the board
+// cache uses, so a shipped operator halt is a carrier in the ladder as well.
+// Only source's ticket is read; unrelated halted runs cannot affect this skip.
+func (c *Chief) attemptShipReadings(ctx context.Context, states map[string]*journal.State, source *journal.State) map[string]bool {
+	shipped := map[string]bool{}
+	for id, st := range states {
+		if source == nil || st == nil || st.Status != journal.StatusHalted || st.Ticket != source.Ticket {
+			continue
+		}
+		if c.shippedAttemptReading(ctx, st) {
+			shipped[id] = true
+		}
+	}
+	return shipped
+}
+
+// supersededByAt applies the board's family winner to a replayed attempt. The
+// source wins when it outranks the family winner; terminal history still asks
+// for a skip, while a live source does not.
+func supersededByAt(states map[string]*journal.State, st *journal.State, now time.Time,
+	shipped ...map[string]bool) (string, bool) {
+	if st == nil || st.Ticket == "" {
 		return "", false
 	}
-	newer := higherAttempt(states, st)
-	if st.IsTerminal() || newer != "" {
-		return newer, true
+	var readings map[string]bool
+	if len(shipped) > 0 {
+		readings = shipped[0]
 	}
-	return "", false
+	if _, ok := attemptOf(st.Ticket, st.RunID); !ok {
+		if attemptCarrier(st, now, readings[st.RunID]) {
+			return "", false
+		}
+		return "", st.IsTerminal()
+	}
+	runs := attemptRunStatuses(states, st.Ticket, readings)
+	found := false
+	for _, rs := range runs {
+		if rs.RunID == st.RunID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		runs = append(runs, attemptRunStatus(st, readings[st.RunID]))
+	}
+	winner := liveWorkFamilyWinner(runs, now)
+	if winner < 0 {
+		return "", false
+	}
+	if runs[winner].RunID == st.RunID {
+		if attemptCarrier(st, now, readings[st.RunID]) {
+			return "", false
+		}
+		return "", st.IsTerminal()
+	}
+	return runs[winner].RunID, true
 }
 
 // sessionBearing reports whether an agent.session row carries a non-empty id.
@@ -239,9 +295,13 @@ func (c *Chief) liveAttemptSibling(ctx context.Context, st *journal.State) (stri
 
 func (c *Chief) skipSupersededOrLive(ctx context.Context, states map[string]*journal.State,
 	st *journal.State, ladder, episode string) (bool, error) {
-	newer, superseded := supersededBy(states, st)
-	if newer == "" {
-		newer = liveSibling(states, st)
+	newer, superseded := supersededByAt(states, st, c.now(), c.attemptShipReadings(ctx, states, st))
+	if newer == "" && st != nil {
+		// Valid attempt families already have the board winner above. Keep the
+		// live-sibling guard only for legacy IDs outside that grammar.
+		if _, ok := attemptOf(st.Ticket, st.RunID); !ok {
+			newer = liveSibling(states, st)
+		}
 	}
 	if !superseded && newer == "" {
 		return false, nil
