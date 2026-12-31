@@ -33,6 +33,9 @@ func cdt958RestartScript(deliver bool) string {
 		`read p; printf '%s\n' "$p" >> "$CDT860_FRAMES"; ` +
 		`if [ "$n" = 1 ]; then ` + acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt874IdleTurnEnd + `'; fi; ` +
+		`if [ "$n" = 2 ]; then ` + acpTurnBeginAnswer +
+		`id=$(printf '%s' "$p" | sed 's/.*"id":\([0-9]*\).*/\1/'); ` +
+		`printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"; fi; ` +
 		`printf 'ready %s\n' "$n" >> "$CDT860_PHASE"; ` +
 		`if [ "$n" = 1 ]; then sleep 20; else ` +
 		`while IFS= read -r s; do printf '%s\n' "$s" >> "$CDT860_FRAMES"; ` +
@@ -57,6 +60,7 @@ func cdt958NewRestartHarness(t *testing.T, runID string, deliver bool) *cdt958Re
 	cdt860MidTurnTree(t, time.Now().UTC())
 	hostCLI := cdt860S118HostCLI(t, cdt958RestartScript(deliver))
 	c, seam := cdt860S118Chief(t, eng, runID, hostCLI, time.Second)
+	c.CorrectionDeliveryWait = 5 * time.Second
 	seam.A.SteerQueueWait = 250 * time.Millisecond
 	seam.A.SteerAnswerWait = 250 * time.Millisecond
 	srv := httptest.NewServer(c.Handler())

@@ -536,6 +536,18 @@ else
     "close=${CLOSEN:-none} clear=${CLEARN:-none} arms=${#ESCCLOSE}/${#ESCCLEAR}" FAIL
 fi
 
+# CDT-963 AC6 — the restart halt names the served correction and keeps Resume.
+in_body AC6 "the correction reader uses the served failed or queued entry" undeliveredCorrection \
+  '(c.state === "failed" || c.state === "queued") && c.open === true && c.message'
+in_body AC6 "the halt detail remains the exact restart text" undeliveredCorrection \
+  'r.halt.detail !== CORRECTION_RESTART_DETAIL'
+in_body AC6 "the card paints the correction text" renderDecisionFacts \
+  'once("Correction", correction.message);'
+in_body AC6 "Resume keeps the existing host-route gate" allowedActionsFor \
+  'a.needsResumeRoute && r.resume_supported !== true'
+has AC6 "the exact restart detail is unchanged" "$APP" \
+  'const CORRECTION_RESTART_DETAIL = "correction not delivered after runner restart";'
+
 # ---------------------------------------------------------------------------
 section "AC7 — the route and deep-link contract holds"
 

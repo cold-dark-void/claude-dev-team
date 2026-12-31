@@ -68,7 +68,14 @@ type resumeCarriedSteer struct {
 // text, never the serialized wire frame.
 func SteerCorrectionText(message string) string {
 	trimmed := strings.TrimSpace(message)
-	if trimmed == "" || trimmed[0] != '{' {
+	if trimmed == "" {
+		return ""
+	}
+	var plain string
+	if json.Unmarshal([]byte(trimmed), &plain) == nil {
+		return plain
+	}
+	if trimmed[0] != '{' {
 		return trimmed
 	}
 	var frame struct {
@@ -346,7 +353,7 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 			a.setSteerDelivery(runID, sd)
 		}
 		for _, correction := range carried {
-			sd.noteSteerWrite(correction.seq, requestID, hasID, wroteAt)
+			sd.noteSteerWriteFrame(correction.seq, requestID, hasID, wroteAt, frame)
 			if !hasID {
 				if _, err := m.Outcome(ctx, a.owner(), token, correction.seq, EffectSteer,
 					steerWritePayload("")); err != nil {

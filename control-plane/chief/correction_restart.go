@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
 )
 
 const (
@@ -73,16 +73,7 @@ func cdt958CorrectionMessage(frame string) (string, bool) {
 }
 
 func cdt958DeadlineFailure(correction CorrectionReport) bool {
-	if correction.State != CorrectionFailed || correction.Error == "" {
-		return false
-	}
-	return strings.HasPrefix(correction.Error, agent.SteerQueueBoundPrefix) ||
-		strings.HasPrefix(correction.Error, agent.SteerAnswerBoundPrefix)
-}
-
-func cdt958CancelledSession(live Liveness) bool {
-	return live.Readable && live.LastEventKind == sessionEventTurnEnded &&
-		live.LastEventOutcome == sessionOutcomeCancelled
+	return correction.State == CorrectionFailed
 }
 
 func (c *Chief) cdt958RestartEvidence(ctx context.Context, runID string, repairSeq int64) bool {
@@ -125,6 +116,89 @@ func (c *Chief) cdt958WaitRunner(ctx context.Context, runID, wantedState, messag
 	}
 }
 
+func (c *Chief) cdt963CorrectionDeliveryWait() time.Duration {
+	if c.CorrectionDeliveryWait > 0 {
+		return c.CorrectionDeliveryWait
+	}
+	if c.Adapter != nil {
+		if w, ok := c.Adapter.Agent.(interface{ CorrectionDeliveryWait() time.Duration }); ok {
+			if wait := w.CorrectionDeliveryWait(); wait > 0 {
+				return wait
+			}
+		}
+	}
+	return agent.DefaultSteerAnswerWait
+}
+
+func (c *Chief) cdt963RunnerReady(runID, expectedSession string) bool {
+	if c.CorrectionReady != nil {
+		return c.CorrectionReady(runID)
+	}
+	if agent.ProbeRunner(runID).State != agent.ProcessAlive {
+		return false
+	}
+	if c.Adapter != nil {
+		if ready, ok := c.Adapter.Agent.(interface {
+			CorrectionRunnerReady(string, string) bool
+		}); ok {
+			return ready.CorrectionRunnerReady(runID, expectedSession)
+		}
+	}
+	c.mu.Lock()
+	rec := c.runs[runID]
+	c.mu.Unlock()
+	if rec == nil || rec.Cap == nil || rec.Cap.SessionID() == "" {
+		return false
+	}
+	if expectedSession != "" && rec.Cap.SessionID() != expectedSession {
+		return false
+	}
+	idle, named := rec.Cap.Idle()
+	return named && idle
+}
+
+// cdt963WaitReady waits for the replacement runner's session-loaded + idle
+// reading before a queued correction is delivered. Every path is bounded by
+// the same correction-delivery deadline used by the steer answer wait.
+func (c *Chief) cdt963WaitReady(ctx context.Context, runID string) error {
+	expectedSession, err := c.takeoverSessionID(ctx, runID)
+	if err != nil {
+		return err
+	}
+	wait := c.cdt963CorrectionDeliveryWait()
+	deadline := c.now().Add(wait)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if c.cdt963RunnerReady(runID, expectedSession) {
+			return nil
+		}
+		if !c.now().Before(deadline) {
+			return fmt.Errorf("runner %s did not become ready within %s", runID, wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// cdt963WaitReadyDuringScan releases the scan mutex only while waiting. The
+// waiting mark keeps another scan from claiming this run until the wait ends.
+func (c *Chief) cdt963WaitReadyDuringScan(ctx context.Context, runID string) error {
+	if c.correctionRestartWaiting == nil {
+		c.correctionRestartWaiting = map[string]bool{}
+	}
+	c.correctionRestartWaiting[runID] = true
+	c.correctionRestartMu.Unlock()
+	defer func() {
+		c.correctionRestartMu.Lock()
+		delete(c.correctionRestartWaiting, runID)
+	}()
+	return c.cdt963WaitReady(ctx, runID)
+}
+
 func (c *Chief) cdt958RestartRunner(ctx context.Context, runID string) error {
 	st, err := c.eng.RunState(ctx, runID)
 	if err != nil {
@@ -134,7 +208,10 @@ func (c *Chief) cdt958RestartRunner(ctx context.Context, runID string) error {
 		if _, err = c.Resume(ctx, runID); err != nil {
 			return err
 		}
-		return c.cdt958WaitRunner(ctx, runID, agent.ProcessAlive, "did not restart")
+		if err := c.cdt958WaitRunner(ctx, runID, agent.ProcessAlive, "did not restart"); err != nil {
+			return err
+		}
+		return c.cdt963WaitReadyDuringScan(ctx, runID)
 	}
 	if st.Status != journal.StatusRunning {
 		return fmt.Errorf("runner %s is %s, not running", runID, st.Name())
@@ -148,7 +225,10 @@ func (c *Chief) cdt958RestartRunner(ctx context.Context, runID string) error {
 	if _, err = c.Resume(ctx, runID); err != nil {
 		return err
 	}
-	return c.cdt958WaitRunner(ctx, runID, agent.ProcessAlive, "did not restart")
+	if err := c.cdt958WaitRunner(ctx, runID, agent.ProcessAlive, "did not restart"); err != nil {
+		return err
+	}
+	return c.cdt963WaitReadyDuringScan(ctx, runID)
 }
 
 func (c *Chief) cdt958Halt(ctx context.Context, st *journal.State) error {
@@ -180,12 +260,31 @@ func (c *Chief) cdt958FailRestart(ctx context.Context, st *journal.State, cause 
 	return nil
 }
 
-func (c *Chief) cdt958LiveRestartAllowed(ctx context.Context, st *journal.State) (bool, error) {
-	live, err := c.sessionLiveness().Liveness(ctx, st)
+func (c *Chief) cdt963SessionHoldsCorrection(ctx context.Context, st *journal.State, correction CorrectionReport) bool {
+	events, err := c.eng.Events(ctx, st.RunID)
 	if err != nil {
-		return false, err
+		return false
 	}
-	return cdt958CancelledSession(live) && agent.ProbeRunner(st.RunID).State == agent.ProcessAlive, nil
+	host, _, _ := detailFold(events)
+	sessionID := SessionIDFromEvents(events)
+	if host == "" || sessionID == "" {
+		return false
+	}
+	tag := fmt.Sprintf("[correction_seq=%d]", correction.Seq)
+	message, ok := cdt958CorrectionMessage(correction.Message)
+	if !ok || message == "" {
+		message = correction.Message
+	}
+	_, held := agent.SessionCorrectionHeld(string(host), sessionID,
+		sessiontree.Roots{Home: outputRoots.home, Cwd: outputRoots.cwd}, tag, message)
+	return held
+}
+
+func (c *Chief) cdt958LiveRestartAllowed(ctx context.Context, st *journal.State, latest CorrectionReport) (bool, error) {
+	if c.cdt963SessionHoldsCorrection(ctx, st, latest) {
+		return false, nil
+	}
+	return agent.ProbeRunner(st.RunID).State == agent.ProcessAlive, nil
 }
 
 func cdt958Restartable(st *journal.State) bool {
@@ -202,6 +301,9 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 	}
 	latest := corrections[len(corrections)-1]
 	if latest.State != CorrectionFailed {
+		return nil
+	}
+	if c.cdt963SessionHoldsCorrection(ctx, st, latest) {
 		return nil
 	}
 	message, ok := cdt958CorrectionMessage(latest.Message)
@@ -225,7 +327,7 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 		if !cdt958DeadlineFailure(latest) {
 			return nil
 		}
-		allowed, err := c.cdt958LiveRestartAllowed(ctx, st)
+		allowed, err := c.cdt958LiveRestartAllowed(ctx, st, latest)
 		if err != nil {
 			return err
 		}
@@ -242,7 +344,7 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 		prior = &repairRowOf[cdt958RestartObservation]{Seq: seq, Observation: cdt958RestartObservation{
 			CorrectionSeq: latest.Seq, Message: message, Wire: latest.Message}}
 	} else if restart && !st.IsSuspended() {
-		allowed, err := c.cdt958LiveRestartAllowed(ctx, st)
+		allowed, err := c.cdt958LiveRestartAllowed(ctx, st, latest)
 		if err != nil {
 			return err
 		}
@@ -251,6 +353,14 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 		}
 	}
 
+	if !restart && prior != nil {
+		// An automatic resume of the earlier stalled halt reaches this leg with
+		// the original repair row. Give its replacement runner the same ready
+		// bound before queueing the redelivery.
+		if err := c.cdt963WaitReadyDuringScan(ctx, st.RunID); err != nil {
+			return c.cdt958FailRestart(ctx, st, err)
+		}
+	}
 	if restart {
 		if err := c.cdt958RestartRunner(ctx, st.RunID); err != nil {
 			// These refusals happen before a replacement runner exists. Leave the
@@ -273,6 +383,8 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 // repair row is the durable episode claim; a failed redelivery lands the one
 // existing stalled halt instead of opening another ladder or retry budget.
 func (c *Chief) ScanCorrectionRestarts(ctx context.Context) error {
+	// Readiness waits release this mutex; the waiting mark prevents a second
+	// scan from claiming the same run during that window.
 	c.correctionRestartMu.Lock()
 	defer c.correctionRestartMu.Unlock()
 	ids, err := c.runIDs(ctx)
@@ -281,6 +393,9 @@ func (c *Chief) ScanCorrectionRestarts(ctx context.Context) error {
 	}
 	var first error
 	for _, id := range ids {
+		if c.correctionRestartWaiting[id] {
+			continue
+		}
 		st, err := c.runState(ctx, id)
 		if err != nil {
 			if first == nil {

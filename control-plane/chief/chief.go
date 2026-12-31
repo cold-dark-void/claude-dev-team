@@ -137,6 +137,13 @@ type Chief struct {
 	// StartWait bounds the route's wait for the run's first journal row.
 	StartWait time.Duration
 
+	// CorrectionDeliveryWait overrides the five-minute correction-delivery
+	// bound for hermetic restart proofs. Zero uses the agent's configured bound.
+	CorrectionDeliveryWait time.Duration
+	// CorrectionReady is the test seam for the replacement runner's
+	// session-loaded + idle ready reading. Nil reads the live capture.
+	CorrectionReady func(runID string) bool
+
 	// SID is the Intercom session id of the operator the halt pages name.
 	// Empty lets the intercom CLI resolve its own sid (INTERCOM_SID, then
 	// CLAUDE_SESSION_ID, then the newest transcript). chiefd never takes this
@@ -416,7 +423,8 @@ type Chief struct {
 	notifyMu sync.Mutex
 
 	// correctionRestartMu serializes correction-repair ticks for one chiefd.
-	correctionRestartMu sync.Mutex
+	correctionRestartMu      sync.Mutex
+	correctionRestartWaiting map[string]bool
 
 	// pageMu guards pageHook — the page record's read-byte seam (SPEC-062
 	// ### CDT-897 AC1). It is a separate lock because the reader counts bytes
@@ -1977,6 +1985,28 @@ func (c *Chief) Correct(ctx context.Context, req CorrectRequest) error {
 		// appends its intent.
 		return fmt.Errorf("%w: run %s on host %s has no session id to address the frame",
 			ErrNoSessionForSteer, req.RunID, host)
+	}
+	st, err := c.actionState(ctx, req.RunID)
+	if err != nil {
+		return err
+	}
+	if st.Status == journal.StatusHalted && st.Halt != nil {
+		// Parked and completed-turn sessions already have the agent's direct
+		// steer-resume door. Other halted runs need the session-resume spawn;
+		// the operator correction marker keeps that resume budget-free.
+		direct := st.IsParked()
+		if !direct && c.Adapter != nil {
+			direct = c.Adapter.CorrectionCompletedTurnIdle(req.RunID)
+		}
+		if !direct {
+			resumeHost, sessionID, premise, err := c.resumeRoute(ctx, req.RunID, haltedResumeWording)
+			if err != nil {
+				return err
+			}
+			if _, err := c.spawnResume(ctx, st, resumeHost, sessionID, premise, true); err != nil {
+				return err
+			}
+		}
 	}
 	return c.Adapter.Steer(ctx, c.eng, hostadapter.SteerRequest{
 		RunID: req.RunID, Host: host, SessionID: session, Message: req.Message,

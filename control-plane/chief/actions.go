@@ -128,7 +128,8 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	// budget to spend and no budget that is spent: the operator's resume
 	// continues the journaled host session and lands its run_resumed row
 	// (SPEC-044 CDT-840 AC5). Every other spent budget keeps the refusal.
-	if st.Halt.Remaining < 1 && st.Halt.Reason != run.ReasonOperatorHalt {
+	if st.Halt.Remaining < 1 && st.Halt.Reason != run.ReasonOperatorHalt &&
+		st.Halt.Reason != run.ReasonStalled {
 		return ResumeResult{}, fmt.Errorf(
 			"%w: run %s is halted:%s with budget %d spent; retry it",
 			ErrResumeSpent, runID, st.Halt.Reason, st.Halt.Budget)
@@ -137,7 +138,8 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	return c.spawnResume(ctx, st, host, sessionID, premise)
+	return c.spawnResume(ctx, st, host, sessionID, premise,
+		st.Halt.Reason == run.ReasonStalled && st.Halt.Remaining < 1)
 }
 
 // resumeWording names the three refusals the resume preamble answers, in the
@@ -209,13 +211,13 @@ func (c *Chief) resumeRoute(ctx context.Context, runID string, w resumeWording) 
 // prompt. A premise_undelivered run whose journal records no premise falls back
 // to the prompt; every other resume carries it.
 func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
-	host hostadapter.Host, sessionID, premise string) (ResumeResult, error) {
+	host hostadapter.Host, sessionID, premise string, correctionResume bool) (ResumeResult, error) {
 	runID := st.RunID
 	since := st.LastSeq
 	idle, completed := c.resumeIdleSeeds(ctx, st)
 	req := hostadapter.ResumeRequest{
 		RunID: runID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
-		Host: host, SessionID: sessionID, OperatorResume: true,
+		Host: host, SessionID: sessionID, OperatorResume: true, CorrectionResume: correctionResume,
 		Idle: idle, CompletedIdle: completed,
 	}
 	if st.Halt != nil && st.Halt.Reason == run.ReasonPremiseUndelivered && premise != "" {
@@ -281,7 +283,7 @@ func (c *Chief) resumeSuspended(ctx context.Context, st *journal.State) (ResumeR
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	return c.spawnResume(ctx, st, host, sessionID, premise)
+	return c.spawnResume(ctx, st, host, sessionID, premise, false)
 }
 
 // continuePrompt words the one prompt a loaded session is owed (SPEC-054 AC8):

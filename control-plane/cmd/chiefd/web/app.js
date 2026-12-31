@@ -2531,6 +2531,17 @@ function haltFactState(r) {
   return r.slot === "released" ? `${word} · slot released` : word;
 }
 
+const CORRECTION_RESTART_DETAIL = "correction not delivered after runner restart";
+
+// undeliveredCorrection reads the existing served correction entry for the
+// CDT-958 restart halt. The halt detail keeps its exact CDT-958 text.
+function undeliveredCorrection(r) {
+  if (!r || !r.halt || r.halt.reason !== STALLED_HALT
+    || r.halt.detail !== CORRECTION_RESTART_DETAIL) return null;
+  return (r.corrections || []).find((c) =>
+    (c.state === "failed" || c.state === "queued") && c.open === true && c.message) || null;
+}
+
 // renderDecisionFacts fills the card's fact list from the served halt report:
 // the state and, where the halt carries them, the reason in words, the gate,
 // and the blocking condition chiefd parsed off the halt's detail.
@@ -2561,6 +2572,8 @@ function renderDecisionFacts(r) {
     once("Gate", h.gate);
     once("Blocking", h.blocking_condition);
   }
+  const correction = undeliveredCorrection(r);
+  if (correction) once("Correction", correction.message);
   // The parked ask prints the question its session asked, one pair of rows per
   // question: the text and every option label the session offered (SPEC-059
   // ### CDT-883 AC1). A question with no options carries no options row.

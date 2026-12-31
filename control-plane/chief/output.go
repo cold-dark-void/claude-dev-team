@@ -525,70 +525,8 @@ func clipRunes(s string, n int) string {
 // The same stem appears as a sibling directory (the session's side files), so
 // the glob stays restricted to the .jsonl file.
 func transcriptLocate(host hostadapter.Host, sessionID string) (string, string) {
-	id := sanitizeSessionID(sessionID)
-	if id == "" {
-		return "", fmt.Sprintf("the journaled session id %q is not a usable path segment", sessionID)
-	}
-	home, err := outputRoots.home()
-	if err != nil {
-		return "", fmt.Sprintf("the host home directory is unreadable: %v", err)
-	}
-	cwd, err := outputRoots.cwd()
-	if err != nil {
-		return "", fmt.Sprintf("the working directory is unreadable: %v", err)
-	}
-
-	var root, path string
-	switch host {
-	case hostadapter.HostClaudeCode:
-		root = filepath.Join(home, ".claude", "projects")
-		path = filepath.Join(root, claudeProjectSlug(cwd), id+".jsonl")
-	case hostadapter.HostGrok:
-		// The shared Grok resolver: the same guards, the same layout, the same
-		// reason block the session directory and the helper tree read.
-		gPath, reason := grokSessionPath(host, id,
-			"chat_history.jsonl transcript", "transcript path", "chat_history.jsonl")
-		if gPath == "" {
-			return "", reason
-		}
-		root = filepath.Join(home, ".grok", "sessions")
-		path = gPath
-	case hostadapter.HostOmp:
-		root = filepath.Join(home, ".omp", "agent", "sessions")
-		dir := filepath.Join(root, ompSessionSlug(home, cwd))
-		path = newestOmpTranscript(dir, id)
-		if path == "" {
-			return "", fmt.Sprintf("no omp transcript for session %s under %s", id, dir)
-		}
-	default:
-		return "", fmt.Sprintf("%s names no transcript layout in the capability matrix", host)
-	}
-
-	if !within(root, path) {
-		return "", fmt.Sprintf("the resolved transcript path %s escapes %s", path, root)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Sprintf("no transcript at %s: %v", path, err)
-	}
-	if info.IsDir() {
-		return "", fmt.Sprintf("the transcript path %s is a directory", path)
-	}
-	return path, ""
-}
-
-// newestOmpTranscript picks the transcript of one omp session. The filenames
-// start with the session's ISO-8601 start timestamp, so the lexical maximum
-// is the newest — a resumed session keeps its original transcript name.
-func newestOmpTranscript(dir, id string) string {
-	// The id is sanitized before it reaches the glob, so no pattern
-	// metacharacter can travel in it.
-	matches, err := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return ""
-	}
-	sort.Strings(matches)
-	return matches[len(matches)-1]
+	return sessiontree.TranscriptPath(string(host), sessionID,
+		sessiontree.Roots{Home: outputRoots.home, Cwd: outputRoots.cwd})
 }
 
 // sanitizeSessionID keeps a journaled session id usable as a path segment:
@@ -596,35 +534,9 @@ func newestOmpTranscript(dir, id string) string {
 // directory, a separator, or a glob pattern is refused.
 func sanitizeSessionID(id string) string { return sessiontree.SanitizeSessionID(id) }
 
-// claudeProjectSlug is Claude Code's project directory name for a cwd: every
-// non-alphanumeric character becomes "-", so a dot in a path segment costs a
-// second dash ("/home/u/.claude" is "-home-u--claude").
-func claudeProjectSlug(cwd string) string {
-	var b strings.Builder
-	for _, r := range cwd {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
-}
-
 // urlPathEscape is the Grok sessions key: the cwd percent-encoded, with every
 // separator as %2F ("/home/u" is "%2Fhome%2Fu").
 func urlPathEscape(cwd string) string { return sessiontree.URLPathEscape(cwd) }
-
-// ompSessionSlug is the omp sessions directory name for a cwd: the home
-// prefix is dropped and every separator becomes "-", so a cwd inside the home
-// is "-vibes-proj" and one outside it keeps its full path "-tmp-probe".
-func ompSessionSlug(home, cwd string) string {
-	if rel := strings.TrimPrefix(cwd, home); rel != cwd && strings.HasPrefix(rel, "/") {
-		cwd = rel
-	}
-	return strings.ReplaceAll(cwd, "/", "-")
-}
 
 // within reports whether path sits at or under root. Both sides are made
 // absolute and cleaned, so a cwd that carries a ".." segment cannot escape

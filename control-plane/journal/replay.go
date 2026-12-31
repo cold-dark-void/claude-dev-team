@@ -85,6 +85,9 @@ type ResumePayload struct {
 	// from `suspended` and refused from a named halt — the marker cannot ride a
 	// resume that does spend, and a spent-budget resume cannot claim it.
 	NoBudget bool `json:"no_budget,omitempty"`
+	// OperatorCorrection marks the operator's correction resume. It spends no
+	// retry budget; automatic resumes keep the reason's normal budget rule.
+	OperatorCorrection bool `json:"operator_correction,omitempty"`
 }
 
 // SuspendPayload is run_suspended: the operator parked the run and its runner
@@ -563,8 +566,8 @@ func (s *State) applyResumed(ev Event) error {
 			return fmt.Errorf("%w: run_resumed from suspended needs the no_budget marker",
 				ErrReplayInconsistent)
 		}
-		if p.Reason != "" {
-			return fmt.Errorf("%w: run_resumed from suspended names halt reason %q",
+		if p.Reason != "" || p.OperatorCorrection {
+			return fmt.Errorf("%w: run_resumed from suspended names halt reason %q or operator correction",
 				ErrReplayInconsistent, p.Reason)
 		}
 		s.Status = StatusRunning
@@ -584,17 +587,9 @@ func (s *State) applyResumed(ev Event) error {
 	if p.Reason != s.Halt.Reason {
 		return fmt.Errorf("%w: resume %q, halted %q", ErrReplayInconsistent, p.Reason, s.Halt.Reason)
 	}
-	// The parked halt spends no budget (SPEC-044 CDT-731 AC3): the budget
-	// governs the automatic resume, never the operator's correction, so the
-	// correction's resume is legal from halted:workflow_halt at zero
-	// remaining. halted:operator_halt joins it (SPEC-044 CDT-840 AC5): the
-	// reason carries budget 0 (run.RetryBudgets), so a spent check on it
-	// refuses a resume that spends nothing — the operator's own verb is the
-	// reason's only recovery path, and the takeover scan keeps refusing it.
-	// halted:operator_ask joins it too (SPEC-059 ### CDT-883 AC2): the answer is
-	// a steer, and a resume that spends nothing cannot be refused for want of a
-	// budget. Every other halt keeps the spent check.
-	if s.Halt.Remaining < 1 && !isParkedReason(s.Halt.Reason) &&
+	// The parked halt and operator's correction spend no budget. An automatic
+	// resume keeps the reason's normal spent-budget refusal.
+	if !p.OperatorCorrection && s.Halt.Remaining < 1 && !isParkedReason(s.Halt.Reason) &&
 		s.Halt.Reason != ReasonOperatorHalt {
 		return fmt.Errorf("%w: %s budget %d is spent", ErrBudgetExhausted, s.Halt.Reason, s.Halt.Budget)
 	}
@@ -602,6 +597,7 @@ func (s *State) applyResumed(ev Event) error {
 	// remaining from the halts after this resume (SPEC-044 CDT-731 AC3).
 	if n := len(s.Halts); n > 0 {
 		s.Halts[n-1].Resumed = true
+		s.Halts[n-1].OperatorCorrection = p.OperatorCorrection
 	}
 	s.Status = StatusRunning
 	s.Halt = nil

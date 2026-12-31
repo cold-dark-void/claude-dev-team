@@ -53,7 +53,7 @@ func (a *Agent) AdoptWithRunner(ctx context.Context, eng *journal.Engine,
 		return fmt.Errorf("%w: the %s runner carries no shim reattach route",
 			ErrNoRunnerSelected, r.Name())
 	}
-	epoch := a.registerRunner(req.RunID, r)
+	epoch := a.registerRunnerHost(req.RunID, r, req.Host)
 	defer a.releaseRunner(req.RunID, epoch)
 	return a.adoptRun(ctx, eng, req)
 }
@@ -83,8 +83,8 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	// clients on one session.
 	if pidRec, pidErr := readPIDFile(req.RunID); pidErr != nil {
 		return pidErr
-	} else if pidRec.live() {
-		return fmt.Errorf("%w: pid %d supervises %s", ErrRunning, pidRec.SupervisorPID, req.RunID)
+	} else if err := a.refuseLiveSupervisor(ctx, m, req, pidRec); err != nil {
+		return err
 	}
 
 	// The re-adoption's premise renderer must travel with the verb: the run's

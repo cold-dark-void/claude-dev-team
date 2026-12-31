@@ -142,6 +142,10 @@ a stopped later attempt looked newer.
   that exact text and no new vocabulary.
 - The session-file reading that identifies a cancelled host turn is an
   implementation detail proven by AC4; it must not parse model output.
+- SPEC-076 AC1 (CDT-963) supersedes the cancelled-turn + session-file detection
+  in AC1 and AC4: detection now keys on `delivered:false` alone, and the
+  session-held reading prevents a restart only when the session already holds
+  the correction. The cancelled-turn reading is historical context, not a gate.
 
 ## Test
 
@@ -170,4 +174,5 @@ a stopped later attempt looked newer.
 
 | Date | Change |
 |------|--------|
+| 2026-12-30 | CDT-963 rework: recorded that SPEC-076 AC1 supersedes the cancelled-turn + session-file detection in AC1/AC4; detection is keyed on `delivered:false` alone. |
 | 2026-12-30 | CDT-958 scoped (light): created SPEC-073 from the 2026-12-29 CDT-904-r3 incident; AC1–AC3 confirmed and restated (restart runner on same session and journal one `repair` row; idle-ladder supersede rule matches CDT-956; single halt `correction not delivered after runner restart`); AC4–AC5 added for mechanical detection/hermeticity and closed-vocabulary scope; AC6 `[process]` patch release with `/release`. |

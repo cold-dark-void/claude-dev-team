@@ -1,8 +1,7 @@
-// Package sessiontree resolves the on-disk session tree a host writes: the
-// layout, the path guards, and the size read every session-tree consumer
-// shares (SPEC-044 ### CDT-859 AC1, ### CDT-889 AC1). The Chief reads it for a
-// run's transcript, helper agents, and liveness; the Agent reads it to size a
-// `session/load` reload bound. Both ride the one resolver here.
+// Package sessiontree resolves host session trees and transcripts: layouts,
+// path guards, and size reads shared by the Chief and Agent (SPEC-044 ###
+// CDT-859 AC1, ### CDT-889 AC1). GrokPath handles Grok's tree; TranscriptPath
+// covers the pinned grok, claude-code, and omp transcript layouts.
 package sessiontree
 
 import (
@@ -10,12 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
-// Grok is the host whose session tree this package resolves; the host names
-// travel as plain strings so an agent that never imports the host adapter can
-// read the tree too.
+// Grok names the Grok session-tree layout. Host names travel as plain strings
+// so an agent that never imports the host adapter can read the tree too.
 const Grok = "grok"
 
 // Roots locates the host session trees: the user's home (where every host
@@ -163,4 +162,93 @@ func SessionDirBytes(dir string) (int64, error) {
 		return 0, err
 	}
 	return total, nil
+}
+
+// TranscriptPath resolves the pinned grok, claude-code, and omp transcript
+// layouts. The path guards and reason answers are shared by the Chief's output
+// reader and the Agent's correction-delivery reader.
+func TranscriptPath(host, sessionID string, roots Roots) (path, reason string) {
+	id := SanitizeSessionID(sessionID)
+	if id == "" {
+		return "", fmt.Sprintf("the journaled session id %q is not a usable path segment", sessionID)
+	}
+	if roots.Home == nil || roots.Cwd == nil {
+		roots = Default
+	}
+	home, err := roots.Home()
+	if err != nil {
+		return "", fmt.Sprintf("the host home directory is unreadable: %v", err)
+	}
+	cwd, err := roots.Cwd()
+	if err != nil {
+		return "", fmt.Sprintf("the working directory is unreadable: %v", err)
+	}
+
+	var root, resolved string
+	switch host {
+	case "claude-code":
+		root = filepath.Join(home, ".claude", "projects")
+		resolved = filepath.Join(root, claudeProjectSlug(cwd), id+".jsonl")
+	case Grok:
+		gPath, reason := GrokPath(host, id, "chat_history.jsonl transcript", "transcript path", roots, "chat_history.jsonl")
+		if gPath == "" {
+			return "", reason
+		}
+		root = filepath.Join(home, ".grok", "sessions")
+		resolved = gPath
+	case "omp":
+		root = filepath.Join(home, ".omp", "agent", "sessions")
+		dir := filepath.Join(root, ompSessionSlug(home, cwd))
+		resolved = newestOmpTranscript(dir, id)
+		if resolved == "" {
+			return "", fmt.Sprintf("no omp transcript for session %s under %s", id, dir)
+		}
+	default:
+		return "", fmt.Sprintf("%s names no transcript layout in the capability matrix", host)
+	}
+
+	if !Within(root, resolved) {
+		return "", fmt.Sprintf("the resolved transcript path %s escapes %s", resolved, root)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Sprintf("no transcript at %s: %v", resolved, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Sprintf("the transcript path %s is a directory", resolved)
+	}
+	return resolved, ""
+}
+
+// claudeProjectSlug maps every non-alphanumeric cwd rune to "-".
+func claudeProjectSlug(cwd string) string {
+	var b strings.Builder
+	for _, r := range cwd {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// ompSessionSlug drops the home prefix and maps path separators to "-".
+func ompSessionSlug(home, cwd string) string {
+	if rel := strings.TrimPrefix(cwd, home); rel != cwd && strings.HasPrefix(rel, "/") {
+		cwd = rel
+	}
+	return strings.ReplaceAll(cwd, "/", "-")
+}
+
+// newestOmpTranscript selects the lexical-newest timestamped file whose
+// suffix is _<session-id>.jsonl; sibling directories do not match.
+func newestOmpTranscript(dir, id string) string {
+	matches, err := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	sort.Strings(matches)
+	return matches[len(matches)-1]
 }

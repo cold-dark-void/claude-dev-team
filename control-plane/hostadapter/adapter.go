@@ -80,6 +80,20 @@ func (a *Adapter) CompleteFinished(ctx context.Context, eng *journal.Engine,
 // NewClient returns the seam over one node agent.
 func NewClient(a *agent.Agent) *Client { return &Client{A: a} }
 
+// CorrectionDeliveryWait reports the configured correction-delivery bound so
+// the Chief's post-restart readiness wait uses the same deadline.
+func (c *Client) CorrectionDeliveryWait() time.Duration {
+	if c.A != nil && c.A.SteerAnswerWait > 0 {
+		return c.A.SteerAnswerWait
+	}
+	return agent.DefaultSteerAnswerWait
+}
+
+// CorrectionRunnerReady reads the live runner registration's capture.
+func (c *Client) CorrectionRunnerReady(runID, expectedSession string) bool {
+	return c.A != nil && c.A.CorrectionRunnerReady(runID, expectedSession)
+}
+
 // CompleteFinished is the node agent's finished-run close verb (SPEC-044
 // ### CDT-859 AC3), carried by the built client the same way AdoptSupervise is:
 // `New` binds the seam to this client, so the finished close a reader outside the
@@ -289,6 +303,9 @@ type ResumeRequest struct {
 	// node agent (SPEC-045 M5): the supervision gate then resumes the run's
 	// current halt reason. It adds no verb, no capability, and no event kind.
 	OperatorResume bool
+	// CorrectionResume marks an operator correction's halted-run resume. It
+	// spends no automatic-resume retry budget.
+	CorrectionResume bool
 	// ContinuePrompt is the continue prompt of SPEC-054 AC8: the one turn the
 	// parent gets after a resume that loaded its session back, naming every
 	// subagent and background shell the unload ended. It rides the loaded-session
@@ -384,7 +401,8 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, Command: spawn.Command, Args: spawn.Args,
 		Premise: req.Premise, PremiseFrame: premiseFrame,
-		OperatorResume: req.OperatorResume, ResumeSuppressesPremiseFallback: true,
+		OperatorResume: req.OperatorResume, CorrectionResume: req.CorrectionResume,
+		ResumeSuppressesPremiseFallback: true,
 		// The re-spawn's child is a new agent on the host's transport, so the
 		// handshake rides it too (SPEC-044 CDT-679 AC1) — the handshake of
 		// the transport this argv starts, never the host's start handshake on
@@ -1034,6 +1052,16 @@ func (a *Adapter) withCapture(runID string, fn func(*Capture)) {
 	if ok && rec.Cap != nil {
 		fn(rec.Cap)
 	}
+}
+
+// CorrectionCompletedTurnIdle reports the live capture's completed-turn
+// reading for the existing direct correction-resume door.
+func (a *Adapter) CorrectionCompletedTurnIdle(runID string) bool {
+	completed, named := false, false
+	a.withCapture(runID, func(cap *Capture) {
+		completed, named = cap.CompletedTurnIdle()
+	})
+	return named && completed
 }
 
 // refusalOf builds the AC6 refusal of an unsupported shape inside an

@@ -3,13 +3,15 @@ package hostadapter
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 )
 
 // MUST/CDT-958 AC4: the chief and the capture share one decoder for every
 // steer frame layout the host adapter writes.
 func TestCDT958DecodeSteerFrameMessage(t *testing.T) {
 	const message = "apply the queued correction"
-	tag := correctionTagMarker(message + correctionTag(7))
+	tag := acpwire.CorrectionTag(message + correctionTag(7))
 	encoded, err := json.Marshal(message + correctionTag(7))
 	if err != nil {
 		t.Fatal(err)

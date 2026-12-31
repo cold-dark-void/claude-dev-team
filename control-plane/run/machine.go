@@ -587,6 +587,25 @@ func (m *Machine) Resume(ctx context.Context, owner string, token int64) error {
 	return err
 }
 
+// ResumeCorrection leaves a named halt for an operator's correction without
+// spending the halt's automatic-resume retry budget.
+func (m *Machine) ResumeCorrection(ctx context.Context, owner string, token int64) error {
+	_, _, err := m.mutate(ctx, owner, token,
+		func(_ context.Context, _ *journal.Tx, st *journal.State) (transition, error) {
+			if st.Halt == nil {
+				return transition{}, fmt.Errorf("%w: resume from %s", journal.ErrTransition, st.Name())
+			}
+			ev, err := m.event(journal.KindRunResumed, journal.ResumePayload{
+				Reason: st.Halt.Reason, OperatorCorrection: true,
+			})
+			if err != nil {
+				return transition{}, err
+			}
+			return then(ev), nil
+		})
+	return err
+}
+
 // ResumeSuspended leaves `suspended` (SPEC-054 AC2, D3): the same attempt
 // continues, so the row carries the no-budget marker, spends no retry budget,
 // and writes no run_claimed row. The attempt boundary moves to this row, so the

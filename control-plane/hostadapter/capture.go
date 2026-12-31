@@ -1111,93 +1111,14 @@ func (c *Capture) noteWitness(requestID int) {
 	c.steerWitness[requestID] = time.Now().UTC()
 }
 
-// steerFrameSignature is the echo's signature of one written frame, read at the
-// arm (SPEC-057 ### CDT-888 AC1(a)): the frame's `[correction_seq=<seq>]` tag
-// marker, and the correction's message text — the text before the appended
-// `\n\n[correction_seq=…]` trailer, trimmed. A frame that carries no tag answers
-// an empty tag; a frame whose text is nothing but the tag answers empty text,
-// and empty text witnesses nothing.
-func steerFrameSignature(frame string) (tag, text string) {
-	tag, text, _ = DecodeSteerFrame(frame)
-	return tag, strings.TrimSpace(text)
-}
-
-// DecodeSteerFrame decodes the message carried by a host steer frame. It
-// returns the correction tag separately and removes that tag from the text so
-// callers compare the operator's message rather than its transport trailer.
-// The text is still returned for an unrelated JSON object with ok=false: the
-// capture's signature fold uses that fallback, while correction readers reject
-// it through ok.
+// DecodeSteerFrame preserves the adapter's public seam over the shared wire
+// decoder used by the agent and chief.
 func DecodeSteerFrame(frame string) (tag, text string, ok bool) {
-	text, ok = steerFrameText(frame)
-	tag = correctionTagMarker(text)
-	if tag != "" {
-		text = strings.TrimSpace(text[:strings.Index(text, tag)])
-	}
-	return tag, text, ok
+	return acpwire.DecodeSteerFrame(frame)
 }
 
-// steerFrameText is the single wire-layout decoder for ACP prompts, omp steer
-// commands, Claude stream-json user messages, JSON strings, and plain text.
-func steerFrameText(frame string) (string, bool) {
-	trimmed := strings.TrimSpace(frame)
-	if trimmed == "" {
-		return "", false
-	}
-	if trimmed[0] != '{' {
-		var text string
-		if json.Unmarshal([]byte(trimmed), &text) == nil {
-			return text, true
-		}
-		if trimmed[0] != '[' {
-			return trimmed, true
-		}
-		return trimmed, false
-	}
-	var f struct {
-		Method  string          `json:"method"`
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message"`
-		Params  struct {
-			Message json.RawMessage `json:"message"`
-			Prompt  json.RawMessage `json:"prompt"`
-		} `json:"params"`
-	}
-	if json.Unmarshal([]byte(trimmed), &f) != nil {
-		return trimmed, false
-	}
-	if len(f.Params.Prompt) > 0 {
-		var text string
-		if json.Unmarshal(f.Params.Prompt, &text) == nil {
-			return text, true
-		}
-		return acpwire.ContentText(f.Params.Prompt), true
-	}
-	if len(f.Params.Message) > 0 {
-		var text string
-		if json.Unmarshal(f.Params.Message, &text) == nil {
-			return text, true
-		}
-	}
-	if f.Method == "session/prompt" {
-		return "", false
-	}
-	if f.Type == "steer" {
-		var text string
-		if json.Unmarshal(f.Message, &text) == nil {
-			return text, true
-		}
-		return "", true
-	}
-	if f.Type == "user" {
-		var message struct {
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(f.Message, &message) == nil && len(message.Content) > 0 {
-			return acpwire.ContentText(message.Content), true
-		}
-	}
-	return trimmed, false
+func steerFrameSignature(frame string) (tag, text string) {
+	return acpwire.SteerFrameSignature(frame)
 }
 
 // steerEchoWitnesses reports whether one pair's accumulated echo witnesses the
@@ -1213,19 +1134,8 @@ func steerEchoWitnesses(echo, tag, text string) bool {
 	return text != "" && strings.Contains(echo, text)
 }
 
-// correctionTagMarker is the bracketed `[correction_seq=<seq>]` marker inside a
-// correction's text: the trailer the steer frame carries (adapter.go's
-// correctionTag) and the session echoes. A text with no marker answers "".
 func correctionTagMarker(text string) string {
-	i := strings.Index(text, "[correction_seq=")
-	if i < 0 {
-		return ""
-	}
-	j := strings.Index(text[i:], "]")
-	if j < 0 {
-		return ""
-	}
-	return text[i : i+j+1]
+	return acpwire.CorrectionTag(text)
 }
 
 // HandshakeError reports why the host refused to open the session: the

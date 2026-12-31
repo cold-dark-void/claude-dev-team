@@ -249,6 +249,12 @@ type Agent struct {
 	// ### CDT-889 AC1). Zero is the process home and cwd.
 	SessionRoots sessiontree.Roots
 
+	// readFile is the transcript-read seam used by the correction hot loop.
+	readFile func(string) ([]byte, error)
+	// correctionHeldMu guards the per-correction transcript read cache.
+	correctionHeldMu sync.Mutex
+	correctionHeld   map[correctionHeldCacheKey]correctionHeldCacheEntry
+
 	// reloadMu guards reloadWaits, the per-run reload bounds of the live
 	// supervision loops (SPEC-044 ### CDT-889 AC1): a `session/load` reload
 	// carries the bound of the session it reloads, and the handshake halt and
@@ -342,12 +348,26 @@ func (a *Agent) clearAskAnswered(runID string) {
 	delete(a.askAnswered, runID)
 }
 
+type correctionHeldCacheKey struct {
+	runID string
+	tag   string
+	text  string
+}
+
+type correctionHeldCacheEntry struct {
+	path  string
+	info  os.FileInfo
+	stamp string
+	held  bool
+}
+
 // registeredRunner is one entry of the per-run runner registry: the runner that
 // start named, and the registration that owns it. A re-start of the same run id
 // (the takeover's re-spawn) replaces the entry; the older supervision's exit
 // then leaves the new one standing.
 type registeredRunner struct {
 	runner Runner
+	host   string
 	epoch  int64
 	// legStop is where the shipped close leg stopped for this run on the tick
 	// that last asked, and legStopChanges counts how many times it changed
@@ -470,6 +490,9 @@ type StartRequest struct {
 	// stalled finding. The resume itself stays the one machine call
 	// (run.Machine.Resume) and the closed run_resumed kind.
 	OperatorResume bool
+	// CorrectionResume marks an operator correction's halted-run resume. It
+	// spends no automatic-resume retry budget.
+	CorrectionResume bool
 	// ResumeSuppressesPremiseFallback suppresses the durable claim fallback and
 	// missing-premise halt for a resume that owns the first turn. An explicit
 	// premise still delivers.
@@ -622,14 +645,19 @@ type steerWrite struct {
 	requestID int
 	hasID     bool
 	at        time.Time
+	frame     string
 }
 
 // noteSteerWrite records the frame this supervision wrote for one intent row.
 func (d *steerDelivery) noteSteerWrite(seq int64, requestID int, hasID bool, at time.Time) {
+	d.noteSteerWriteFrame(seq, requestID, hasID, at, "")
+}
+
+func (d *steerDelivery) noteSteerWriteFrame(seq int64, requestID int, hasID bool, at time.Time, frame string) {
 	if d.written == nil {
 		d.written = map[int64]steerWrite{}
 	}
-	d.written[seq] = steerWrite{requestID: requestID, hasID: hasID, at: at}
+	d.written[seq] = steerWrite{requestID: requestID, hasID: hasID, at: at, frame: frame}
 }
 
 // steerRequestShared reports another written correction waiting on the same
@@ -765,7 +793,7 @@ func (a *Agent) SuperviseWithRunner(ctx context.Context, eng *journal.Engine,
 	if err := validRunID(req.RunID); err != nil {
 		return err
 	}
-	epoch := a.registerRunner(req.RunID, r)
+	epoch := a.registerRunnerHost(req.RunID, r, req.Host)
 	defer a.releaseRunner(req.RunID, epoch)
 	if r == nil {
 		return fmt.Errorf("%w: set $%s or the runner key of the node config",
@@ -776,14 +804,25 @@ func (a *Agent) SuperviseWithRunner(ctx context.Context, eng *journal.Engine,
 
 // registerRunner records one run's runner and answers its registration epoch.
 func (a *Agent) registerRunner(runID string, r Runner) int64 {
+	return a.registerRunnerHost(runID, r, "")
+}
+
+func (a *Agent) registerRunnerHost(runID string, r Runner, host string) int64 {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
 	if a.runRunners == nil {
 		a.runRunners = map[string]registeredRunner{}
 	}
 	a.runEpoch++
-	a.runRunners[runID] = registeredRunner{runner: r, epoch: a.runEpoch}
+	rec := registeredRunner{runner: r, host: host, epoch: a.runEpoch}
+	a.runRunners[runID] = rec
 	return a.runEpoch
+}
+
+func (a *Agent) runHost(runID string) string {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.runRunners[runID].host
 }
 
 // releaseRunner removes one registration, and nothing when a later start of the
@@ -828,8 +867,10 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	}
 	// The pidfile check comes before any write: one supervisor per run.
 	pidRec, pidErr := readPIDFile(req.RunID)
-	if pidErr == nil && pidRec.live() {
-		return fmt.Errorf("%w: pid %d supervises %s", ErrRunning, pidRec.SupervisorPID, req.RunID)
+	if pidErr == nil {
+		if err := a.refuseLiveSupervisor(ctx, m, req, pidRec); err != nil {
+			return err
+		}
 	}
 	if pidErr != nil {
 		return pidErr
@@ -905,23 +946,27 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		}
 	}
 
-	if orphanPID > 0 || orphanContainer != "" || pidRec.ShimSocket != "" {
-		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer,
-			pidRec.ShimSocket); err != nil {
-			return err
-		}
-	}
-
 	// A watchdog halt names an owner that stopped proving liveness. The
 	// restarting agent is the liveness coming back, so it resumes and spends
 	// the reason's retry budget; an operator resume spends one retry of the
 	// run's current halt reason the same way (SPEC-045 M5). Every other halt
-	// belongs elsewhere. The resume rides ahead of admission because the
-	// queue's rows are side-effect rows, legal from running only (SPEC-044
+	// belongs elsewhere. The resume rides ahead of orphan cleanup and admission
+	// because their rows are side effects, legal from running only (SPEC-044
 	// CDT-721-C4).
 	if st, err := m.State(ctx); err == nil && st.Status == journal.StatusHalted &&
 		resumesHalt(st, req.OperatorResume) {
-		if err := m.Resume(ctx, a.owner(), token); err != nil {
+		if req.CorrectionResume {
+			if err := m.ResumeCorrection(ctx, a.owner(), token); err != nil {
+				return err
+			}
+		} else if err := m.Resume(ctx, a.owner(), token); err != nil {
+			return err
+		}
+	}
+
+	if orphanPID > 0 || orphanContainer != "" || pidRec.ShimSocket != "" {
+		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer,
+			pidRec.ShimSocket); err != nil {
 			return err
 		}
 	}
@@ -1856,6 +1901,17 @@ func (a *Agent) capturedIdle(runID string) (bool, bool) {
 	return capturedIdleReading(a.runRunner(runID), false)
 }
 
+// CorrectionRunnerReady reads the live registration's session-loaded + idle
+// state, rather than a Chief record that can still name the previous spawn.
+func (a *Agent) CorrectionRunnerReady(runID, expectedSession string) bool {
+	sessionID := a.capturedID(runID)
+	if sessionID == "" || expectedSession != "" && sessionID != expectedSession {
+		return false
+	}
+	idle, named := a.capturedIdle(runID)
+	return named && idle
+}
+
 func (a *Agent) completedTurnIdleOpen(runID string) bool {
 	completed, named := a.capturedCompletedIdle(runID)
 	return named && completed
@@ -2133,6 +2189,170 @@ func (a *Agent) markSteerWritten(runID string, requestID int) {
 	if w, ok := a.runRunner(runID).(markSteerWrittenMarker); ok {
 		w.MarkSteerWritten(requestID)
 	}
+}
+
+// SessionCorrectionHeld reports whether a user/received-prompt transcript
+// record holds a correction's unique tag or text. Assistant and model records
+// are deliberately ignored; no model output is parsed as a delivery signal.
+func SessionCorrectionHeld(host, sessionID string, roots sessiontree.Roots, tag, text string) (string, bool) {
+	return sessionCorrectionHeldWithClock(host, sessionID, roots, tag, text, time.Now)
+}
+
+func sessionCorrectionHeldWithClock(host, sessionID string, roots sessiontree.Roots, tag, text string, clock func() time.Time) (string, bool) {
+	if host == "" || sessionID == "" {
+		return "", false
+	}
+	if roots.Home == nil || roots.Cwd == nil {
+		roots = sessiontree.Default
+	}
+	path, reason := sessiontree.TranscriptPath(host, sessionID, roots)
+	if reason != "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return sessionCorrectionHeldBytes(raw, tag, text, clock)
+}
+
+func sessionCorrectionHeldBytes(raw []byte, tag, text string, clock func() time.Time) (string, bool) {
+	for _, line := range strings.Split(string(raw), "\n") {
+		var record struct {
+			Type      string          `json:"type"`
+			Role      string          `json:"role"`
+			Content   json.RawMessage `json:"content"`
+			Message   json.RawMessage `json:"message"`
+			Timestamp json.RawMessage `json:"timestamp"`
+			TS        json.RawMessage `json:"ts"`
+		}
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		var message struct {
+			Role      string          `json:"role"`
+			Content   json.RawMessage `json:"content"`
+			Timestamp json.RawMessage `json:"timestamp"`
+		}
+		hasMessage := len(record.Message) > 0 && json.Unmarshal(record.Message, &message) == nil
+		role := record.Role
+		if hasMessage && message.Role != "" {
+			role = message.Role
+		}
+		if role != "" && role != "user" {
+			continue
+		}
+		if record.Type == "message" && role != "user" {
+			continue
+		}
+		if record.Type != "user" && record.Type != "message" {
+			continue
+		}
+		content := record.Content
+		stamp := correctionTimestamp(record.Timestamp)
+		if stamp == "" {
+			stamp = correctionTimestamp(record.TS)
+		}
+		if hasMessage {
+			content = message.Content
+			if nested := correctionTimestamp(message.Timestamp); nested != "" {
+				stamp = nested
+			}
+		}
+		contentText := correctionContentText(content)
+		if tag != "" && strings.Contains(contentText, tag) || text != "" && strings.Contains(contentText, text) {
+			if stamp == "" {
+				stamp = journal.FormatTS(clock().UTC())
+			}
+			return stamp, true
+		}
+	}
+	return "", false
+}
+
+func correctionTimestamp(raw json.RawMessage) string {
+	var stamp string
+	if json.Unmarshal(raw, &stamp) == nil {
+		return stamp
+	}
+	return ""
+}
+
+func correctionContentText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	return acpwire.ContentText(raw)
+}
+
+func correctionTagInText(text string) string {
+	return acpwire.CorrectionTag(text)
+}
+
+func correctionFrameSignature(frame string) (string, string) {
+	return acpwire.SteerFrameSignature(frame)
+}
+
+func (a *Agent) sessionCorrectionHeld(runID, frame string) (string, bool) {
+	host := a.runHost(runID)
+	sessionID := a.capturedID(runID)
+	if host == "" || sessionID == "" {
+		return "", false
+	}
+	tag, text := correctionFrameSignature(frame)
+	return a.sessionCorrectionHeldCached(runID, host, sessionID, a.sessionTreeRoots(), tag, text)
+}
+
+// sessionCorrectionHeldCached avoids re-reading an unchanged transcript on
+// every 100 ms steer tick. A file identity, size, or mtime change invalidates
+// the entry; each correction keeps its own cached reading.
+func (a *Agent) sessionCorrectionHeldCached(runID, host, sessionID string, roots sessiontree.Roots, tag, text string) (string, bool) {
+	path, reason := sessiontree.TranscriptPath(host, sessionID, roots)
+	if reason != "" {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	key := correctionHeldCacheKey{runID: runID, tag: tag, text: text}
+	a.correctionHeldMu.Lock()
+	entry, ok := a.correctionHeld[key]
+	if ok && entry.path == path && sameCorrectionFile(entry.info, info) {
+		a.correctionHeldMu.Unlock()
+		return entry.stamp, entry.held
+	}
+	a.correctionHeldMu.Unlock()
+
+	read := a.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	raw, err := read(path)
+	if err != nil {
+		return "", false
+	}
+	clock := a.Now
+	if clock == nil {
+		clock = time.Now
+	}
+	stamp, held := sessionCorrectionHeldBytes(raw, tag, text, clock)
+	a.correctionHeldMu.Lock()
+	if a.correctionHeld == nil {
+		a.correctionHeld = map[correctionHeldCacheKey]correctionHeldCacheEntry{}
+	}
+	a.correctionHeld[key] = correctionHeldCacheEntry{path: path, info: info, stamp: stamp, held: held}
+	a.correctionHeldMu.Unlock()
+	return stamp, held
+}
+
+func sameCorrectionFile(before, after os.FileInfo) bool {
+	return before != nil && after != nil && os.SameFile(before, after) &&
+		before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 }
 
 // steerTerminalSignal picks the signal that closed one written steer frame
@@ -3826,6 +4046,21 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			if !w.hasID {
 				continue
 			}
+			frame := w.frame
+			if frame == "" {
+				frame = msg
+			}
+			if heldAt, held := a.sessionCorrectionHeld(runID, frame); held {
+				if !steerRequestShared(sd, w.requestID, e.Seq) {
+					a.disarmSteerAnswer(runID, w.requestID)
+				}
+				if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+					steerInjectedPayload(w.requestID, heldAt)); err != nil {
+					return false, err
+				}
+				delete(sd.written, e.Seq)
+				continue
+			}
 			at, errText := a.capturedSteerAnswer(runID, w.requestID)
 			// The session's own witness of the frame — its echoed user message,
 			// or the model turn that began after the write (SPEC-057 ### CDT-888
@@ -3877,6 +4112,19 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			}
 			continue
 		}
+		if haveLine {
+			tag, _ := correctionFrameSignature(msg)
+			if tag != "" {
+				if heldAt, held := a.sessionCorrectionHeld(runID, msg); held {
+					requestID := steerIntentRequestID(e.Intent)
+					if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+						steerInjectedPayload(requestID, heldAt)); err != nil {
+						return false, err
+					}
+					continue
+				}
+			}
+		}
 		boundary, open := a.steerBoundaryOpen(runID, e.TS, idleOpen)
 		if !open || !haveLine {
 			// No boundary yet (SPEC-058 CDT-874-C4 AC3): an unwritten
@@ -3923,7 +4171,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// (SPEC-057 ### CDT-888 AC1(b)).
 			a.markSteerWritten(runID, requestID)
 		}
-		sd.noteSteerWrite(e.Seq, requestID, hasID, now)
+		sd.noteSteerWriteFrame(e.Seq, requestID, hasID, now, frame)
 		if !hasID {
 			// No answer channel: the write is the delivery the host probe
 			// proved, closed at the boundary it was written at.
@@ -4567,7 +4815,11 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		if !st.IsParked() && !(a.completedTurnIdleOpen(runID) && !asked) {
 			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 		}
-		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
+		if st.Status == journal.StatusHalted {
+			if err := m.ResumeCorrection(ctx, st.Owner, st.Token); err != nil {
+				return err
+			}
+		} else if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
 			return err
 		}
 		if ad := a.stopAdmission(ctx, eng, st); ad != nil {
@@ -4799,6 +5051,22 @@ type pidRecord struct {
 // live reports whether the recorded supervisor is alive. A dead supervisor's
 // record is a stale handover, not a live run.
 func (r pidRecord) live() bool { return probePID(r.SupervisorPID) == processAlive }
+
+func (a *Agent) refuseLiveSupervisor(ctx context.Context, m *run.Machine, req StartRequest, rec pidRecord) error {
+	if !rec.live() {
+		return nil
+	}
+	if rec.SupervisorPID == os.Getpid() {
+		st, err := m.State(ctx)
+		if err != nil {
+			return err
+		}
+		if st.Status == journal.StatusHalted {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: pid %d supervises %s", ErrRunning, rec.SupervisorPID, req.RunID)
+}
 
 func probePID(pid int) string {
 	if pid <= 0 {

@@ -86,7 +86,11 @@ func (f *actionsAgent) Supervise(ctx context.Context, eng *journal.Engine,
 			return err
 		}
 	case journal.StatusHalted:
-		if err := m.Resume(ctx, takeoverOwner, token); err != nil {
+		if req.CorrectionResume {
+			if err := m.ResumeCorrection(ctx, takeoverOwner, token); err != nil {
+				return err
+			}
+		} else if err := m.Resume(ctx, takeoverOwner, token); err != nil {
 			return err
 		}
 	case journal.StatusSuspended:
@@ -197,7 +201,15 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 		"stopped by the operator (pid 4321)")
 }
 
-func (f *actionsAgent) Steer(_ context.Context, _ *journal.Engine, _, _ string) error {
+func (f *actionsAgent) Steer(ctx context.Context, eng *journal.Engine, runID, _ string) error {
+	m := run.New(eng, runID)
+	st, err := m.State(ctx)
+	if err != nil {
+		return err
+	}
+	if st.Status == journal.StatusHalted && st.IsParked() {
+		return m.ResumeCorrection(ctx, st.Owner, st.Token)
+	}
 	return nil
 }
 

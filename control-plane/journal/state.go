@@ -83,6 +83,9 @@ type Halt struct {
 	// reads the halts since the last resume and a halt–resume–halt cycle
 	// never exhausts a window the operator's correction never opened.
 	Resumed bool `json:"resumed,omitempty"`
+	// OperatorCorrection is the internal budget marker for a resume that
+	// spends no automatic-retry budget. It is not a served API field.
+	OperatorCorrection bool `json:"-"`
 }
 
 // Failure is the terminal failure record.
@@ -305,7 +308,7 @@ func (s *State) HaltPriorCount(reason string) int {
 		if h.Reason != reason {
 			continue
 		}
-		if isParkedReason(reason) && h.Resumed {
+		if h.OperatorCorrection || isParkedReason(reason) && h.Resumed {
 			continue
 		}
 		n++
