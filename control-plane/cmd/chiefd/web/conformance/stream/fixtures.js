@@ -125,6 +125,17 @@
     lines: ["stall-tail-one: the session has been quiet since the last turn"]
   };
 
+  // Opening the stalled run now uses the run-detail route. Serve its complete
+  // detail/events/subagents reads beside the existing output tail (CDT-791 AC3).
+  const stallDetail = {
+    run_id: STALL, state: "running", ticket: "CDT-836", workflow: "orchestrate",
+    model: "sonnet", owner: "node-a", stint: 1,
+    last_heartbeat_ts: "2026-12-02T11:00:00Z", phase: "Implement",
+    runner_type: "claude-code", host: "grok", attempt: 1, resume_supported: true
+  };
+  const stallEvents = { run_id: STALL, events: [] };
+  const stallSubagents = { subagents: [] };
+
   const graph = {
     graph: "lifecycle", schema_version: "1", title: "The lifecycle graph",
     vertices: [
@@ -169,6 +180,9 @@
         ["/v1/runs/" + SEED + "/events"]: events,
         ["/v1/runs/" + SEED + "/output"]: output,
         ["/v1/runs/" + SEED + "/subagents"]: subagents,
+        ["/v1/runs/" + STALL]: stallDetail,
+        ["/v1/runs/" + STALL + "/events"]: stallEvents,
+        ["/v1/runs/" + STALL + "/subagents"]: stallSubagents,
         ["/v1/runs/" + STALL + "/output"]: stallTail
       };
       return Object.prototype.hasOwnProperty.call(docs, url) ? docs[url] : undefined;

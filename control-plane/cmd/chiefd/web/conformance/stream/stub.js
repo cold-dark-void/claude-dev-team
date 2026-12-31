@@ -7,12 +7,21 @@
   "use strict";
 
   const streams = [];
+  const openStreams = () => streams.filter((es) => !es.closed);
   const unmatched = [];
   const live = new Map();
   const ledger = {
     arm: [], clear: [], board_armed: false, output_armed: false, streams: 0
   };
   let nextId = 1;
+
+  // The mockup port marks every non-script body child present at app.js load
+  // as legacy and preserves it across mount(). Keep all harness witnesses in
+  // one hidden host so screen re-paints cannot delete them (CDT-791 AC1).
+  const witnessHost = document.createElement("div");
+  witnessHost.id = "conformance-witness";
+  witnessHost.hidden = true;
+  document.body.appendChild(witnessHost);
 
   const stubs = {
     journal: null, output: null, streams: streams, ledger: ledger,
@@ -28,7 +37,7 @@
     if (!pre) {
       pre = document.createElement("pre");
       pre.id = id;
-      document.body.appendChild(pre);
+      witnessHost.appendChild(pre);
     }
     pre.textContent = text;
   }
@@ -60,7 +69,7 @@
   // One JSON document, published twice: the rolling `poll-ledger` and the
   // named snapshot the driver asks for (ruling r3).
   function publishLedger(id) {
-    ledger.streams = streams.length;
+    ledger.streams = openStreams().length;
     ledger.board_armed = armed("board");
     ledger.output_armed = armed("output");
     const json = JSON.stringify(ledger);
@@ -70,8 +79,9 @@
 
   function selfCheck() {
     const problems = [];
-    if (streams.length !== 2) {
-      problems.push("streams=" + streams.length + ", want the journal's one and the pane's one");
+    const open = openStreams().length;
+    if (open !== 2) {
+      problems.push("streams=" + open + ", want the journal's one and the pane's one");
     }
     if (!stubs.journal || !stubs.output) {
       problems.push("no journal stream or no pane stream was constructed");

@@ -319,6 +319,54 @@ API's own), and arms its two polls only while a stream is down.
   same fixed root plus its fixed `out/` subpath.
   Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
 
+### CDT-791
+
+- **AC1.** The stream conformance witness elements survive the Chief
+  mockup port's screen re-paints. The harness appends its witness `<pre>`
+  nodes (`pane-tail`, `helpers`, `helper-shape`, `board-card`,
+  `poll-ledger*`, `conformance-error`) into one harness-owned host element
+  created by `stub.js` before `app.js` loads; the mockup port's `mount()`
+  deletes every non-legacy `<body>` child on each paint but leaves that
+  legacy-marked host in place, so after the settle point every witness
+  element `test.sh` names is present in the `--dump-dom` dump (no
+  `MISSING-ELEMENT`), and no `conformance-error` is present on a clean
+  run. The v2.10.61 port's removal of body children is the root cause of
+  the missing `pane-tail`, `helpers`, `helper-shape`, and `board-card`
+  witnesses.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
+- **AC2.** The AC10 board-frame witness stays fixture-driven and green.
+  The driver reads the board rows' own `data-run` attribute (the 78ea6be6
+  fix), and the emitted journal frame plus the fixture's `after` stage
+  land `CDT-716-live` on the board before the stream drops, with no live
+  journal state read: the dump carries `data-run="CDT-716-live"` and the
+  `board-frame` witness carries `CDT-716-live`.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
+- **AC3.** The stalled-reading witness follows the current page UI. The
+  driver no longer calls the removed `openBoardDrawer` or reads
+  `#board-drawer`; it opens the stalled fixture run through the page's
+  `openDetail(stallID)` and the `board-card` witness carries the stalled
+  reading from the run-detail facts (`#detail-facts`): `No session output
+  for`, `(limit 10 min)`, and `Last output 11:00Z.`. `fixtures.js` serves
+  the stalled run's `/v1/runs/CDT-716-stall`, `/events`, and `/subagents`
+  documents beside its existing `/output` tail so no fixture read is
+  unmatched, and the stream README and `test.sh` labels name the
+  run-detail facts as the witness source.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
+- **AC4.** The stub ledger counts open streams. A closed pane stream does
+  not count: after the driver opens the stalled run's detail and then the
+  seed run's detail, `selfCheck` passes and the settle ledger reports
+  `"streams":2` (the journal stream plus the open pane stream).
+  Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
+- **AC5.** [process] The stream conformance suite exits 0 on the pinned
+  `chief-conformance:cdt-714` container: every AC10–AC12 and CDT-836
+  assertion prints `ok`, no `conformance-error` is present, and the final
+  line is `conformance: stream PASS (AC10/AC11/AC12)`.
+- **AC6.** CDT-785's lane transport is unchanged: `test.sh` keeps the
+  fixed staged folder `.cache/docker-io/stream-test/`, the pinned image
+  `chief-conformance:cdt-714`, and the `probe-docker.sh` pre-flight, and
+  no `mktemp` bind mount is introduced.
+  Verify: bash skills/spec-tooling/check-container-mounts-test.sh
+
 ## Alternatives considered
 
 - **Write hook on `Engine.Append`** — a notify channel fired on commit.
@@ -370,3 +418,4 @@ API's own), and arms its two polls only while a stream is down.
 | Date | Change |
 |------|--------|
 | 2026-12-02 | SPEC-047 created (CDT-716): the Chief's two SSE live streams — the journal feed (`/v1/stream`, seq cursor, closed emit set) and the output feed (`/v1/runs/{id}/output/stream`, byte-offset cursor, session boundary, terminal end) — with poll suspension on the page, the per-client cap, the injected-clock heartbeat, and the Chromium conformance harness. The journal schema stays frozen (ADR 0001). |
+| 2026-12-29 | CDT-791: the stream conformance harness is made deterministic under the v2.10.61 Chief mockup port — witnesses live in a legacy-preserved host so `mount()` re-paints no longer delete them, the stalled-reading witness opens the run detail via `openDetail` (the retired `openBoardDrawer` is gone), the stalled fixture run serves its detail/events/subagents documents, and the stub ledger counts open streams. AC10–AC12's 1 s delivery bound and the AC11 no-poll checks stay; CDT-785's lane transport is unchanged. |

@@ -204,12 +204,12 @@ need AC2 'leading=0' "$STAGED/helper-shape" "no leading error line of its own"
 # 2026-12-15 3a/3b) — never the command line the start intent also carries.
 need AC3 'Runner restarted · the runner exited' "$STAGED/pane-1" "the transcript's restart marker with its journal cause"
 refuse AC3 'grok agent --always-approve' "$STAGED/pane-1" "the command line as a cause"
-# CDT-836 AC4 (driver ruling 2026-12-15): the Board's card prints the stalled
-# reading — the bound and the last output's clock time.
+# CDT-836 AC4 (driver ruling 2026-12-15): the run-detail facts print the
+# stalled reading — the bound and the last output's clock time.
 witness board-card "$STAGED/board-card"
-need AC4 'No session output for' "$STAGED/board-card" "the stalled reading on the Board's card"
-need AC4 '(limit 10 min)' "$STAGED/board-card" "the bound the run's own row journaled"
-need AC4 'Last output 11:00Z.' "$STAGED/board-card" "the last output's clock time"
+need AC4 'No session output for' "$STAGED/board-card" "the stalled reading in the run-detail facts"
+need AC4 '(limit 10 min)' "$STAGED/board-card" "the bound in the run-detail facts"
+need AC4 'Last output 11:00Z.' "$STAGED/board-card" "the last output's clock time in the run-detail facts"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "conformance: stream FAIL (AC10/AC11/AC12)" >&2

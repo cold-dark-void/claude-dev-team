@@ -81,6 +81,21 @@ plain `--dump-dom` run lands the marker, so the suite runs with **no**
 `--virtual-time-budget`. `test.sh` re-reads the probe on every run and adds
 `--virtual-time-budget=500` itself if the dump ever starts racing.
 
+## Witness host and detail source (CDT-791)
+
+`stub.js` creates one hidden `#conformance-witness` body child before `app.js`
+loads. The mockup port marks that child as legacy and preserves it across
+`mount()` re-paints; `write()`/`fail()` and the driver's `snap`, `snapRuns`, and
+`snapHelperShape` witnesses append there. The stalled-run `board-card` witness
+reads `#detail-facts` after `openDetail(F.stallID)`, not the removed board
+drawer. The stub ledger counts only open `EventSource` objects, so the closed
+stalled-run pane stream does not inflate the settle count.
+
+The helper-shape marker-centre check is vacuous under the hidden legacy root:
+all `getBoundingClientRect()` boxes are zero. The visible mockup
+`run-detail-overlay` ships no helper block. The text/shape assertions remain;
+visible helper parity is a CDT-904 follow-up, and CDT-791 adds no product markup.
+
 ## What the assertions read
 
 Each witness is one element's own text. `test.sh` extracts it with
@@ -98,7 +113,8 @@ others. A missing element writes `MISSING-ELEMENT <id>`.
   leaves the pane and the tail fixture takes its place. Both halves must hold —
   the tail text alone is what the `pane-tail` witness already shows.
 - AC10 stream count — `poll-ledger-3` is published after `selfCheck`, at the
-  settle point, so a stream opened late is still counted: `"streams":2`.
+  settle point, so a stream opened late is still counted: `"streams":2` open
+  streams (the journal and the seed pane; the closed stalled pane is excluded).
 - AC11 — `<pre id="poll-ledger-1">` shows `"board_armed":false` and
   `"output_armed":false`; `<pre id="poll-ledger-2">` shows both true after the
   fired `onerror`.

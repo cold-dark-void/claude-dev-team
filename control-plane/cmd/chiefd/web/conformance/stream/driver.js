@@ -8,6 +8,7 @@
 
   const S = window.__stubs;
   const F = window.__fixtures;
+  const witnessHost = () => document.getElementById("conformance-witness") || document.body;
 
   // One microtask turn per app hop: getJSON awaits fetch, refreshBoard awaits
   // Promise.all, the coalescer runs its own pass. 24 turns is the chain's
@@ -29,7 +30,7 @@
     const pre = document.createElement("pre");
     pre.id = id;
     pre.textContent = pane ? String(pane.textContent).replace(/\s+/g, " ").trim() : "MISSING " + elementID;
-    document.body.appendChild(pre);
+    witnessHost().appendChild(pre);
   }
 
   // The board witness carries the rows' own run ids (the `data-run` each row
@@ -50,7 +51,7 @@
       pre.textContent = String(pane.textContent).replace(/\s+/g, " ").trim() +
         (ids.length ? " runs=" + ids.join(",") : "");
     }
-    document.body.appendChild(pre);
+    witnessHost().appendChild(pre);
   }
 
   // The helper pane's shape, not just its words (SPEC-045 ### CDT-836 AC1/AC2):
@@ -63,7 +64,7 @@
     pre.id = id;
     if (!host) {
       pre.textContent = "MISSING detail-helper-rows";
-      document.body.appendChild(pre);
+      witnessHost().appendChild(pre);
       return;
     }
     const cell = (node, sel) => ((node && node.querySelector(sel)) || {}).textContent || "";
@@ -76,7 +77,10 @@
     // The fold head's marker geometry (SPEC-045 ### CDT-836 AC1, driver ruling
     // 2026-12-15 18:55Z): one marker element per head, centred on the head's
     // type word, and no glyph the CSS wrote. The box centre is what the ruling
-    // measures, so the numbers are the boxes, not a look.
+    // measures, so the numbers are the boxes, not a look. Under the mockup
+    // port's hidden legacy root every rect is zero, so the centre check is
+    // vacuous; the visible run-detail overlay ships no helper block. Keep the
+    // text/shape witness and leave visible helper parity to CDT-904 (CDT-791).
     const heads = Array.from(host.querySelectorAll("details.helper-fold > summary"));
     const centre = (n) => {
       const r = n.getBoundingClientRect();
@@ -114,7 +118,7 @@
       "leading=" + (ended && ended.querySelector(":scope > .helper-error") ? "1" : "0"),
       "age=" + cell(ended, ".helper-age")
     ].join(" ");
-    document.body.appendChild(pre);
+    witnessHost().appendChild(pre);
   }
 
   async function run() {    // 1. app.js init ran: refreshBoard, armBoardPoll, openJournalStream. The
@@ -123,8 +127,12 @@
     await drain(24);
     if (!S.journal) S.fail("driver: no journal stream after init");
 
-    // 2. The pane opens: the bounded tail paints, the pane stream opens.
+    // 2. Open the stalled run first: its detail facts carry the stalled
+    // reading, and its pane stream closes when the seed run opens next.
     if (need("openDetail", window.openDetail)) {
+      await window.openDetail(F.stallID);
+      await drain(24);
+      snap("board-card", "detail-facts");
       await window.openDetail(F.runID);
       await drain(24);
     }
@@ -135,15 +143,6 @@
     // render of that document — the fixture is the lane's only source.
     snap("helpers", "detail-helper-rows");
     snapHelperShape("helper-shape");
-
-    // The Board's card for a stalled run (SPEC-045 ### CDT-836 AC4): the Status
-    // row prints the reading the run detail wears beside its badge. The quiet
-    // runs to the lane's wall clock, so the assertions name the stable words.
-    if (need("openBoardDrawer", window.openBoardDrawer)) {
-      window.openBoardDrawer(F.stallID);
-      await drain(8);
-      snap("board-card", "board-drawer");
-    }
 
     // 3. One journal frame says the journal moved. The fixture board now
     //    carries the new row, and the coalesced refetch paints it (AC10).
