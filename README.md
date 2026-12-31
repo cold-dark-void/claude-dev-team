@@ -356,7 +356,7 @@ CI runs on GitHub Actions in `.github/workflows/smoke.yml`. Each job runs one of
 the plugin's own check suites, and `tools/ci-workflow-test.sh` gates the workflow
 file itself.
 
-The `macos` job is a required gate. It picks its runner from the event:
+The `macos` and `chief-e2e` jobs are required gates. The `chief-e2e` job runs when its `control-plane/cmd/chiefd/**` diff guard matches. The `macos` job picks its runner from the event:
 
 - A `pull_request` run uses the hosted `macos-latest` runner. A pull request
   never uses the self-hosted runner.

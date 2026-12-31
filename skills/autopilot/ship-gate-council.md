@@ -33,6 +33,25 @@ The tier vocabulary, the grading bands, the five structural critical-area signal
 fail-closed contract are **SPEC-013's** ("Council tiering"); M14(e)/M14(f) are SPEC-033's.
 This procedure cites both and restates neither.
 
+### 1a. Chief e2e pre-flight (CDT-960)
+
+At the start of §2, before the process-stamp and council steps, run
+`bash skills/autopilot/chief-e2e-gate.sh`. The helper resolves the branch diff
+through `skills/autopilot/merge-base-range.sh`. An unchanged
+`control-plane/cmd/chiefd/web/` path returns `SKIP`. A touched path requires the
+suite's PASS record for the exact final HEAD and a clean invoking tree; a
+missing, stale, malformed, or dirty-tree record returns `HALT BC7 chief-e2e`.
+On that halt, record the ship-choice BC7 halt with a rationale naming the
+served-page suite and return without invoking `/council`.
+
+A shipped ticket named in `control-plane/cmd/chiefd/web/test-chief-e2e-known-fail.json`
+also returns `HALT BC7 chief-e2e`: the register is temporary for CDT-959, which must
+delete every entry and pass with zero known-fails before it ships.
+
+On PASS, copy the helper's exact PASS line into the ship council evidence
+envelope. It names `test-chief-e2e.sh`, the final commit, and the case count;
+it is evidence for this pre-flight, not a technical-only council claim.
+
 ## 2. Firing check
 
 This pass fires **only** when `self-answer.md`'s `ship-choice` checklist reaches a **clean

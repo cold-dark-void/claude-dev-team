@@ -144,6 +144,13 @@ that don't apply to this gate — so it agrees with the "8 blocking conditions" 
    default answer with `blocking_condition = null` and a `budget-warning:` rationale naming the
    breached cap with its measured value and cap — while confidence (**BC7**) is unchanged.
 
+Before accepting the confidence answer, run `bash skills/autopilot/chief-e2e-gate.sh`. A diff
+touching `control-plane/cmd/chiefd/web/` without a PASS record for the final HEAD and a clean
+tree halts **BC7**, naming the served-page suite. A known-fail register entry naming the
+shipped ticket also halts **BC7** until that ticket clears every entry and passes with zero
+known-fails. A pass line from that helper is the ship
+council's suite evidence; it does not replace the per-AC council pass.
+
 See `skills/autopilot/ship-gate-council.md` for the mandatory per-AC council pass that gates
 every clean ship-choice answer (SPEC-033 M14).
 

@@ -1579,6 +1579,7 @@ else
   # its Go tests — web_test.go and the suite's page-landmark proof in
   # main_test.go, which reads the served page), the suite that wires the lanes,
   # the spec, and the smoke workflow that runs the fixture pixel gate.
+  # CDT-960 adds its README, autopilot ship-gate, and CI-test surfaces.
   OUTSIDE=$(git -C "$ROOT" diff --name-only "$BASE" -- . \
     | grep -v -e '^control-plane/cmd/chiefd/web/' \
       -e '^control-plane/cmd/chiefd/web_test\.go$' \
@@ -1588,6 +1589,13 @@ else
       -e '^control-plane/chief/output_timestamp_test\.go$' \
       -e '^control-plane/test\.sh$' -e '^specs/' \
       -e '^\.github/workflows/smoke\.yml$' \
+      -e '^README\.md$' \
+      -e '^skills/autopilot/SKILL\.md$' \
+      -e '^skills/autopilot/chief-e2e-gate\.sh$' \
+      -e '^skills/autopilot/ship-gate-council\.md$' \
+      -e '^skills/autopilot/ship-pipeline\.md$' \
+      -e '^skills/autopilot/test\.sh$' \
+      -e '^tools/ci-workflow-test\.sh$' \
     | grep -v '^$' || true)
   if [ -z "$OUTSIDE" ]; then
     row AC16 "every changed path is in the Chief or pixel-gate CI scope" \

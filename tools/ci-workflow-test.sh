@@ -29,6 +29,8 @@
 #   B12 — pull_request/pull_request_target jobs cannot select self-hosted
 #        runners without an event guard that selects a hosted runner.
 #   B13 — pull_request_target cannot check out or fetch the PR head refs.
+#   B14 — CDT-960 chief-e2e job shape, diff guard, failure artifact, and README
+#        required-check entry.
 #
 # Bash + grep/awk only. Hermetic: no writes outside mktemp.
 set -u
@@ -474,6 +476,42 @@ check_workflow() {
   fi
 }
 
+check_chief_e2e() { # check_chief_e2e FILE — CDT-960 AC6 job and docs shape.
+  local file="$1" block
+  block=$(job_block "$file" chief-e2e)
+  if [ -z "$block" ]; then
+    echo "FAIL: B14: no chief-e2e job found"
+  else
+    if ! printf '%s\n' "$block" | grep -qE '^[[:space:]]*runs-on:[[:space:]]*ubuntu-latest[[:space:]]*$'; then
+      echo "FAIL: B14: chief-e2e is not on ubuntu-latest"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF 'git diff --quiet "$RANGE" -- control-plane/cmd/chiefd/'; then
+      echo "FAIL: B14: chief-e2e lacks the control-plane/cmd/chiefd diff guard"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF 'test-chief-e2e.sh'; then
+      echo "FAIL: B14: chief-e2e does not run the served-page suite"
+    fi
+    if ! printf '%s\n' "$block" | grep -qE 'actions/upload-artifact@[0-9a-f]{40}[[:space:]]+# v[0-9]+\.[0-9]+\.[0-9]+'; then
+      echo "FAIL: B14: chief-e2e failure upload is not SHA-pinned"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF 'if: failure()'; then
+      echo "FAIL: B14: chief-e2e failure upload is not failure-gated"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF 'CHIEF_E2E_ARTIFACT_DIR'; then
+      echo "FAIL: B14: chief-e2e does not retain temporary failure artifacts"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF 'actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0'; then
+      echo "FAIL: B14: chief-e2e lacks the SHA-pinned Node setup"
+    fi
+    if ! printf '%s\n' "$block" | grep -qF "node-version: '22'"; then
+      echo "FAIL: B14: chief-e2e does not select Node 22 for global WebSocket"
+    fi
+  fi
+  if ! grep -qF 'The `macos` and `chief-e2e` jobs are required gates.' "$REPO_ROOT/README.md"; then
+    echo "FAIL: B14: README CI required-checks entry lacks chief-e2e"
+  fi
+}
+
 run_check() { # run_check LABEL FILE [CHECKER] — runs a check and counts FAILs.
   local label="$1" file="$2" checker="${3:-check_workflow}"
   local out rc
@@ -516,6 +554,9 @@ for file in "$REPO_ROOT"/.github/workflows/*.yml "$REPO_ROOT"/.github/workflows/
     echo "FAIL: live $rel has generic security violations (see above)"
   fi
 done
+if [ -f "$LIVE" ]; then
+  run_check "live:chief-e2e" "$LIVE" check_chief_e2e || true
+fi
 if [ "$workflow_count" -eq 0 ]; then
   echo "FAIL: no workflow files found"
   FAIL_COUNT=$((FAIL_COUNT+1))
@@ -752,6 +793,20 @@ jobs:
     steps:
       - uses: some/action@v1
 EOF
+
+# CDT-960 AC6 mutation checks use the dedicated job/docs checker.
+f="$WORK/chief-e2e-no-guard.yml"
+sed -E 's/git diff --quiet/git diff --name-only/' "$LIVE" > "$f"
+BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-no-guard" "B14" "$f"
+f="$WORK/chief-e2e-moving-artifact.yml"
+sed -E 's|actions/upload-artifact@[0-9a-f]{40} # v[0-9.]+|actions/upload-artifact@v4|' "$LIVE" > "$f"
+BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-moving-artifact" "B14" "$f"
+f="$WORK/chief-e2e-no-node.yml"
+sed -E '/actions\/setup-node@/d' "$LIVE" > "$f"
+BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-no-node" "B14" "$f"
+f="$WORK/chief-e2e-node-20.yml"
+sed -E "s/node-version: '22'/node-version: '20'/" "$LIVE" > "$f"
+BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-node-20" "B14" "$f"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "PASS: ci-workflow-test"

@@ -285,6 +285,57 @@ jobs:
             -e GOFLAGS=-buildvcs=false -e DEVTEAM_RUNNER="$DEVTEAM_RUNNER" -e CI \
             "$IMAGE" sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'
 
+  # CDT-960 — served Chief browser suite. The guard skips untouched chiefd
+  # trees; the pinned image is built in-job just like chief-conformance.
+  chief-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - name: Detect chiefd changes
+        id: chiefd
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          RANGE=$(bash skills/release/resolve-event-range.sh)
+          if [ -z "$RANGE" ] || git diff --quiet "$RANGE" -- control-plane/cmd/chiefd/; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Lint container bind mounts
+        if: steps.chiefd.outputs.changed == 'true'
+        run: bash skills/spec-tooling/check-container-mounts.sh
+      - name: Build chief-conformance and run the served-page suite
+        if: steps.chiefd.outputs.changed == 'true'
+        env:
+          CHIEF_E2E_ARTIFACT_DIR: ${{ runner.temp }}/chief-e2e-artifacts
+        run: |
+          set -euo pipefail
+          export DOCKER_BIN="$(command -v docker)"
+          export DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}"
+          docker build -t chief-conformance:cdt-714 \
+            control-plane/cmd/chiefd/web/conformance
+          bash control-plane/cmd/chiefd/web/test-chief-e2e.sh
+      - name: Upload Chief e2e failure renders
+        if: failure() && steps.chiefd.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540e72e5b35a2792b89121a7 # v4.6.2
+        with:
+          name: chief-e2e-failure-${{ github.sha }}
+          path: ${{ runner.temp }}/chief-e2e-artifacts
+          if-no-files-found: warn
+          retention-days: 7
+
   # CDT-763-C12 (ruling R4): the conformance lane runs in CI. The lane builds
   # the pinned chief-conformance:cdt-714 image in-job from the committed
   # Dockerfile — the base digest and the chromium version gate stay verbatim

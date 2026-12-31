@@ -80,6 +80,12 @@ land.
 
 ## Stage 2 — Audit (ship-gate-council)
 
+Before the council procedure, run `bash skills/autopilot/chief-e2e-gate.sh`. Its
+`SKIP` result is evidence that the web path is unchanged; its `PASS` line names
+`test-chief-e2e.sh`, the final commit, and the case count for the ship council
+evidence. A `HALT BC7 chief-e2e` result stops the pipeline before Stage 2's
+council invocation or any ship action.
+
 On a clean card #1, run `ship-gate-council.md`'s procedure **before any ship
 action** — on **both** `pr` and `merge`. It appends **card #2** (same
 `run_id`) and yields the post-council effective decision: council **agree**

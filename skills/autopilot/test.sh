@@ -3068,6 +3068,110 @@ else
 fi
 
 # =============================================================================
+# CDT-960 AC7: chief-e2e-gate.sh skip/pass/stale/dirty/missing fixtures.
+# The fixture repo has a real origin/HEAD merge-base and a web-only branch diff.
+# =============================================================================
+GATE_REPO="$TMP/chief-e2e-gate-repo"
+GATE_RECORD="$TMP/chief-e2e-pass.json"
+GATE_HELPER="$SCRIPT_DIR/chief-e2e-gate.sh"
+if git init -q -b master "$GATE_REPO"; then
+  mkdir -p "$GATE_REPO/control-plane/cmd/chiefd/web"
+  printf 'base\n' > "$GATE_REPO/control-plane/cmd/chiefd/web/app.js"
+  printf 'base\n' > "$GATE_REPO/README.md"
+  git -C "$GATE_REPO" add README.md control-plane/cmd/chiefd/web/app.js
+  git -C "$GATE_REPO" -c user.name=e2e -c user.email=e2e@invalid commit -q -m base
+  git -C "$GATE_REPO" update-ref refs/remotes/origin/master HEAD
+  git -C "$GATE_REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+  git -C "$GATE_REPO" checkout -q -b feat/skip
+  printf 'skip\n' >> "$GATE_REPO/README.md"
+  git -C "$GATE_REPO" add README.md
+  git -C "$GATE_REPO" -c user.name=e2e -c user.email=e2e@invalid commit -q -m skip
+  SKIP_OUT=$(cd "$GATE_REPO" && bash "$GATE_HELPER" 2>&1); SKIP_RC=$?
+  if [ "$SKIP_RC" -eq 0 ] && printf '%s\n' "$SKIP_OUT" | grep -qF 'SKIP chief-e2e'; then
+    pass "cdt960 gate skip: web-untouched diff skips"
+  else
+    fail "cdt960 gate skip rc=$SKIP_RC out=$SKIP_OUT"
+  fi
+
+  git -C "$GATE_REPO" checkout -q -b feat/web master
+  printf 'web change\n' >> "$GATE_REPO/control-plane/cmd/chiefd/web/app.js"
+  git -C "$GATE_REPO" add control-plane/cmd/chiefd/web/app.js
+  git -C "$GATE_REPO" -c user.name=e2e -c user.email=e2e@invalid commit -q -m web
+  GATE_HEAD=$(git -C "$GATE_REPO" rev-parse HEAD)
+  jq -n --arg commit "$GATE_HEAD" --arg command 'bash control-plane/cmd/chiefd/web/test-chief-e2e.sh' \
+    '{commit:$commit,tree_clean:true,command:$command,result:"PASS",cases:25}' > "$GATE_RECORD"
+  PASS_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); PASS_RC=$?
+  if [ "$PASS_RC" -eq 0 ] && printf '%s\n' "$PASS_OUT" | grep -qF 'PASS chief-e2e:' \
+     && printf '%s\n' "$PASS_OUT" | grep -qF 'test-chief-e2e.sh'; then
+    pass "cdt960 gate pass: final-HEAD clean record cites the suite"
+  else
+    fail "cdt960 gate pass rc=$PASS_RC out=$PASS_OUT"
+  fi
+
+  jq '.commit = "0000000000000000000000000000000000000000"' "$GATE_RECORD" > "$GATE_RECORD.stale"
+  mv "$GATE_RECORD.stale" "$GATE_RECORD"
+  STALE_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); STALE_RC=$?
+  if [ "$STALE_RC" -eq 1 ] && printf '%s\n' "$STALE_OUT" | grep -qF 'HALT BC7 chief-e2e test-chief-e2e.sh: stale pass record'; then
+    pass "cdt960 gate stale-commit: stale record halts BC7"
+  else
+    fail "cdt960 gate stale rc=$STALE_RC out=$STALE_OUT"
+  fi
+
+  jq -n --arg commit "$GATE_HEAD" --arg command 'bash control-plane/cmd/chiefd/web/test-chief-e2e.sh' \
+    '{commit:$commit,tree_clean:true,command:$command,result:"PASS",cases:25}' > "$GATE_RECORD"
+  printf 'dirty\n' > "$GATE_REPO/dirty.txt"
+  DIRTY_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); DIRTY_RC=$?
+  rm -f "$GATE_REPO/dirty.txt"
+  if [ "$DIRTY_RC" -eq 1 ] && printf '%s\n' "$DIRTY_OUT" | grep -qF 'HALT BC7 chief-e2e test-chief-e2e.sh: invoking tree is dirty'; then
+    pass "cdt960 gate dirty-tree: dirty invoking tree halts BC7"
+  else
+    fail "cdt960 gate dirty rc=$DIRTY_RC out=$DIRTY_OUT"
+  fi
+
+  rm -f "$GATE_RECORD"
+  MISSING_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); MISSING_RC=$?
+  if [ "$MISSING_RC" -eq 1 ] && printf '%s\n' "$MISSING_OUT" | grep -qF 'HALT BC7 chief-e2e test-chief-e2e.sh: missing pass record'; then
+    pass "cdt960 gate missing-record: missing record halts BC7"
+  else
+    fail "cdt960 gate missing rc=$MISSING_RC out=$MISSING_OUT"
+  fi
+
+  # DRIVER-RULING-960-SHIP-1 item 4: a shipped ticket named in the known-fail
+  # register halts BC7; a different ticket with the same register passes.
+  git -C "$GATE_REPO" checkout -q -b feat/CDT-959 feat/web
+  mkdir -p "$GATE_REPO/control-plane/cmd/chiefd/web"
+  printf '%s\n' '[{"case":"demo","ticket":"CDT-959","match":"expected failure","reason":"temporary register entry"}]' \
+    > "$GATE_REPO/control-plane/cmd/chiefd/web/test-chief-e2e-known-fail.json"
+  git -C "$GATE_REPO" add control-plane/cmd/chiefd/web/test-chief-e2e-known-fail.json
+  git -C "$GATE_REPO" -c user.name=e2e -c user.email=e2e@invalid commit -q -m 'register names CDT-959'
+  TICKET_HEAD=$(git -C "$GATE_REPO" rev-parse HEAD)
+  jq -n --arg commit "$TICKET_HEAD" --arg command 'bash control-plane/cmd/chiefd/web/test-chief-e2e.sh' \
+    '{commit:$commit,tree_clean:true,command:$command,result:"PASS",cases:25}' > "$GATE_RECORD"
+  TICKET_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); TICKET_RC=$?
+  if [ "$TICKET_RC" -eq 1 ] && printf '%s\n' "$TICKET_OUT" | grep -qF 'HALT BC7 chief-e2e test-chief-e2e.sh: known-fail register names the shipped ticket CDT-959'; then
+    pass "cdt960 gate ticket-in-register: shipped ticket named in the register halts BC7"
+  else
+    fail "cdt960 gate ticket-in-register rc=$TICKET_RC out=$TICKET_OUT"
+  fi
+
+  git -C "$GATE_REPO" checkout -q -b feat/CDT-958 feat/CDT-959
+  printf 'other ticket\n' >> "$GATE_REPO/README.md"
+  git -C "$GATE_REPO" add README.md
+  git -C "$GATE_REPO" -c user.name=e2e -c user.email=e2e@invalid commit -q -m 'other ticket'
+  OTHER_HEAD=$(git -C "$GATE_REPO" rev-parse HEAD)
+  jq -n --arg commit "$OTHER_HEAD" --arg command 'bash control-plane/cmd/chiefd/web/test-chief-e2e.sh' \
+    '{commit:$commit,tree_clean:true,command:$command,result:"PASS",cases:25}' > "$GATE_RECORD"
+  OTHER_OUT=$(cd "$GATE_REPO" && CHIEF_E2E_PASS_RECORD="$GATE_RECORD" bash "$GATE_HELPER" 2>&1); OTHER_RC=$?
+  if [ "$OTHER_RC" -eq 0 ] && printf '%s\n' "$OTHER_OUT" | grep -qF 'PASS chief-e2e:'; then
+    pass "cdt960 gate ticket-not-in-register: another shipped ticket passes with the register present"
+  else
+    fail "cdt960 gate ticket-not-in-register rc=$OTHER_RC out=$OTHER_OUT"
+  fi
+else
+  fail "cdt960 gate fixture repository init failed"
+fi
+
+# =============================================================================
 # Summary
 # =============================================================================
 echo ""
