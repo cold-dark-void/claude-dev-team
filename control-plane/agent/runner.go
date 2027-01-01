@@ -216,6 +216,12 @@ func (n Native) CapturedIdle() (bool, bool) {
 	return capturedIdleReading(n.Stdout, false)
 }
 
+// CapturedWorkingTurn reports a structured working-turn source when the sink
+// provides one. Host output captures without that contract use the session tree.
+func (n Native) CapturedWorkingTurn() (bool, bool) {
+	return capturedWorkingTurnReading(n.Stdout)
+}
+
 // CapturedCompletedTurnIdle reports the completed-turn reading through the
 // additive sink seam. Sinks without it keep the legacy idle-only gate.
 func (n Native) CapturedCompletedTurnIdle() (bool, bool) {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
 )
@@ -34,7 +35,7 @@ const (
 // fields. A session's helper count is bounded by the host, not by this reader,
 // so the cap keeps one answer inside one page's worth of rows.
 const (
-	MaxSubagents        = 200
+	MaxSubagents        = agent.MaxSubagents
 	SubagentMetaByteCap = 1 << 20
 	SubagentDescRunes   = 200
 	SubagentErrRunes    = 300

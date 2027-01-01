@@ -285,6 +285,33 @@ func NewShimRunner(n Native) Runner {
 	}
 }
 
+const shimStderrTailBytes = 4096
+
+type shimStderrTail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *shimStderrTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(p) >= shimStderrTailBytes {
+		t.buf = append(t.buf[:0], p[len(p)-shimStderrTailBytes:]...)
+		return len(p), nil
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > shimStderrTailBytes {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-shimStderrTailBytes:]...)
+	}
+	return len(p), nil
+}
+
+func (t *shimStderrTail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
 // shimProcess is one runner process this agent supervises through its shim
 // (SPEC-044 CDT-829 AC1). The pid, the stdio peer, and the process all belong
 // to the shim: this agent holds no pipe the session needs.
@@ -292,10 +319,11 @@ type shimProcess struct {
 	conn ShimConn
 	pid  int
 
-	done     chan error
-	pumps    sync.WaitGroup
-	streams  []*shim.Stream
-	closeOne sync.Once
+	done       chan error
+	pumps      sync.WaitGroup
+	streams    []*shim.Stream
+	closeOne   sync.Once
+	stderrTail *shimStderrTail
 }
 
 // newShimProcess attaches the runner's two output streams and starts the pumps
@@ -308,7 +336,8 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 		_ = conn.Close()
 		return nil, err
 	}
-	p := &shimProcess{conn: conn, pid: rep.PID, done: make(chan error, 1)}
+	tail := &shimStderrTail{}
+	p := &shimProcess{conn: conn, pid: rep.PID, done: make(chan error, 1), stderrTail: tail}
 	for _, name := range []string{shim.OpStdout, shim.OpStderr} {
 		s, err := conn.Attach(name)
 		if err != nil {
@@ -318,7 +347,10 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 		p.streams = append(p.streams, s)
 		w := out
 		if name == shim.OpStderr {
-			w = errOut
+			if errOut == nil {
+				errOut = io.Discard
+			}
+			w = io.MultiWriter(errOut, tail)
 		}
 		p.pumps.Add(1)
 		go func(s *shim.Stream, w io.Writer) {
@@ -337,7 +369,7 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 		case err != nil:
 			p.done <- err
 		case ev.Code != 0:
-			p.done <- &shimExitError{code: ev.Code}
+			p.done <- &shimExitError{code: ev.Code, stderr: tail.String()}
 		default:
 			p.done <- nil
 		}
@@ -347,14 +379,23 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 
 // shimExitError names the runner's exit code for the supervision loop's
 // exitCode reading.
-type shimExitError struct{ code int }
+type shimExitError struct {
+	code   int
+	stderr string
+}
 
 func (e *shimExitError) Error() string {
+	if e.stderr != "" {
+		return fmt.Sprintf("agent: shim runner exited with code %d; stderr tail: %s", e.code, e.stderr)
+	}
 	return fmt.Sprintf("agent: shim runner exited with code %d", e.code)
 }
 
 // ExitCode is the code the runner exited with.
 func (e *shimExitError) ExitCode() int { return e.code }
+
+// StderrTail is the bounded runner stderr captured before the exit report.
+func (e *shimExitError) StderrTail() string { return e.stderr }
 
 // PID is the runner's OS process id — the shim's child, not this agent's.
 func (p *shimProcess) PID() int { return p.pid }

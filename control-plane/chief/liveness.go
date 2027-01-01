@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
 )
 
 // The host-session liveness reading (SPEC-044 ### CDT-859 AC1). The lease
@@ -27,10 +29,10 @@ import (
 // The session event vocabulary of the Grok session's events.jsonl, in the
 // host's own words: a turn, the tool calls inside it, and the turn's end.
 const (
-	sessionEventTurnStarted   = "turn_started"
-	sessionEventToolStarted   = "tool_started"
-	sessionEventToolCompleted = "tool_completed"
-	sessionEventTurnEnded     = "turn_ended"
+	sessionEventTurnStarted   = agent.SessionEventTurnStarted
+	sessionEventToolStarted   = agent.SessionEventToolStarted
+	sessionEventToolCompleted = agent.SessionEventToolCompleted
+	sessionEventTurnEnded     = agent.SessionEventTurnEnded
 	// sessionOutcomeCompleted is the turn-end outcome that names a turn that
 	// ended clean: a cancelled or failed turn is a session the host stopped,
 	// not one that finished its work.
@@ -53,11 +55,11 @@ const (
 	sessionUpdatesFile = "updates.jsonl"
 	// sessionUpdateTurnCompleted and sessionStopReasonError are the update
 	// stream's own words for a turn that ended in error.
-	sessionUpdateTurnCompleted = "turn_completed"
+	sessionUpdateTurnCompleted = agent.SessionUpdateTurnCompleted
 	sessionStopReasonError     = "error"
 	// subagentStatusRunning is the meta.json status word of a helper agent the
 	// host session is still waiting on.
-	subagentStatusRunning = "running"
+	subagentStatusRunning = agent.SubagentStatusRunning
 )
 
 // The turn-error kinds of SPEC-044 ### CDT-860 AC7, pinned from host evidence.
@@ -126,6 +128,9 @@ type Liveness struct {
 	// TurnEnded is the scan's first answer: the newest event is a turn end with
 	// the completed outcome.
 	TurnEnded bool `json:"turn_ended"`
+	// Working is the current structured turn/tool/update/subagent reading used
+	// by correction delivery; it is not an idle-turn verdict.
+	Working bool `json:"-"`
 	// BrokenToolChain names the structured shape of the final turn when its
 	// event sequence did not finish a tool call. BrokenToolTurnEndTS is the
 	// turn-end stamp; HealthyToolTurnEndTS is internal chain-reset evidence.
@@ -253,7 +258,10 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 				sessionID)), nil
 	}
 
-	l := Liveness{Host: string(host), SessionID: sessionID}
+	working, subagentRunning := agent.SessionWorkingTurnSignalsAt(string(host), sessionID,
+		sessiontree.Roots{Home: outputRoots.home, Cwd: outputRoots.cwd}, g.c.now())
+	l := Liveness{Host: string(host), SessionID: sessionID,
+		Working: working, SubagentRunning: subagentRunning}
 	evPath := filepath.Join(dir, "events.jsonl")
 	last, evReason := newestSessionEvent(evPath)
 	l.EventsSource = evPath
@@ -281,7 +289,6 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 	// — the reading's own ground, not a failure, so no reason is named.
 	if dir, _ := subagentsLocate(host, sessionID); dir != "" {
 		l.SubagentsSource = dir
-		l.SubagentRunning = anySubagentRunning(dir)
 	}
 	if last.Type == sessionEventTurnEnded && !l.SubagentRunning {
 		l.readBrokenToolChain(evPath, last)
@@ -601,23 +608,6 @@ func subagentSession(path string) bool {
 		raw = raw[:subagentPromptBound]
 	}
 	return strings.HasPrefix(strings.TrimLeft(string(raw), " \t\r\n"), subagentPromptPrefix)
-}
-
-// anySubagentRunning reports whether one helper agent's meta row still says
-// running. A subagent tree this read cannot read answers running: the guard is
-// AC4's live-helper guard, and an unreadable tree is no proof the session is
-// idle, so the reading fails closed and raises no finding on it.
-func anySubagentRunning(dir string) bool {
-	rows, _, _, err := readSubagents(dir)
-	if err != nil {
-		return true
-	}
-	for _, r := range rows {
-		if strings.EqualFold(strings.TrimSpace(r.State), subagentStatusRunning) {
-			return true
-		}
-	}
-	return false
 }
 
 // sessionDirLocate resolves the session directory of one host session and

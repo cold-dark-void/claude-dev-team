@@ -21,14 +21,18 @@ const (
 )
 
 type cdt958RestartObservation struct {
-	CorrectionSeq int64  `json:"correction_seq"`
-	Message       string `json:"message"`
-	Wire          string `json:"wire"`
+	CorrectionSeq  int64  `json:"correction_seq"`
+	Message        string `json:"message"`
+	Wire           string `json:"wire"`
+	ExitCode       int    `json:"exit_code,omitempty"`
+	StderrTail     string `json:"stderr_tail,omitempty"`
+	ExitCause      string `json:"exit_cause,omitempty"`
+	FurtherRestart bool   `json:"further_restart,omitempty"`
 }
 
 func cdt958RestartRecords(st *journal.State) []repairRowOf[cdt958RestartObservation] {
 	return repairRowsOf[cdt958RestartObservation](st, cdt958CorrectionRestartTarget,
-		func(obs cdt958RestartObservation) bool { return obs.CorrectionSeq != 0 })
+		func(obs cdt958RestartObservation) bool { return obs.CorrectionSeq != 0 && obs.ExitCause == "" })
 }
 
 func cdt958PriorRestart(records []repairRowOf[cdt958RestartObservation], latest CorrectionReport) *repairRowOf[cdt958RestartObservation] {
@@ -74,6 +78,166 @@ func cdt958CorrectionMessage(frame string) (string, bool) {
 
 func cdt958DeadlineFailure(correction CorrectionReport) bool {
 	return correction.State == CorrectionFailed
+}
+
+func cdt967WorkingTurn(live Liveness) bool {
+	return live.Working || live.SubagentRunning
+}
+
+func cdt967ExitRecords(st *journal.State) []repairRowOf[cdt958RestartObservation] {
+	return repairRowsOf[cdt958RestartObservation](st, cdt958CorrectionRestartTarget,
+		func(obs cdt958RestartObservation) bool { return obs.CorrectionSeq != 0 && obs.ExitCause != "" })
+}
+
+func cdt967ExitAfterRepair(st *journal.State, repairSeq, correctionSeq int64) bool {
+	for _, exit := range cdt967ExitRecords(st) {
+		if exit.Seq > repairSeq && exit.Observation.CorrectionSeq == correctionSeq {
+			return true
+		}
+	}
+	return false
+}
+
+func cdt967EpisodeRestartCount(st *journal.State, corrections []CorrectionReport,
+	latest CorrectionReport, message string) int {
+	records := cdt958RestartRecords(st)
+	sharedRecords := make([]agent.CorrectionRestartRecord, 0, len(records))
+	for _, record := range records {
+		sharedRecords = append(sharedRecords, agent.CorrectionRestartRecord{
+			CorrectionSeq: record.Observation.CorrectionSeq,
+			Message:       record.Observation.Message,
+			Wire:          record.Observation.Wire,
+		})
+	}
+	deliveries := make([]agent.CorrectionRestartDelivery, 0, len(corrections))
+	for _, correction := range corrections {
+		deliveries = append(deliveries, agent.CorrectionRestartDelivery{
+			Seq: correction.Seq, Message: correction.Message, Delivered: correction.State == CorrectionInjected,
+		})
+	}
+	return agent.CorrectionRestartCount(sharedRecords, deliveries, latest.Seq, message)
+}
+
+func (c *Chief) cdt967ExitBackoffActive(stamp string) bool {
+	at, err := journal.ParseTS(stamp)
+	if err != nil {
+		return false
+	}
+	wait := DefaultHandshakeRetryBackoff
+	if c.handshakeBackoff != 0 {
+		wait = c.handshakeBackoff
+	}
+	if wait <= 0 {
+		return false
+	}
+	return c.now().Sub(at) < wait
+}
+
+func (c *Chief) cdt967HaltExit(ctx context.Context, st *journal.State, detail string) error {
+	fresh, err := c.eng.RunState(ctx, st.RunID)
+	if err != nil {
+		return err
+	}
+	if fresh.Halt != nil && fresh.Halt.Reason == run.ReasonStalled && fresh.Halt.Detail == detail {
+		return nil
+	}
+	if fresh.IsSuspended() {
+		m := run.New(c.eng, fresh.RunID)
+		m.Slots = c.Queue
+		m.Now = c.now
+		token, err := m.Claim(ctx, fresh.Owner, fresh.Ticket, fresh.Workflow, fresh.Model)
+		if err != nil {
+			return err
+		}
+		return m.Halt(ctx, fresh.Owner, token, run.ReasonStalled, detail)
+	}
+	return c.haltRun(ctx, fresh, run.ReasonStalled, detail)
+}
+
+func cdt967FurtherRestartRecord(st *journal.State, latest CorrectionReport,
+	message string) *repairRowOf[cdt958RestartObservation] {
+	records := cdt958RestartRecords(st)
+	for i := len(records) - 1; i >= 0; i-- {
+		obs := records[i].Observation
+		if !obs.FurtherRestart || obs.CorrectionSeq != latest.Seq {
+			continue
+		}
+		raw := obs.Message
+		if raw == "" {
+			raw = obs.Wire
+		}
+		restartMessage, _ := cdt958CorrectionMessage(raw)
+		if restartMessage == message {
+			return &records[i]
+		}
+	}
+	return nil
+}
+
+func (c *Chief) cdt967ScanExit(ctx context.Context, st *journal.State,
+	latest CorrectionReport, message string, corrections []CorrectionReport) (bool, error) {
+	suspended := st.IsSuspended()
+	exits := cdt967ExitRecords(st)
+	var exit *repairRowOf[cdt958RestartObservation]
+	for i := len(exits) - 1; i >= 0; i-- {
+		if exits[i].Observation.CorrectionSeq == latest.Seq {
+			exit = &exits[i]
+			break
+		}
+	}
+	if exit == nil {
+		return false, nil
+	}
+	restarts := cdt967EpisodeRestartCount(st, corrections, latest, message)
+	if restarts == 0 {
+		return false, nil
+	}
+	further := cdt967FurtherRestartRecord(st, latest, message)
+	if further != nil {
+		if exit.Seq > further.Seq {
+			return true, c.cdt967HaltExit(ctx, st, exit.Observation.ExitCause)
+		}
+		if !suspended {
+			return true, nil
+		}
+		if c.cdt967ExitBackoffActive(further.TS) {
+			return true, nil
+		}
+		if err := c.cdt958RestartRunner(ctx, st.RunID); err != nil {
+			return true, err
+		}
+		if err := c.Correct(ctx, CorrectRequest{RunID: st.RunID, Message: message}); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
+	if restarts >= 2 {
+		return true, c.cdt967HaltExit(ctx, st, exit.Observation.ExitCause)
+	}
+	if !suspended {
+		return true, nil
+	}
+	if c.cdt967ExitBackoffActive(exit.TS) {
+		return true, nil
+	}
+	_, created, err := c.journalStepRow(ctx, st.RunID, cdt958CorrectionRestartTarget+"restart",
+		"one further restart after an immediate runner exit",
+		fmt.Sprintf("cdt958:correction-restart:%s:%d:further:%d", st.RunID, latest.Seq, exit.Seq),
+		cdt958RestartObservation{CorrectionSeq: latest.Seq, Message: message, Wire: latest.Message,
+			FurtherRestart: true})
+	if err != nil {
+		return true, err
+	}
+	if !created {
+		return true, nil
+	}
+	if err := c.cdt958RestartRunner(ctx, st.RunID); err != nil {
+		return true, err
+	}
+	if err := c.Correct(ctx, CorrectRequest{RunID: st.RunID, Message: message}); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func (c *Chief) cdt958RestartEvidence(ctx context.Context, runID string, repairSeq int64) bool {
@@ -310,6 +474,12 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 	if !ok {
 		return nil
 	}
+	if handled, err := c.cdt967ScanExit(ctx, st, latest, message, corrections); handled {
+		return err
+	}
+	if live, err := c.sessionLiveness().Liveness(ctx, st); err == nil && cdt967WorkingTurn(live) {
+		return nil
+	}
 	prior := cdt958PriorRestart(cdt958RestartRecords(st), latest)
 	if prior != nil && prior.Observation.CorrectionSeq < latest.Seq {
 		if !cdt958InjectedBetween(corrections, *prior, latest) {
@@ -363,6 +533,10 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 	}
 	if restart {
 		if err := c.cdt958RestartRunner(ctx, st.RunID); err != nil {
+			if fresh, stateErr := c.eng.RunState(ctx, st.RunID); stateErr == nil && prior != nil &&
+				cdt967ExitAfterRepair(fresh, prior.Seq, latest.Seq) {
+				return nil
+			}
 			// These refusals happen before a replacement runner exists. Leave the
 			// durable episode claim in place and retry on the next tick; other
 			// restart failures still land the AC3 halt.
@@ -373,6 +547,10 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 		}
 	}
 	if err := c.Correct(ctx, CorrectRequest{RunID: st.RunID, Message: message}); err != nil {
+		if fresh, stateErr := c.eng.RunState(ctx, st.RunID); stateErr == nil && prior != nil &&
+			cdt967ExitAfterRepair(fresh, prior.Seq, latest.Seq) {
+			return nil
+		}
 		return c.cdt958FailRestart(ctx, st, err)
 	}
 	return nil

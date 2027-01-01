@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1901,6 +1902,26 @@ func (a *Agent) capturedIdle(runID string) (bool, bool) {
 	return capturedIdleReading(a.runRunner(runID), false)
 }
 
+// WorkingTurnSource is the structured current-turn capture contract. The
+// second answer is false when the host names no turn/tool frame for it.
+type WorkingTurnSource interface {
+	WorkingTurn() (bool, bool)
+}
+
+type capturedWorkingTurn interface {
+	CapturedWorkingTurn() (bool, bool)
+}
+
+func capturedWorkingTurnReading(src any) (bool, bool) {
+	if s, ok := src.(capturedWorkingTurn); ok {
+		return s.CapturedWorkingTurn()
+	}
+	if s, ok := src.(WorkingTurnSource); ok {
+		return s.WorkingTurn()
+	}
+	return false, false
+}
+
 // CorrectionRunnerReady reads the live registration's session-loaded + idle
 // state, rather than a Chief record that can still name the previous spawn.
 func (a *Agent) CorrectionRunnerReady(runID, expectedSession string) bool {
@@ -2012,6 +2033,9 @@ func (a *Agent) capturedPremiseWitness(runID string) (mcpInitTS, turnBeginTS str
 // process — so the operator's correction resumes this same session. It returns
 // true when a stop frame landed.
 func (a *Agent) stopParkedToolCall(runID string, proc Process, haltTS string) bool {
+	if a.workingTurn(runID) {
+		return false
+	}
 	runner := a.runRunner(runID)
 	if src, ok := runner.(capturedPermissionAsk); ok {
 		frame, _, asked := src.CapturedPermissionRefusal()
@@ -2189,6 +2213,324 @@ func (a *Agent) markSteerWritten(runID string, requestID int) {
 	if w, ok := a.runRunner(runID).(markSteerWrittenMarker); ok {
 		w.MarkSteerWritten(requestID)
 	}
+}
+
+const (
+	SessionEventTurnStarted    = "turn_started"
+	SessionEventToolStarted    = "tool_started"
+	SessionEventToolCompleted  = "tool_completed"
+	SessionEventTurnEnded      = "turn_ended"
+	SessionUpdateTurnCompleted = acpwire.TurnEndUpdate
+	SubagentStatusRunning      = "running"
+
+	// MaxSubagents bounds the fresh helper rows read from one session tree.
+	MaxSubagents = 200
+
+	workingTurnTailBytes    = 64 << 10
+	workingTurnTailLines    = 1000
+	workingTurnSignalMaxAge = 30 * time.Minute
+)
+
+// readWorkingTurnTail reads only the newest structured session records. The
+// partial first line is dropped when the byte window starts inside one.
+func readWorkingTurnTail(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return nil
+	}
+	start := int64(0)
+	if info.Size() > workingTurnTailBytes {
+		start = info.Size() - workingTurnTailBytes
+	}
+	buf := make([]byte, info.Size()-start)
+	n, err := f.ReadAt(buf, start)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	buf = buf[:n]
+	if start > 0 {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return nil
+		}
+		buf = buf[i+1:]
+	}
+	lines := strings.Split(string(buf), "\n")
+	if len(lines) > workingTurnTailLines {
+		lines = lines[len(lines)-workingTurnTailLines:]
+	}
+	return lines
+}
+
+type workingTurnReading struct {
+	working  bool
+	readable bool
+	at       time.Time
+}
+
+type workingTurnEvent struct {
+	Type          string          `json:"type"`
+	TS            string          `json:"ts"`
+	Timestamp     json.RawMessage `json:"timestamp"`
+	TimestampUs   json.RawMessage `json:"timestamp_us"`
+	SessionUpdate string          `json:"sessionUpdate"`
+	Update        struct {
+		SessionUpdate string `json:"sessionUpdate"`
+	} `json:"update"`
+	Params struct {
+		Update struct {
+			SessionUpdate string `json:"sessionUpdate"`
+		} `json:"update"`
+	} `json:"params"`
+}
+
+func workingTurnRawInt(raw json.RawMessage) int64 {
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return n
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		n, _ = strconv.ParseInt(s, 10, 64)
+	}
+	return n
+}
+
+func (e workingTurnEvent) stamp() time.Time {
+	if e.TS != "" {
+		if at, err := journal.ParseTS(e.TS); err == nil {
+			return at
+		}
+	}
+	if us := workingTurnRawInt(e.TimestampUs); us > 0 {
+		return time.Unix(us/1_000_000, (us%1_000_000)*1000).UTC()
+	}
+	if sec := workingTurnRawInt(e.Timestamp); sec > 0 {
+		return time.Unix(sec, 0).UTC()
+	}
+	return time.Time{}
+}
+
+// workingTurnLines reads turn/tool kinds, never assistant or model text. The
+// newest structured stamp decides between the event and update logs.
+func workingTurnLines(lines []string, updates bool) workingTurnReading {
+	type stampedEvent struct {
+		kind string
+		at   time.Time
+	}
+	var events []stampedEvent
+	for _, line := range lines {
+		var ev workingTurnEvent
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		kind := ev.Type
+		if updates {
+			kind = ev.SessionUpdate
+			if kind == "" {
+				kind = ev.Update.SessionUpdate
+			}
+			if kind == "" {
+				kind = ev.Params.Update.SessionUpdate
+			}
+		}
+		switch kind {
+		case SessionEventTurnStarted, SessionEventToolStarted, acpwire.ToolCallOpen, acpwire.ToolCallUpdate, "turn_begin",
+			SessionEventToolCompleted, SessionEventTurnEnded, SessionUpdateTurnCompleted, "agent_message_chunk",
+			"agent_thought_chunk", acpwire.UserMessageUpdate:
+			events = append(events, stampedEvent{kind: kind, at: ev.stamp()})
+		}
+	}
+	allStamped := len(events) > 0
+	for _, ev := range events {
+		if ev.at.IsZero() {
+			allStamped = false
+			break
+		}
+	}
+	if allStamped {
+		sort.SliceStable(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
+	}
+
+	var reading workingTurnReading
+	last := ""
+	toolSeen := false
+	turnStartedSeen := false
+	for _, ev := range events {
+		switch ev.kind {
+		case SessionEventTurnStarted:
+			last = "working"
+			toolSeen = false
+			turnStartedSeen = true
+		case SessionEventToolStarted, acpwire.ToolCallOpen, acpwire.ToolCallUpdate, "turn_begin":
+			last = "working"
+			toolSeen = true
+		case "agent_message_chunk", "agent_thought_chunk", acpwire.UserMessageUpdate:
+			last = "working"
+		case SessionEventToolCompleted:
+			if toolSeen || !turnStartedSeen && last == "working" {
+				last = "working"
+			} else if last == "working" {
+				last = "ended"
+			}
+		case SessionEventTurnEnded, SessionUpdateTurnCompleted:
+			last = "ended"
+			toolSeen = false
+			turnStartedSeen = false
+		}
+		reading.working = last == "working"
+		reading.readable = true
+		if !ev.at.IsZero() || reading.at.IsZero() {
+			reading.at = ev.at
+		}
+	}
+	return reading
+}
+
+func newestWorkingTurnReading(events, updates workingTurnReading) workingTurnReading {
+	if !events.readable {
+		return updates
+	}
+	if !updates.readable {
+		return events
+	}
+	switch {
+	case events.at.IsZero() && updates.at.IsZero():
+		if events.working {
+			return events
+		}
+		return updates
+	case events.at.IsZero():
+		return updates
+	case updates.at.IsZero():
+		return events
+	case updates.at.After(events.at):
+		return updates
+	default:
+		return events
+	}
+}
+
+// SubagentRunning reads fresh host helper rows. An unreadable fresh tree or
+// row is running, not idle: the caller cannot prove that the session has no helper.
+func SubagentRunning(dir string) (bool, error) {
+	return SubagentRunningAt(dir, time.Now())
+}
+
+// SubagentRunningAt applies the same freshness and lexical row bound as the
+// session-tree working-turn read. The stat and content come from one open file.
+func SubagentRunningAt(dir string, now time.Time) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, "subagents"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return true, err
+	}
+	var named []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, "subagents", entry.Name(), "meta.json")
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return true, err
+		}
+		named = append(named, entry.Name())
+	}
+	if len(named) > MaxSubagents {
+		named = named[len(named)-MaxSubagents:]
+	}
+	for _, name := range named {
+		path := filepath.Join(dir, "subagents", name, "meta.json")
+		f, err := os.Open(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return true, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return true, err
+		}
+		if !now.Before(info.ModTime().Add(workingTurnSignalMaxAge)) {
+			_ = f.Close()
+			continue
+		}
+		raw, err := io.ReadAll(f)
+		_ = f.Close()
+		if err != nil {
+			return true, err
+		}
+		var meta struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return true, err
+		}
+		if strings.EqualFold(strings.TrimSpace(meta.Status), SubagentStatusRunning) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SessionWorkingTurnSignalsAt reads structured session signals at one clock
+// instant. The two answers let the Chief carry working and helper status from
+// one scan instead of reading the helper tree twice.
+func SessionWorkingTurnSignalsAt(host, sessionID string, roots sessiontree.Roots, now time.Time) (bool, bool) {
+	if host == "" || sessionID == "" {
+		return false, false
+	}
+	if roots.Home == nil || roots.Cwd == nil {
+		roots = sessiontree.Default
+	}
+	dir, reason := sessiontree.GrokSessionDir(host, sessionID, roots)
+	if reason != "" {
+		return false, false
+	}
+	if _, reason := sessiontree.TreeStat(dir, "session tree", "session path"); reason != "" {
+		return false, false
+	}
+	subagentRunning, err := SubagentRunningAt(dir, now)
+	if err != nil {
+		return true, true
+	}
+	events := workingTurnLines(readWorkingTurnTail(filepath.Join(dir, "events.jsonl")), false)
+	updates := workingTurnLines(readWorkingTurnTail(filepath.Join(dir, "updates.jsonl")), true)
+	reading := newestWorkingTurnReading(events, updates)
+	if reading.working && !reading.at.IsZero() &&
+		!now.Before(reading.at.Add(workingTurnSignalMaxAge)) {
+		reading.working = false
+	}
+	return reading.working || subagentRunning, subagentRunning
+}
+
+// SessionWorkingTurn reads only the host session's structured event, update,
+// and subagent signals. It never parses assistant/model output.
+func SessionWorkingTurn(host, sessionID string, roots sessiontree.Roots) bool {
+	working, _ := SessionWorkingTurnSignalsAt(host, sessionID, roots, time.Now())
+	return working
+}
+
+func (a *Agent) workingTurn(runID string) bool {
+	working, named := capturedWorkingTurnReading(a.runRunner(runID))
+	if named {
+		return working
+	}
+	working, _ = SessionWorkingTurnSignalsAt(a.runHost(runID), a.capturedID(runID),
+		a.sessionTreeRoots(), nowOr(a.Now))
+	return working
 }
 
 // SessionCorrectionHeld reports whether a user/received-prompt transcript
@@ -2867,12 +3209,13 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// session, its run files, and the held slot carry through.
 		link := NewCardLink(st)
 		if _, _, ok := terminalHaltCard(st.Ticket, st.AttemptTS, nil, link); ok {
-			// The halt's enforcement point (SPEC-044 ### CDT-854 AC2): a session
-			// that keeps working past its own halt card is stopped at the host
-			// transport — the permission ask refused where the host asks, the
-			// turn cancelled where it auto-approves. The runner stays alive: the
-			// stop is the tool call, so the operator's correction resumes this
-			// same session.
+			// The halt's enforcement point (SPEC-044 ### CDT-854 AC2) waits for
+			// turn_ended: a working turn keeps its slot and sends no cancel. Once
+			// ended, the permission ask is refused or the turn cancelled; the
+			// runner stays alive so the operator's correction resumes this session.
+			if !a.workingTurn(runID) {
+				a.freeSlot(ctx, ad)
+			}
 			a.stopParkedToolCall(runID, proc, parkedHaltTS(st))
 			return false, nil
 		}
@@ -2905,7 +3248,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// the park keeps its question, and the answer is the run's only resume.
 		link := NewCardLink(st)
 		if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed, link); ok {
-			if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
+			if err := a.haltWorkflow(ctx, m, token, runID, st.Ticket, halt); err != nil {
 				return true, err
 			}
 			consumed.note(at.path, at.index)
@@ -2928,7 +3271,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// consumed (SPEC-044 CDT-814 AC2 — the correction's resume reaches running
 	// inside that card's second).
 	if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed, link); ok {
-		if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
+		if err := a.haltWorkflow(ctx, m, token, runID, st.Ticket, halt); err != nil {
 			return true, err
 		}
 		// The park landed on this card, so it is the card the run's halt row
@@ -3084,8 +3427,9 @@ func (a *Agent) legStopOf(runID string) (string, int, bool) {
 // question the card asked, so the host session stays alive beside it — no
 // stop, no run-file removal, and the host slot stays held (D8), because the
 // session it parks is live and a released slot would let the host admit past
-// its cap while parked sessions live. The close belongs to the operator stop
-// or the operator's correction; the slot frees at the run's close.
+// its cap while parked sessions live. A working host turn defers the halt's
+// slot release and cancel enforcement until turn_ended. The close belongs to
+// the operator stop or the operator's correction; the slot frees at the run's close.
 //
 // The row lands before anything else is touched (AC2), and the machine call
 // presents the live lease token: a refusal means this supervisor is no longer
@@ -3093,9 +3437,13 @@ func (a *Agent) legStopOf(runID string) (string, int, bool) {
 // is the deliberate divergence from haltPremise's stop-then-halt order, which
 // stops first because its record was already closed.
 func (a *Agent) haltWorkflow(ctx context.Context, m *run.Machine, token int64,
-	ticket string, halt terminalHalt) error {
+	runID string, ticket string, halt terminalHalt) error {
 	cause := workflowHaltCause(ticket, halt)
-	if err := m.Halt(ctx, a.owner(), token, run.ReasonWorkflowHalt, cause); err != nil {
+	var options []run.HaltOption
+	if a.workingTurn(runID) {
+		options = append(options, run.WithDeferSlotRelease())
+	}
+	if err := m.Halt(ctx, a.owner(), token, run.ReasonWorkflowHalt, cause, options...); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrWorkflowHalt, cause, err)
 	}
 	// Parked: the session, the run files, and the host slot stay (D8). The
@@ -3509,6 +3857,218 @@ func blockingConditionLabel(raw json.RawMessage) (string, bool) {
 	return "", false
 }
 
+const (
+	cdt967CorrectionRestartTarget = "correction_restart:runner/restart"
+	cdt967CorrectionExitTarget    = "correction_restart:runner/exit"
+)
+
+type cdt967ExitObservation struct {
+	CorrectionSeq int64  `json:"correction_seq"`
+	ExitCode      int    `json:"exit_code"`
+	StderrTail    string `json:"stderr_tail"`
+	ExitCause     string `json:"exit_cause"`
+}
+
+// CorrectionRestartRecord is one restart observation in the shared episode
+// counter; the wire and message fields retain their journal representation.
+type CorrectionRestartRecord struct {
+	CorrectionSeq int64  `json:"correction_seq"`
+	Message       string `json:"message"`
+	Wire          string `json:"wire"`
+}
+
+type cdt967RestartObservation = CorrectionRestartRecord
+
+// CorrectionRestartDelivery is one delivery projection of a steer effect.
+type CorrectionRestartDelivery struct {
+	Seq       int64
+	Message   string
+	Delivered bool
+}
+
+func cdt967CorrectionText(message string) string {
+	_, text := correctionFrameSignature(message)
+	return text
+}
+
+func cdt967RawIntentText(intent json.RawMessage) string {
+	var in struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(intent, &in) != nil {
+		return ""
+	}
+	return in.Message
+}
+
+func cdt967IntentText(intent json.RawMessage) string {
+	return cdt967CorrectionText(cdt967RawIntentText(intent))
+}
+
+// CorrectionRestartCount applies the shared episode loop and completion
+// predicate to neutral journal projections from either supervisor.
+func CorrectionRestartCount(records []CorrectionRestartRecord, deliveries []CorrectionRestartDelivery,
+	latestSeq int64, message string) int {
+	count := 0
+	for _, record := range records {
+		raw := record.Message
+		if raw == "" {
+			raw = record.Wire
+		}
+		_, restartMessage := acpwire.SteerFrameSignature(raw)
+		if restartMessage != message || record.CorrectionSeq > latestSeq {
+			continue
+		}
+		completed := false
+		for _, delivery := range deliveries {
+			if delivery.Seq <= record.CorrectionSeq || delivery.Seq >= latestSeq || !delivery.Delivered {
+				continue
+			}
+			_, deliveryMessage := acpwire.SteerFrameSignature(delivery.Message)
+			if deliveryMessage == message {
+				completed = true
+				break
+			}
+		}
+		if !completed {
+			count++
+		}
+	}
+	return count
+}
+
+func cdt967Delivered(effect journal.RecordedEffect) bool {
+	if effect.OutcomeSeq == 0 {
+		return false
+	}
+	var outcome struct {
+		Delivered bool `json:"delivered"`
+	}
+	return json.Unmarshal(effect.Outcome, &outcome) == nil && outcome.Delivered
+}
+
+func cdt967CorrectionRestartEpisode(st *journal.State) (restarts int, correctionSeq int64, active bool) {
+	if st == nil {
+		return 0, 0, false
+	}
+	var records []CorrectionRestartRecord
+	for _, repair := range st.Repairs {
+		if repair.Target != cdt967CorrectionRestartTarget {
+			continue
+		}
+		var obs cdt967RestartObservation
+		if json.Unmarshal([]byte(repair.Observation), &obs) != nil || obs.CorrectionSeq == 0 {
+			continue
+		}
+		records = append(records, obs)
+		if obs.CorrectionSeq > correctionSeq {
+			correctionSeq = obs.CorrectionSeq
+		}
+	}
+	var latest *journal.RecordedEffect
+	for i := range st.Effects {
+		effect := &st.Effects[i]
+		if effect.Effect == EffectSteer && (latest == nil || effect.Seq > latest.Seq) {
+			latest = effect
+		}
+	}
+	if latest == nil {
+		return len(records), correctionSeq, len(records) > 0
+	}
+	if latest.Seq > correctionSeq {
+		correctionSeq = latest.Seq
+	}
+	message := cdt967IntentText(latest.Intent)
+	if message == "" {
+		return 0, correctionSeq, false
+	}
+	deliveries := make([]CorrectionRestartDelivery, 0, len(st.Effects))
+	for _, effect := range st.Effects {
+		if effect.Effect != EffectSteer {
+			continue
+		}
+		deliveries = append(deliveries, CorrectionRestartDelivery{
+			Seq: effect.Seq, Message: cdt967RawIntentText(effect.Intent), Delivered: cdt967Delivered(effect),
+		})
+	}
+	restarts = CorrectionRestartCount(records, deliveries, latest.Seq, message)
+	if restarts == 0 || cdt967Delivered(*latest) {
+		return restarts, correctionSeq, false
+	}
+	return restarts, correctionSeq, true
+}
+
+func cdt967ExitCount(st *journal.State) int {
+	if st == nil {
+		return 0
+	}
+	n := 0
+	for _, repair := range st.Repairs {
+		if repair.Target == cdt967CorrectionExitTarget {
+			n++
+		}
+	}
+	return n
+}
+
+func cdt967ExitCause(exitErr error, proc Process) (code int, tail, cause string) {
+	code = exitCode(exitErr)
+	if p, ok := proc.(interface{ StderrTail() string }); ok {
+		tail = strings.TrimSpace(p.StderrTail())
+	}
+	var source interface{ StderrTail() string }
+	if tail == "" && errors.As(exitErr, &source) {
+		tail = strings.TrimSpace(source.StderrTail())
+	}
+	if len(tail) > shimStderrTailBytes {
+		tail = tail[len(tail)-shimStderrTailBytes:]
+	}
+	cause = fmt.Sprintf("runner exited (code %d)", code)
+	if tail != "" {
+		cause += ": " + tail
+	}
+	return code, tail, cause
+}
+
+func (a *Agent) cdt967RunnerExit(ctx context.Context, m *run.Machine, token int64,
+	runID string, proc Process, exitErr error, hs *handshake, ad *admission,
+	st *journal.State, restarts int, correctionSeq int64) error {
+	code, tail, cause := cdt967ExitCause(exitErr, proc)
+	observation, err := json.Marshal(cdt967ExitObservation{
+		CorrectionSeq: correctionSeq, ExitCode: code, StderrTail: tail, ExitCause: cause,
+	})
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("cdt967:correction-exit:%s:%d", runID, cdt967ExitCount(st)+1)
+	if err := m.RepairKeyed(ctx, a.owner(), token, cdt967CorrectionExitTarget,
+		string(observation), "replacement runner exited at once", key); err != nil {
+		return err
+	}
+	if err := a.closeOpenSteers(ctx, m, token, runID, cause); err != nil {
+		return err
+	}
+	if restarts <= 1 {
+		a.freeSlot(ctx, ad)
+		if err := m.SuspendClose(ctx, a.owner(), token, 0, "", nil,
+			journal.SuspendPayload{Detail: cause}); err != nil {
+			return err
+		}
+		removeRunFiles(runID)
+		return nil
+	}
+	reason := run.ReasonStalled
+	if hs.active() && a.capturedID(runID) == "" {
+		reason = run.ReasonHandshakeFailed
+	}
+	a.freeSlot(ctx, ad)
+	if err := m.Halt(ctx, a.owner(), token, reason, cause); err != nil {
+		return err
+	}
+	removeRunFiles(runID)
+	return nil
+}
+
 // runnerExit is the terminal step: the host CLI exited on its own. A clean
 // exit completes the run; a failing exit fails it with the reason the exit
 // code names.
@@ -3554,6 +4114,11 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 		return nil
 	}
 	code := exitCode(exitErr)
+	if code != 0 {
+		if restarts, correctionSeq, active := cdt967CorrectionRestartEpisode(st); active {
+			return a.cdt967RunnerExit(ctx, m, token, runID, proc, exitErr, hs, ad, st, restarts, correctionSeq)
+		}
+	}
 	if hs.active() && a.capturedID(runID) == "" {
 		cause := fmt.Sprintf("the %s child exited (code %d) before its session/new "+
 			"response named a session id", a.runRunner(runID).Name(), code)
@@ -4022,6 +4587,14 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 	// tick's queue.
 	idle, named := a.capturedIdle(runID)
 	idleOpen := idle && named
+	working, workingRead := false, false
+	workingTurn := func() bool {
+		if !workingRead {
+			working = a.workingTurn(runID)
+			workingRead = true
+		}
+		return working
+	}
 	queueWait := a.steerQueueWait()
 	if a.completedTurnIdleOpen(runID) {
 		// AC4 gives a correction owed to a completed turn one SPEC-065
@@ -4099,7 +4672,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// (SPEC-057 CDT-855-C1 AC5): no answer past the bound closes the
 			// pair failed with a reason naming the bound.
 			wait := a.steerAnswerWait()
-			if now.Sub(w.at) >= wait {
+			if now.Sub(w.at) >= wait && !workingTurn() {
 				if !steerRequestShared(sd, w.requestID, e.Seq) {
 					a.disarmSteerAnswer(runID, w.requestID)
 				}
@@ -4126,6 +4699,9 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			}
 		}
 		boundary, open := a.steerBoundaryOpen(runID, e.TS, idleOpen)
+		if workingTurn() {
+			open = false
+		}
 		if !open || !haveLine {
 			// No boundary yet (SPEC-058 CDT-874-C4 AC3): an unwritten
 			// correction past the queue bound closes failed with a reason
@@ -4134,7 +4710,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// governed the same way — this supervision can never write it.
 			// Rows this supervision wrote (sd.written) keep the answer-wait
 			// branch above: the queue bound never overrides it.
-			if steerQueueExpired(e.TS, now, queueWait) {
+			if steerQueueExpired(e.TS, now, queueWait) && !workingTurn() {
 				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq,
 					steerIntentRequestID(e.Intent),
 					steerQueueBoundReason(queueWait)); err != nil {
@@ -4315,7 +4891,7 @@ func steerIntentRequestID(intent json.RawMessage) int {
 // refusal is one that lands before the run ends. A halt that lands inside the
 // close leaves the close to Complete's own ErrHaltOwnsTheClose fold.
 func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64,
-	runID string) error {
+	runID string, terminalReason ...string) error {
 	st, err := m.State(ctx)
 	if err != nil {
 		return err
@@ -4365,6 +4941,9 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 			a.disarmSteerAnswer(runID, requestID)
 		}
 		reason := SteerRunEndedReason
+		if len(terminalReason) > 0 && terminalReason[0] != "" {
+			reason = terminalReason[0]
+		}
 		if failedErr != "" {
 			reason = failedErr
 		}

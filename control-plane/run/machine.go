@@ -31,7 +31,6 @@ type Machine struct {
 	// row. control-plane/queue.Queue satisfies it; the node agent wires it from
 	// the admission the run carries.
 	Slots SlotReleaser
-
 	// LiveStamps is the in-memory liveness overlay (SPEC-062 AC3): the run's
 	// last-output and last-heartbeat times as its resident supervisor holds
 	// them, refreshed on every poll and beat tick. The journal's rows for those
@@ -455,7 +454,7 @@ func (m *Machine) Watchdog(ctx context.Context, owner string, token int64) (bool
 	}
 	detail := fmt.Sprintf("no heartbeat for %s, stall limit %s (last liveness %s)",
 		quiet, limit, st.HeartbeatTS)
-	_, _, err = m.halt(ctx, owner, token, ReasonStalled, detail, m.stallGate())
+	_, _, err = m.halt(ctx, owner, token, ReasonStalled, detail, m.stallGate(), false)
 	switch {
 	case errors.Is(err, errNotStalled):
 		return false, nil
@@ -503,6 +502,18 @@ func (m *Machine) stallGate() haltGate {
 // rolls the transaction back, so the run keeps its retry budget.
 type haltGate func(ctx context.Context, tx *journal.Tx, st *journal.State) error
 
+type haltOptions struct {
+	deferSlotRelease bool
+}
+
+// HaltOption is one call-scoped halt setting.
+type HaltOption func(*haltOptions)
+
+// WithDeferSlotRelease keeps a workflow halt's held slot until turn_ended.
+func WithDeferSlotRelease() HaltOption {
+	return func(options *haltOptions) { options.deferSlotRelease = true }
+}
+
 // releaseSlot closes the run's held slot inside the caller's state transaction
 // (SPEC-044 CDT-838 AC1). The queue's rows are side-effect rows, so the fold is
 // legal while the replayed state is running, and on a parked halt whose close
@@ -513,8 +524,11 @@ type haltGate func(ctx context.Context, tx *journal.Tx, st *journal.State) error
 // the state the transition lands on, and the queue journals it on the release
 // row.
 func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
-	st *journal.State, cause string) error {
+	st *journal.State, cause string, deferSlotRelease ...bool) error {
 	if m.Slots == nil {
+		return nil
+	}
+	if len(deferSlotRelease) > 0 && deferSlotRelease[0] && cause == haltStateName(ReasonWorkflowHalt) {
 		return nil
 	}
 	if st.Status == journal.StatusNew || st.Status == journal.StatusClaimed {
@@ -527,15 +541,22 @@ func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
 // Halt moves the run to halted:<reason> and journals the reason with its retry
 // budget (AC6). When that reason's budget is already spent it refuses and
 // writes nothing: the caller fails the run instead.
-func (m *Machine) Halt(ctx context.Context, owner string, token int64, reason, detail string) error {
-	_, _, err := m.halt(ctx, owner, token, reason, detail, nil)
+func (m *Machine) Halt(ctx context.Context, owner string, token int64, reason, detail string,
+	options ...HaltOption) error {
+	var opts haltOptions
+	for _, option := range options {
+		if option != nil {
+			option(&opts)
+		}
+	}
+	_, _, err := m.halt(ctx, owner, token, reason, detail, nil, opts.deferSlotRelease)
 	return err
 }
 
 // halt is the Halt primitive. gate, when non-nil, runs inside the same
 // transaction as the halt event.
 func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, detail string,
-	gate haltGate) (int64, bool, error) {
+	gate haltGate, deferSlotRelease bool) (int64, bool, error) {
 	budget, err := RetryBudget(reason)
 	if err != nil {
 		return 0, false, err
@@ -557,7 +578,7 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 				}
 			}
 			// Every halt closes the held slot or open wait in its own transaction.
-			if err := m.releaseSlot(ctx, tx, st, haltStateName(reason)); err != nil {
+			if err := m.releaseSlot(ctx, tx, st, haltStateName(reason), deferSlotRelease); err != nil {
 				return transition{}, err
 			}
 			ev, err := m.event(journal.KindRunHalted, journal.HaltPayload{
