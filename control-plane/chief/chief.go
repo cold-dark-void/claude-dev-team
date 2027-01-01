@@ -23,6 +23,7 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
 // Surface is one existing plugin Surface the Chief routes to. The Chief
@@ -1933,6 +1934,39 @@ type CorrectRequest struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
+func (c *Chief) adoptCorrectionResume(ctx context.Context, st *journal.State, host hostadapter.Host) (bool, error) {
+	rep, ok := c.shimAdoptable(st.RunID, host)
+	if !ok {
+		return false, nil
+	}
+	errc := c.startSupervisedAdopt(st.RunID, hostadapter.AdoptRequest{
+		RunID: st.RunID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model, Host: host,
+		InflightRequestID: rep.RequestID, Idle: rep.Idle,
+		OperatorResume: true, CorrectionResume: true,
+	})
+	if err := c.resumeWatch(ctx, st.RunID, st.LastSeq, errc); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// correctionNeedsSupervision reports whether a halted run's lease no longer
+// proves a resident supervision. A direct steer can queue the correction, but
+// the resume must then adopt or spawn a runner before it reads running.
+func (c *Chief) correctionNeedsSupervision(ctx context.Context, st *journal.State) bool {
+	if st.Status != journal.StatusHalted || st.Halt == nil {
+		return false
+	}
+	lease, err := run.New(c.eng, st.RunID).ReadLease(ctx)
+	if errors.Is(err, journal.ErrNoLease) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	return lease.Takeable(c.now())
+}
+
 // Correct queues one correction (AC4 of CDT-648, SPEC-044 ### CDT-828 AC1): the
 // C6 steer path — the host adapter encodes the host's control-message frame and
 // hands it to the node agent's steer verb, which records the intent row and
@@ -1993,12 +2027,46 @@ func (c *Chief) Correct(ctx context.Context, req CorrectRequest) error {
 		return err
 	}
 	if st.Status == journal.StatusHalted && st.Halt != nil {
-		// Parked and completed-turn sessions already have the agent's direct
-		// steer-resume door. Other halted runs need the session-resume spawn;
-		// the operator correction marker keeps that resume budget-free.
-		direct := st.IsParked()
-		if !direct && c.Adapter != nil {
+		// A live supervision keeps the direct steer-resume door. When the lease
+		// no longer proves one, adopt or spawn before resuming; otherwise try
+		// the agent's structured idle door before replacing the session.
+		needsSupervision := c.correctionNeedsSupervision(ctx, st)
+		direct := st.IsParked() && !needsSupervision
+		if !direct && !needsSupervision && c.Adapter != nil {
 			direct = c.Adapter.CorrectionCompletedTurnIdle(req.RunID)
+		}
+		if !direct && !needsSupervision && c.Adapter != nil {
+			steerCount := func(state *journal.State) int {
+				n := 0
+				for _, effect := range state.Effects {
+					if effect.Effect == agent.EffectSteer {
+						n++
+					}
+				}
+				return n
+			}
+			before := steerCount(st)
+			err := c.Adapter.Steer(ctx, c.eng, hostadapter.SteerRequest{
+				RunID: req.RunID, Host: host, SessionID: session, Message: req.Message,
+			})
+			if err == nil {
+				fresh, stateErr := c.eng.RunState(ctx, req.RunID)
+				if stateErr != nil {
+					return stateErr
+				}
+				if fresh.Status == journal.StatusRunning || steerCount(fresh) > before {
+					return nil
+				}
+			} else if !errors.Is(err, agent.ErrNotRunning) && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if !direct {
+			adopted, err := c.adoptCorrectionResume(ctx, st, host)
+			if err != nil {
+				return err
+			}
+			direct = adopted
 		}
 		if !direct {
 			resumeHost, sessionID, premise, err := c.resumeRoute(ctx, req.RunID, haltedResumeWording)

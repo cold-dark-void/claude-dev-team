@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -441,10 +442,19 @@ func sink(w, fallback io.Writer) io.Writer {
 	return w
 }
 
+// runMeta is the attempt metadata shared by native and shim processes.
+type runMeta struct {
+	runSeq atomic.Int64
+}
+
+func (m *runMeta) SetRunSeq(seq int64) { m.runSeq.Store(seq) }
+func (m *runMeta) RunSeq() int64       { return m.runSeq.Load() }
+
 // nativeProcess is one child of this agent.
 type nativeProcess struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	runMeta
 
 	doneOnce sync.Once
 	done     chan error

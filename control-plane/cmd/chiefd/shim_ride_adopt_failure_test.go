@@ -155,8 +155,8 @@ func TestAdoptionFailureLeavesTheShimRiderRunning(t *testing.T) {
 	if n := countKind(t, eng, runID, journal.KindRunHalted); n != 0 {
 		t.Errorf("run %s carries %d run_halted rows, want none (SPEC-044 M8/AC15)", runID, n)
 	}
-	if n := countEffect(t, eng, runID, agent.EffectStart); n != 1 {
-		t.Errorf("run %s carries %d %s rows, want the seed's one intent: the adoption's failure "+
+	if n := countEffectIntents(t, eng, runID, agent.EffectStart); n != 1 {
+		t.Errorf("run %s carries %d %s intents, want the seed's one: the adoption's failure "+
 			"re-spawned the run", runID, n, agent.EffectStart)
 	}
 

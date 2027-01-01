@@ -96,14 +96,20 @@ Considered and rejected:
   request id, chiefd journals `agent.steer` outcome `delivered: true,
   injected: true, at: <answer stamp>, request_id: <n>`, the session echoes the
   correction text, and the request id is distinct from the premise/handshake
-  and prior steer ids.  
+  and prior steer ids. CDT-972 amendment: when the capture latch is cleared, the
+  idle reading comes from the session's structured event/update/subagent records;
+  a newest `turn_ended` with no live turn, open tool call, or running subagent
+  opens delivery even when the turn ended before the correction's queue stamp.
   Verify: bash control-plane/test.sh
 - **AC2.** After a chiefd restart/takeover (shim reattach; `adopted attempt N`),
   an adopted runner whose session was already idle before the adoption delivers
   corrections queued before the adoption (intent persisted in the journal) and
   corrections queued after the adoption, at the first tick and without waiting
   for a post-adoption boundary frame; the idle reading survives reattach, no
-  correction is delivered twice, and request ids stay unique across the restart.  
+  correction is delivered twice, and request ids stay unique across the restart.
+  The same structured idle reading applies to a halted or parked adopted run when
+  the capture latch was cleared; adoption reuses its live runner rather than
+  spawning a replacement.
   Verify: bash control-plane/test.sh
 - **AC3.** A queued correction that cannot be delivered reads `failed` with a
   named reason within a bounded time, and a live run with a failed correction

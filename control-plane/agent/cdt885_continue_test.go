@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestCDT885CompletedTurnCorrectionResumesHaltedRun(t *testing.T) {
 	if err := m.Start(context.Background(), deadOwner, token, "sonnet"); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePIDFile(runID, 999999, 999999); err != nil {
+	if err := writePIDFile(runID, os.Getpid(), os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Halt(context.Background(), deadOwner, token, run.ReasonOperatorHalt, "stopped"); err != nil {

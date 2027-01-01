@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
@@ -49,8 +50,8 @@ type takeoverCandidate struct {
 // takeoverSet folds every run's replayed state and returns the closed
 // selection set (SPEC-044 M1, AC1): `running` or `claimed` (spawn-pending: a
 // claim row, no run_started) whose lease has expired, or `halted:stalled`.
-// Nothing else is ever selected — not the other named halts, not the terminal
-// states, not `new`, not the reconcile.JournalRun pseudo-Run.
+// CDT-972 adds a takeable-lease parked halt only when a live shim proves its
+// adopted runner can be reattached; every other state stays unselected.
 //
 // The read folds each run's replayed state once through the shared attempt
 // read model, then reads only the lease row: no queue or slot read (P4). The
@@ -102,6 +103,18 @@ func (c *Chief) takeoverSet(ctx context.Context) ([]takeoverCandidate, error) {
 			continue
 		}
 		cand, ok := takeoverSelect(st, lease, hasLease, now)
+		if !ok && st.Status == journal.StatusHalted && st.IsParked() &&
+			(!hasLease || lease.Takeable(now)) {
+			host, hostErr := c.hostFromJournal(ctx, id)
+			if hostErr == nil && host != "" {
+				if _, adoptable := c.shimAdoptable(id, host); adoptable {
+					cand = takeoverCandidate{RunID: id, State: st.Name(), Owner: st.Owner,
+						Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
+						WallclockCapS: st.WallclockCapS, IterationCapS: st.IterationCapS}
+					ok = true
+				}
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -571,6 +584,7 @@ func (c *Chief) takeoverAdopt(ctx context.Context, cand takeoverCandidate,
 	errc := c.startSupervisedAdopt(cand.RunID, hostadapter.AdoptRequest{
 		RunID: cand.RunID, Ticket: cand.Ticket, Workflow: cand.Workflow,
 		Model: cand.Model, Host: host, InflightRequestID: rep.RequestID,
+		OperatorResume: strings.HasPrefix(cand.State, string(journal.StatusHalted)+":"),
 		// The shim's sticky idle reading seeds the reattached capture
 		// (SPEC-058 AC2): nil stays nil, and the capture stays frame-derived.
 		Idle: rep.Idle,
@@ -827,22 +841,15 @@ func (c *Chief) takeoverConfirmed(ctx context.Context, runID string, since int64
 }
 
 // takeoverRoadRow reports whether a run's rows past seq since name the road a
-// takeover took: the adoption's `adopted attempt N` stint, a spawn intent, a
-// resume, or a fresh start. Every one is a road's own write — the takeover adds
-// no event kind of its own (SPEC-044 M3).
+// takeover took. The adoption stint and fresh start use spawnProved; a resume
+// additionally carries run_resumed, the resume verb's own road row.
 func takeoverRoadRow(events []journal.Event, since int64) bool {
+	if spawnProved(events, since) {
+		return true
+	}
 	for _, ev := range events {
-		if ev.Seq <= since {
-			continue
-		}
-		switch ev.Kind {
-		case journal.KindStintStarted, journal.KindRunStarted, journal.KindRunResumed:
+		if ev.Seq > since && ev.Kind == journal.KindRunResumed {
 			return true
-		case journal.KindSideEffect:
-			var ef journal.Effect
-			if err := jsonUnmarshal(ev.Payload, &ef); err == nil && ef.Effect == agent.EffectStart {
-				return true
-			}
 		}
 	}
 	return false

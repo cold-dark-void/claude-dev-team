@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -66,11 +67,27 @@ func (a *Agent) AdoptWithRunner(ctx context.Context, eng *journal.Engine,
 // the handshake again would open a second one), no new event kind. The claim
 // row is the takeover record, the stint row names the road, and every row after
 // them is the loop's own.
-func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequest) error {
+func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequest) (retErr error) {
 	m := run.New(eng, req.RunID)
 	if a.Now != nil {
 		m.Now = a.Now
 	}
+	var token int64
+	claimed := false
+	supervisionEntered := false
+	var adoptedProc Process
+	defer func() {
+		if retErr == nil || !claimed || errors.Is(retErr, context.Canceled) || supervisionEntered {
+			return
+		}
+		if adoptedProc != nil {
+			if st, err := m.State(context.Background()); err == nil {
+				_ = a.closeAdoptedStart(context.Background(), m, token, st, adoptedProc, retErr)
+			}
+			return
+		}
+		_ = a.failSpawn(context.Background(), m, token, req.RunID, 0, 0, nil, retErr)
+	}()
 	st0, err := m.State(ctx)
 	if err != nil {
 		return err
@@ -90,13 +107,18 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	// The re-adoption's premise renderer must travel with the verb: the run's
 	// PENDING premise row carries the text, and the crash window it names is
 	// performed on the session this client just took over (SPEC-044 CDT-665).
-	token, err := a.claim(ctx, m, req)
+	token, err = a.claim(ctx, m, req)
 	if err != nil {
 		return err
 	}
+	claimed = true
 	if st, err := m.State(ctx); err == nil && st.Status == journal.StatusHalted &&
 		resumesHalt(st, req.OperatorResume) {
-		if err := m.Resume(ctx, a.owner(), token); err != nil {
+		if req.CorrectionResume {
+			if err := m.ResumeCorrection(ctx, a.owner(), token); err != nil {
+				return err
+			}
+		} else if err := m.Resume(ctx, a.owner(), token); err != nil {
 			return err
 		}
 	}
@@ -125,12 +147,14 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	}
 	spawnSeq := st.LastSeq
 	proc, err := a.attachShim(ctx, m, token, req.RunID)
+	adoptedProc = proc
 	if err != nil {
 		return err
 	}
 	// Adoption reuses an already-open session and writes no session/new
 	// handshake, so it does not register the fresh-start per-host bound; the
 	// premise poll keeps its legacy clock unless a reload bound is present.
+	supervisionEntered = true
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame, resumeSuppressesPremiseFallback: true},
 		// No continue prompt: the adopted session was never unloaded, so
@@ -160,31 +184,61 @@ func (a *Agent) attachShim(ctx context.Context, m *run.Machine, token int64,
 		return nil, fmt.Errorf("%w: the run's runner carries no shim reattach route",
 			ErrNoRunnerSelected)
 	}
-	proc, err := ad.Adopt(runID)
+	unlockAttempt, err := lockRunAttemptExclusive(runID)
 	if err != nil {
 		return nil, err
 	}
+	defer unlockAttempt()
+	proc, err := ad.Adopt(runID)
+	if err != nil {
+		if proc != nil {
+			return proc, a.adoptLegFailed(runID, proc, "adopt the runner", err)
+		}
+		return nil, err
+	}
+	st, err := m.State(ctx)
+	if err != nil {
+		return proc, a.adoptLegFailed(runID, proc, "read the run state", err)
+	}
+	runSeq := latestEffectSeq(st, EffectStart)
+	if runSeq == 0 {
+		runSeq = st.LastSeq
+	}
+	setRunSeq(proc, runSeq)
 	rec := pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(),
-		StartedTS:  time.Now().Unix(),
+		StartedTS: time.Now().Unix(), RunSeq: runSeq,
 		RunnerType: a.runRunner(runID).Name()}
 	if socketed, ok := proc.(shimSocketed); ok {
 		rec.ShimSocket = socketed.ShimSocket()
 	}
-	if err := writePIDRecord(runID, rec); err != nil {
-		return nil, a.adoptLegFailed(runID, proc, "record the adopted runner", err)
+	if err := writePIDRecordSerialized(runID, rec); err != nil {
+		return proc, a.adoptLegFailed(runID, proc, "record the adopted runner", err)
 	}
-	st, err := m.State(ctx)
-	if err != nil {
-		return nil, a.adoptLegFailed(runID, proc, "read the run state", err)
+	if err := a.closeAdoptedStart(ctx, m, token, st, proc, nil); err != nil {
+		return proc, a.adoptLegFailed(runID, proc, "close the pending start", err)
 	}
 	// The road the journal names (SPEC-044 CDT-829 AC5): the adoption reattached
 	// to the attempt the run already had — the count of start intents is
 	// unchanged — while the fallback row names a fresh one.
 	label := fmt.Sprintf("adopted attempt %d", countEffects(st, EffectStart))
 	if err := m.Stint(ctx, a.owner(), token, label); err != nil {
-		return nil, a.adoptLegFailed(runID, proc, "journal the adoption", err)
+		return proc, a.adoptLegFailed(runID, proc, "journal the adoption", err)
 	}
 	return proc, nil
+}
+
+func (a *Agent) closeAdoptedStart(ctx context.Context, m *run.Machine, token int64,
+	st *journal.State, proc Process, cause error) error {
+	pending, found := pendingIntent(st, EffectStart)
+	if !found {
+		return nil
+	}
+	outcome := map[string]any{"pid": proc.PID(), "attempt": countEffects(st, EffectStart)}
+	if cause != nil {
+		outcome["error"] = cause.Error()
+	}
+	_, err := m.Outcome(ctx, a.owner(), token, pending.Seq, EffectStart, outcome)
+	return err
 }
 
 // adoptLegFailed is one adoption leg's outcome. The fixed leg releases the

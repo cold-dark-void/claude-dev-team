@@ -77,7 +77,7 @@ func suspendedLeaseLoss(m *run.Machine, token int64, spawnSeq *int64) bool {
 // release a stop makes (SPEC-044 CDT-721 AC1).
 func (a *Agent) unloadParkedRunner(runID string, proc Process) {
 	a.stopQuiet(runID, proc, DefaultGrace)
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 }
 
 // SuspendBlockers is the boundary report SPEC-054 AC4 asks for: what one run's

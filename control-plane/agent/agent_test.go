@@ -2433,6 +2433,9 @@ func TestRunnerExitAfterOperatorHaltLeavesTheHalt(t *testing.T) {
 		t.Fatal(err)
 	}
 	exitErr := proc.Wait()
+	if err := writePIDFile(runID, proc.PID(), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}, nil); err != nil {
 		t.Fatalf("runnerExit: %v", err)
@@ -5659,7 +5662,7 @@ func TestSteerOnAParkedRunResumesBeforeItSteers(t *testing.T) {
 	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePIDFile(runID, 999999, 999999); err != nil {
+	if err := writePIDFile(runID, os.Getpid(), os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
 	cause := "the last autopilot card of ticket CDT-731 is a halt: " +
@@ -7452,6 +7455,9 @@ func TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	exitErr := proc.Wait()
+	if err := writePIDFile(runID, proc.PID(), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
 
 	barrier := &haltOnReleaseAdmitter{m: m, owner: owner, token: token}
 	ad := &admission{adm: barrier, token: token}

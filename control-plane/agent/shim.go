@@ -318,6 +318,7 @@ func (t *shimStderrTail) String() string {
 type shimProcess struct {
 	conn ShimConn
 	pid  int
+	runMeta
 
 	done       chan error
 	pumps      sync.WaitGroup

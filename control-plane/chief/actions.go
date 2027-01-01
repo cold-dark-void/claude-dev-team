@@ -507,10 +507,10 @@ func (c *Chief) resumeConfirmed(ctx context.Context, runID string, since int64) 
 	return resumeRoadRow(events, since), nil
 }
 
-// resumeRoadRow reports whether a run's rows past seq since name the road a
-// resumed spawn took. It is chief.takeoverRoadRow's set minus run_resumed, which
-// is the resume verb's own write on this seam.
-func resumeRoadRow(events []journal.Event, since int64) bool {
+// spawnProved reports the road rows shared by resume and takeover. A start
+// intent is not proof until a successful outcome closes: the pidfile and runner
+// exist only after that outcome.
+func spawnProved(events []journal.Event, since int64) bool {
 	for _, ev := range events {
 		if ev.Seq <= since {
 			continue
@@ -520,11 +520,28 @@ func resumeRoadRow(events []journal.Event, since int64) bool {
 			return true
 		case journal.KindSideEffect:
 			var ef journal.Effect
-			if err := jsonUnmarshal(ev.Payload, &ef); err == nil &&
-				(ef.Effect == agent.EffectStart || ef.Effect == agent.EffectSession) {
+			if err := jsonUnmarshal(ev.Payload, &ef); err != nil {
+				continue
+			}
+			if ef.Effect == agent.EffectSession {
 				return true
+			}
+			if ef.Effect == agent.EffectStart && len(ef.Outcome) > 0 && string(ef.Outcome) != "null" {
+				var outcome struct {
+					Error string `json:"error"`
+					PID   int    `json:"pid"`
+				}
+				if jsonUnmarshal(ef.Outcome, &outcome) == nil && outcome.Error == "" && outcome.PID > 0 {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// resumeRoadRow excludes run_resumed, the resume verb's own write on this
+// seam; takeoverRoadRow adds that row for its resume road.
+func resumeRoadRow(events []journal.Event, since int64) bool {
+	return spawnProved(events, since)
 }

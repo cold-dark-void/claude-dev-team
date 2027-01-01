@@ -456,6 +456,10 @@ type AdoptRequest struct {
 	// true when the session was idle, false when it was not. It seeds the
 	// reattached capture before the first tick — nil seeds nothing.
 	Idle *bool
+	// OperatorResume and CorrectionResume carry the existing resume gates to
+	// the node agent when a halted run is reattached rather than spawned.
+	OperatorResume   bool
+	CorrectionResume bool
 }
 
 // Adopter is the node agent's optional reattach verb. The adapter asks for it
@@ -501,7 +505,8 @@ func (a *Adapter) Adopt(ctx context.Context, eng *journal.Engine,
 	err = adopter.AdoptSupervise(ctx, eng, agent.StartRequest{
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, PremiseFrame: premiseFrame,
-		Host: string(req.Host),
+		Host: string(req.Host), OperatorResume: req.OperatorResume,
+		CorrectionResume: req.CorrectionResume,
 	}, cap)
 	return cap, err
 }

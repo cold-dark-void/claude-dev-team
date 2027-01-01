@@ -850,7 +850,7 @@ func (a *Agent) runRunner(runID string) Runner {
 }
 
 // superviseRun is the start verb on the run's registered runner.
-func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req StartRequest) error {
+func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req StartRequest) (retErr error) {
 	if err := validRunID(req.RunID); err != nil {
 		return err
 	}
@@ -926,10 +926,27 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		}
 	}
 
-	token, err := a.claim(ctx, m, req)
+	var token int64
+	claimed := false
+	spawnEntered := false
+	var supervisedProc Process
+	// failSpawn is idempotent: spawn may already have closed the intent and
+	// rollback, so this second close is a no-op rather than an intentional retry.
+	defer func() {
+		if retErr == nil || !claimed || errors.Is(retErr, context.Canceled) {
+			return
+		}
+		if spawnEntered && supervisedProc != nil {
+			_ = a.failSpawn(context.Background(), m, token, req.RunID, 0, 0, supervisedProc, retErr)
+		} else {
+			_ = a.failSpawn(context.Background(), m, token, req.RunID, 0, 0, nil, retErr)
+		}
+	}()
+	token, err = a.claim(ctx, m, req)
 	if err != nil {
 		return err
 	}
+	claimed = true
 
 	// The operator's resume of a parked run moves it back to running on the
 	// no-budget edge (SPEC-054 AC2, D3): the same attempt, no retry budget, and
@@ -988,12 +1005,13 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		}
 	}
 
+	spawnEntered = true
 	proc, dir, spawnSeq, err := a.spawn(ctx, m, token, req.RunID, command, args, req.Env, eng.Path())
 	if err != nil {
 		return err
 	}
+	supervisedProc = proc
 	if err := a.journalHostVersionUnverified(ctx, m, token, req); err != nil {
-		_ = proc.Stop(0)
 		return err
 	}
 	// A `session/load` reload rides the AC1 reload bound, sized from the session
@@ -1219,6 +1237,11 @@ func (a *Agent) claim(ctx context.Context, m *run.Machine, req StartRequest) (in
 func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	runID, command string, args, extraEnv []string,
 	journalPath string) (Process, string, int64, error) {
+	unlockAttempt, err := lockRunAttemptExclusive(runID)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer unlockAttempt()
 	st, err := m.State(ctx)
 	if err != nil {
 		return nil, "", 0, err
@@ -1251,11 +1274,12 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	runner := a.runRunner(runID)
 	proc, err := runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
 		Name: containerName(runID), RunID: runID, JournalPath: journalPath})
+	setRunSeq(proc, seq)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, a.failSpawn(ctx, m, token, runID, seq, attempt, proc, err)
 	}
 	rec := pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(),
-		StartedTS: time.Now().Unix()}
+		StartedTS: time.Now().Unix(), RunSeq: seq}
 	rec.RunnerType = runner.Name()
 	if rec.RunnerType == RunnerContainer {
 		rec.Container = containerName(runID)
@@ -1266,21 +1290,52 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	if socketed, ok := proc.(shimSocketed); ok {
 		rec.ShimSocket = socketed.ShimSocket()
 	}
-	if err := writePIDRecord(runID, rec); err != nil {
-		_ = proc.Stop(0)
-		return nil, "", 0, err
+	if err := writePIDRecordSerialized(runID, rec); err != nil {
+		return nil, "", 0, a.failSpawn(ctx, m, token, runID, seq, attempt, proc, err)
 	}
 	outcome := map[string]any{"pid": proc.PID(), "attempt": attempt}
 	if _, err := m.Outcome(ctx, a.owner(), token, seq, EffectStart, outcome); err != nil {
-		_ = proc.Stop(0)
-		return nil, "", 0, err
+		return nil, "", 0, a.failSpawn(ctx, m, token, runID, seq, attempt, proc, err)
 	}
 	// Progress is liveness: a stint journals the attempt that just began.
 	if err := m.Stint(ctx, a.owner(), token, fmt.Sprintf("attempt %d", attempt)); err != nil {
-		_ = proc.Stop(0)
-		return nil, "", 0, err
+		return nil, "", 0, a.failSpawn(ctx, m, token, runID, seq, attempt, proc, err)
 	}
 	return proc, dir, spawnSeq, nil
+}
+
+// failSpawn closes the start pair and folds a failed spawn off running. The
+// outcome write and the halt are best-effort under a lost lease; the original
+// cause remains the error returned to the caller.
+func (a *Agent) failSpawn(ctx context.Context, m *run.Machine, token int64,
+	runID string, seq int64, attempt int, proc Process, cause error) error {
+	if proc != nil {
+		_ = proc.Stop(0)
+		a.removeRunFilesOwned(runID, proc)
+	}
+	st, stateErr := m.State(context.Background())
+	var outcomeErr error
+	if stateErr == nil {
+		for _, e := range st.Effects {
+			if e.Effect == EffectStart && (seq == 0 || e.Seq == seq) && e.Pending() {
+				_, outcomeErr = m.Outcome(context.Background(), a.owner(), token, e.Seq, EffectStart,
+					map[string]any{"pid": 0, "attempt": attempt, "error": cause.Error()})
+				break
+			}
+		}
+	}
+	var rollbackErr error
+	if stateErr == nil && (st.Status == journal.StatusRunning || st.Status == journal.StatusClaimed) {
+		rollbackErr = m.Halt(context.Background(), a.owner(), token, run.ReasonStalled,
+			"agent start failed: "+cause.Error())
+		if rollbackErr != nil {
+			rollbackErr = m.Fail(context.Background(), a.owner(), token, "agent-start-failed")
+		}
+	}
+	if stateErr != nil {
+		return errors.Join(cause, stateErr)
+	}
+	return errors.Join(cause, outcomeErr, rollbackErr)
 }
 
 // inheritedDir is the working directory a runner child inherits from this
@@ -1438,7 +1493,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					return fmt.Errorf("agent: state after heartbeat failure: %w", stateErr)
 				}
 				if pendingEffect(st, EffectStop) || st.IsTerminal() || closedByOperator(st) {
-					removeRunFiles(runID)
+					a.removeRunFilesOwned(runID, proc)
 					return nil
 				}
 				if st.IsSuspended() && parkedAfter(st, spawnSeq) {
@@ -1892,14 +1947,39 @@ func capturedIdleReading(src any, completed bool) (bool, bool) {
 }
 
 func (a *Agent) capturedCompletedIdle(runID string) (bool, bool) {
-	return capturedIdleReading(a.runRunner(runID), true)
+	completed, named := capturedIdleReading(a.runRunner(runID), true)
+	if named {
+		return completed, true
+	}
+	return a.capturedIdle(runID)
 }
 
-// capturedIdle reports the idle reading one run's runner capture holds, and
-// whether its host names it: (false,false) when that runner carries no output
-// capture, the host names no idle frame, or the session is not idle.
+// capturedIdle reports the current idle reading, using the session's
+// structured turn records when the capture's own writes cleared its latch.
 func (a *Agent) capturedIdle(runID string) (bool, bool) {
-	return capturedIdleReading(a.runRunner(runID), false)
+	idle, named := capturedIdleReading(a.runRunner(runID), false)
+	working, workingNamed := capturedWorkingTurnReading(a.runRunner(runID))
+	if workingNamed && working {
+		return false, named
+	}
+	if named && !idle {
+		toolTS, toolNamed := a.capturedToolBoundary(runID)
+		turnTS := a.capturedTurnEndTS(runID)
+		if toolNamed && toolTS != "" && (turnTS == "" || toolTS >= turnTS) {
+			// A newer open tool boundary is more current than a stale session
+			// tree; only a newer turn end can reopen the structured idle leg.
+			return false, named
+		}
+	}
+	structuredIdle, structuredNamed := SessionIdleTurnSignalsAt(a.runHost(runID), a.capturedID(runID),
+		a.sessionTreeRoots(), nowOr(a.Now))
+	if structuredNamed && structuredIdle && (!workingNamed || !working) {
+		return true, true
+	}
+	if named {
+		return idle, true
+	}
+	return structuredIdle, structuredNamed
 }
 
 // WorkingTurnSource is the structured current-turn capture contract. The
@@ -2269,6 +2349,7 @@ func readWorkingTurnTail(path string) []string {
 
 type workingTurnReading struct {
 	working  bool
+	ended    bool
 	readable bool
 	at       time.Time
 }
@@ -2384,6 +2465,7 @@ func workingTurnLines(lines []string, updates bool) workingTurnReading {
 			turnStartedSeen = false
 		}
 		reading.working = last == "working"
+		reading.ended = last == "ended"
 		reading.readable = true
 		if !ev.at.IsZero() || reading.at.IsZero() {
 			reading.at = ev.at
@@ -2485,26 +2567,26 @@ func SubagentRunningAt(dir string, now time.Time) (bool, error) {
 	return false, nil
 }
 
-// SessionWorkingTurnSignalsAt reads structured session signals at one clock
-// instant. The two answers let the Chief carry working and helper status from
-// one scan instead of reading the helper tree twice.
-func SessionWorkingTurnSignalsAt(host, sessionID string, roots sessiontree.Roots, now time.Time) (bool, bool) {
+// sessionTurnReading scans the structured session and helper signals once.
+// helperUnreadable preserves the fail-closed helper reading separately from an
+// unreadable session tree.
+func sessionTurnReading(host, sessionID string, roots sessiontree.Roots, now time.Time) (workingTurnReading, bool, bool) {
 	if host == "" || sessionID == "" {
-		return false, false
+		return workingTurnReading{}, false, false
 	}
 	if roots.Home == nil || roots.Cwd == nil {
 		roots = sessiontree.Default
 	}
 	dir, reason := sessiontree.GrokSessionDir(host, sessionID, roots)
 	if reason != "" {
-		return false, false
+		return workingTurnReading{}, false, false
 	}
 	if _, reason := sessiontree.TreeStat(dir, "session tree", "session path"); reason != "" {
-		return false, false
+		return workingTurnReading{}, false, false
 	}
 	subagentRunning, err := SubagentRunningAt(dir, now)
 	if err != nil {
-		return true, true
+		return workingTurnReading{}, subagentRunning, true
 	}
 	events := workingTurnLines(readWorkingTurnTail(filepath.Join(dir, "events.jsonl")), false)
 	updates := workingTurnLines(readWorkingTurnTail(filepath.Join(dir, "updates.jsonl")), true)
@@ -2513,7 +2595,32 @@ func SessionWorkingTurnSignalsAt(host, sessionID string, roots sessiontree.Roots
 		!now.Before(reading.at.Add(workingTurnSignalMaxAge)) {
 		reading.working = false
 	}
+	return reading, subagentRunning, false
+}
+
+// SessionWorkingTurnSignalsAt reads structured session signals at one clock
+// instant. The two answers let the Chief carry working and helper status from
+// one scan instead of reading the helper tree twice.
+func SessionWorkingTurnSignalsAt(host, sessionID string, roots sessiontree.Roots, now time.Time) (bool, bool) {
+	reading, subagentRunning, helperUnreadable := sessionTurnReading(host, sessionID, roots, now)
+	if helperUnreadable {
+		return true, true
+	}
 	return reading.working || subagentRunning, subagentRunning
+}
+
+// SessionIdleTurnSignalsAt reports a current turn_ended reading from the
+// session's structured event/update logs and helper rows. The second answer
+// is false when those records cannot prove either idle or working state.
+func SessionIdleTurnSignalsAt(host, sessionID string, roots sessiontree.Roots, now time.Time) (bool, bool) {
+	reading, subagentRunning, helperUnreadable := sessionTurnReading(host, sessionID, roots, now)
+	if helperUnreadable {
+		return false, true
+	}
+	if !reading.readable || subagentRunning || reading.working || !reading.ended {
+		return false, reading.readable || subagentRunning
+	}
+	return true, true
 }
 
 // SessionWorkingTurn reads only the host session's structured event, update,
@@ -2958,7 +3065,7 @@ func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonHandshakeFailed, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrHandshakeFailed, cause, err)
 	}
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return fmt.Errorf("%w: %s", ErrHandshakeFailed, cause)
 }
 
@@ -2978,7 +3085,7 @@ func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonPremiseUndelivered, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrPremiseUndelivered, cause, err)
 	}
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return fmt.Errorf("%w: %s", ErrPremiseUndelivered, cause)
 }
 
@@ -3145,7 +3252,7 @@ func (a *Agent) completeRun(ctx context.Context, m *run.Machine, token int64,
 	// AC1. The child's exit lands in runnerExit, and its guard leaves a
 	// completed run alone — this path returns first.
 	a.stopQuiet(runID, proc, DefaultGrace)
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return true
 }
 
@@ -4011,8 +4118,20 @@ func cdt967ExitCount(st *journal.State) int {
 	return n
 }
 
+const ownStopSource = "our own suspend/stop/restart step"
+
 func cdt967ExitCause(exitErr error, proc Process) (code int, tail, cause string) {
 	code = exitCode(exitErr)
+	signal := syscall.Signal(0)
+	var exitErrOS *exec.ExitError
+	if errors.As(exitErr, &exitErrOS) {
+		if status, ok := exitErrOS.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			signal = status.Signal()
+			if code < 0 {
+				code = 128 + int(signal)
+			}
+		}
+	}
 	if p, ok := proc.(interface{ StderrTail() string }); ok {
 		tail = strings.TrimSpace(p.StderrTail())
 	}
@@ -4023,7 +4142,11 @@ func cdt967ExitCause(exitErr error, proc Process) (code int, tail, cause string)
 	if len(tail) > shimStderrTailBytes {
 		tail = tail[len(tail)-shimStderrTailBytes:]
 	}
-	cause = fmt.Sprintf("runner exited (code %d)", code)
+	if code == 143 || signal == syscall.SIGTERM {
+		cause = fmt.Sprintf("runner exited (code %d; SIGTERM from %s)", code, ownStopSource)
+	} else {
+		cause = fmt.Sprintf("runner exited (code %d)", code)
+	}
 	if tail != "" {
 		cause += ": " + tail
 	}
@@ -4054,7 +4177,7 @@ func (a *Agent) cdt967RunnerExit(ctx context.Context, m *run.Machine, token int6
 			journal.SuspendPayload{Detail: cause}); err != nil {
 			return err
 		}
-		removeRunFiles(runID)
+		a.removeRunFilesOwned(runID, proc)
 		return nil
 	}
 	reason := run.ReasonStalled
@@ -4065,7 +4188,7 @@ func (a *Agent) cdt967RunnerExit(ctx context.Context, m *run.Machine, token int6
 	if err := m.Halt(ctx, a.owner(), token, reason, cause); err != nil {
 		return err
 	}
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return nil
 }
 
@@ -4080,6 +4203,11 @@ func (a *Agent) cdt967RunnerExit(ctx context.Context, m *run.Machine, token int6
 // not label a run whose capture already holds the id.
 func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, exitErr error, hs *handshake, ad *admission) error {
+	unlockAttempt, err := lockRunAttemptExclusive(runID)
+	if err != nil {
+		return err
+	}
+	defer unlockAttempt()
 	// A stop in flight owns the close (the stop verb journals the outcome and
 	// the halt); a completion in flight means the run is already closed; and a
 	// named halt is the close the stop verb already made — halted:<reason> is
@@ -4093,8 +4221,11 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	if err != nil {
 		return err
 	}
+	if runAttemptDiffers(st, proc) || runRecordDiffers(runID, proc) {
+		return nil
+	}
 	if pendingEffect(st, EffectStop) || st.IsTerminal() {
-		removeRunFiles(runID)
+		a.removeRunFilesOwned(runID, proc)
 		return nil
 	}
 	// A parked halt whose session exits on its own is the park's premise
@@ -4110,7 +4241,7 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 		return nil
 	}
 	if st.Status == journal.StatusHalted {
-		removeRunFiles(runID)
+		a.removeRunFilesOwned(runID, proc)
 		return nil
 	}
 	code := exitCode(exitErr)
@@ -4133,7 +4264,7 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 			// SuspendClose can land after the entry read; re-read before
 			// deciding that the released lease belongs to a suspended run.
 			if suspendedLeaseLoss(m, token, nil) {
-				removeRunFiles(runID)
+				a.removeRunFilesOwned(runID, proc)
 				return nil
 			}
 		}
@@ -4149,13 +4280,13 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 			// The halt landed inside the close's fence: the close's own replayed
 			// state names it, so the fold below is the reading — no exit error,
 			// no row (SPEC-044 CDT-830 AC2).
-			return a.haltOwnedClose(ctx, m, ad, runID)
+			return a.haltOwnedClose(ctx, m, ad, runID, proc)
 		}
-		removeRunFiles(runID)
+		a.removeRunFilesOwned(runID, proc)
 		return err
 	}
 	err = m.Fail(ctx, a.owner(), token, fmt.Sprintf("runner-exited:%d", code))
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return err
 }
 
@@ -4164,7 +4295,7 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 // run files and gives the host slot back, the shape the guard read folds for a
 // park (SPEC-044 CDT-731 AC7); every other halt is the stop verb's close, so the
 // run files go with it (SPEC-044 CDT-830 AC2).
-func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admission, runID string) error {
+func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admission, runID string, proc Process) error {
 	st, err := m.State(ctx)
 	if err != nil {
 		return err
@@ -4173,7 +4304,7 @@ func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admissio
 		a.freeSlot(ctx, ad)
 		return nil
 	}
-	removeRunFiles(runID)
+	a.removeRunFilesOwned(runID, proc)
 	return nil
 }
 
@@ -5317,6 +5448,19 @@ func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message s
 	return a.SteerFrame(ctx, eng, runID, message, nil)
 }
 
+// recordedRunnerLive proves the pidfile can back a resume. A container's
+// client can exit while its container remains live, so Docker answers that case.
+func (a *Agent) recordedRunnerLive(runID string, rec pidRecord) (bool, error) {
+	if rec.Container != "" {
+		cs, ok := a.runRunner(runID).(containerStopper)
+		if !ok {
+			return false, ErrNoRunnerSelected
+		}
+		return cs.ContainerRunning(rec.Container)
+	}
+	return rec.RunnerPID > 0 && probePID(rec.RunnerPID) == processAlive, nil
+}
+
 // SteerFrame is the steer verb with the journaled seq in hand
 // (SPEC-044 ### CDT-854 AC1): render turns the message into the host's wire
 // frame and receives the seq of the `agent.steer` intent row this verb journals
@@ -5364,6 +5508,15 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		// The pre-pidfile window: no recorded process, nothing to deliver to.
 		return fmt.Errorf("%w: %s has no recorded runner pid yet", ErrNotRunning, runID)
 	}
+	if st.Status != journal.StatusRunning {
+		live, liveErr := a.recordedRunnerLive(runID, rec)
+		if liveErr != nil {
+			return liveErr
+		}
+		if !live {
+			return fmt.Errorf("%w: %s has no live runner process", ErrNotRunning, runID)
+		}
+	}
 	// The answer mark (SPEC-059 ### CDT-883 AC2): a steer that arrives while the
 	// run's capture holds a question open IS that question's answer — from the
 	// ask park, from the card park AC4 leaves behind (the workflow halt moved
@@ -5391,7 +5544,9 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		// reason. A non-parked halt with a completed-turn session is also a
 		// resume door: the correction must reach that live session rather than
 		// sit queued until the five-minute bound.
-		if !st.IsParked() && !(a.completedTurnIdleOpen(runID) && !asked) {
+		idle, idleNamed := a.capturedIdle(runID)
+		completedIdle := a.completedTurnIdleOpen(runID)
+		if !st.IsParked() && !((idleNamed && idle || completedIdle) && !asked) {
 			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 		}
 		if st.Status == journal.StatusHalted {
@@ -5616,6 +5771,7 @@ type pidRecord struct {
 	RunnerPID     int        `json:"runner_pid"`
 	SupervisorPID int        `json:"supervisor_pid"`
 	StartedTS     int64      `json:"started_unix"`
+	RunSeq        int64      `json:"run_seq,omitempty"`
 	RunnerType    RunnerType `json:"runner_type,omitempty"`
 	Container     string     `json:"container,omitempty"`
 	// ShimSocket is the socket of the shim that owns this runner
@@ -5699,11 +5855,157 @@ func steerPath(runID string) string {
 	return filepath.Join(mroot, agentRunsRelPath, runID+".steer")
 }
 
+type runSequenced interface {
+	RunSeq() int64
+}
+
+type runSeqSetter interface {
+	SetRunSeq(int64)
+}
+
+func setRunSeq(proc Process, seq int64) {
+	if setter, ok := proc.(runSeqSetter); ok {
+		setter.SetRunSeq(seq)
+	}
+}
+
+func recordNamesProcess(rec pidRecord, proc Process) bool {
+	if proc == nil || proc.PID() <= 0 || rec.RunnerPID <= 0 {
+		return false
+	}
+	if rec.RunnerPID != proc.PID() {
+		return false
+	}
+	if sequenced, ok := proc.(runSequenced); ok && sequenced.RunSeq() > 0 && rec.RunSeq > 0 {
+		return rec.RunSeq == sequenced.RunSeq()
+	}
+	return true
+}
+
+func runRecordDiffers(runID string, proc Process) bool {
+	if proc == nil || proc.PID() <= 0 {
+		return false
+	}
+	rec, err := readPIDFile(runID)
+	if err != nil || rec.RunnerPID <= 0 {
+		return false
+	}
+	return !recordNamesProcess(rec, proc)
+}
+
+func latestEffectSeq(st *journal.State, effect string) int64 {
+	var seq int64
+	for _, e := range st.Effects {
+		if e.Effect == effect && e.Seq > seq {
+			seq = e.Seq
+		}
+	}
+	return seq
+}
+
+// runAttemptDiffers fences an exit when a newer start intent exists even if
+// the replacement has not written its pidfile yet.
+func runAttemptDiffers(st *journal.State, proc Process) bool {
+	sequenced, ok := proc.(runSequenced)
+	if !ok || sequenced.RunSeq() <= 0 {
+		return false
+	}
+	latest := latestEffectSeq(st, EffectStart)
+	return latest > 0 && sequenced.RunSeq() != latest
+}
+
+// runFilesMu serializes goroutines in this process; the flock pairs also
+// exclude another chiefd or node-agent process across ownership reads/writes.
+// Attempt exclusion is the per-run flock alone.
+var runFilesMu sync.Mutex
+
+const runLockWait = 5 * time.Second
+
+func lockRunRecord(runID, kind string) (func(), error) {
+	path := pidPath(runID)
+	if path == "" {
+		return nil, fmt.Errorf("agent: pidfile path unavailable for %s", runID)
+	}
+	lockPath := filepath.Join(filepath.Dir(filepath.Dir(path)), runID+"."+kind+".lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(runLockWait)
+	for {
+		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+				_ = file.Close()
+			}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+			_ = file.Close()
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			_ = file.Close()
+			return nil, fmt.Errorf("agent: lock run %s for %s: %w", kind, runID, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func lockRunFiles(runID string) (func(), error) {
+	return lockRunRecord(runID, "files")
+}
+
+func lockRunAttempt(runID string) (func(), error) {
+	return lockRunRecord(runID, "attempt")
+}
+
+func lockRunAttemptExclusive(runID string) (func(), error) {
+	return lockRunAttempt(runID)
+}
+
+func writePIDRecordSerialized(runID string, rec pidRecord) error {
+	runFilesMu.Lock()
+	defer runFilesMu.Unlock()
+	unlock, err := lockRunFiles(runID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writePIDRecord(runID, rec)
+}
+
 // removeRunFiles removes the live-process records of a finished run: the
 // pidfile and the steer control file.
 func removeRunFiles(runID string) {
 	_ = os.Remove(pidPath(runID))
 	_ = os.Remove(steerPath(runID))
+}
+
+// removeRunFilesOwned removes records only when they still name this
+// supervision's runner. A later spawn's pidfile and steer queue are untouched.
+func (a *Agent) removeRunFilesOwned(runID string, proc Process) {
+	if proc == nil || proc.PID() <= 0 {
+		return
+	}
+	runFilesMu.Lock()
+	defer runFilesMu.Unlock()
+	unlock, err := lockRunFiles(runID)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	rec, err := readPIDFile(runID)
+	if err != nil || !recordNamesProcess(rec, proc) {
+		return
+	}
+	if socketed, ok := proc.(shimSocketed); ok && rec.ShimSocket != socketed.ShimSocket() {
+		return
+	}
+	removeRunFiles(runID)
 }
 
 // validRunID checks the safe run-id shape.

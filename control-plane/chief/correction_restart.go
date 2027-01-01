@@ -546,6 +546,12 @@ func (c *Chief) cdt958ScanOne(ctx context.Context, st *journal.State) error {
 			return c.cdt958FailRestart(ctx, st, err)
 		}
 	}
+	if prior != nil {
+		if fresh, stateErr := c.eng.RunState(ctx, st.RunID); stateErr == nil &&
+			cdt967ExitAfterRepair(fresh, prior.Seq, latest.Seq) {
+			return nil
+		}
+	}
 	if err := c.Correct(ctx, CorrectRequest{RunID: st.RunID, Message: message}); err != nil {
 		if fresh, stateErr := c.eng.RunState(ctx, st.RunID); stateErr == nil && prior != nil &&
 			cdt967ExitAfterRepair(fresh, prior.Seq, latest.Seq) {
