@@ -87,6 +87,15 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
 }
 
+// refuseResumeAttempt keeps the shipped live-sibling refusal ahead of the
+// superseded-attempt refusal on every resume state arm.
+func (c *Chief) refuseResumeAttempt(ctx context.Context, st *journal.State) error {
+	if err := c.refuseIfLiveSibling(ctx, st, "resume"); err != nil {
+		return err
+	}
+	return c.refuseIfSuperseded(ctx, st, "resume")
+}
+
 // Resume continues a run in place (SPEC-045 M5, SPEC-054 AC2) through the chief's
 // one resume seam — startSupervisedResume over Adapter.Resume, the takeover's own
 // path. The Chief is the resume owner and derives both inputs from the journal:
@@ -110,8 +119,13 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	if err != nil {
 		return ResumeResult{}, err
 	}
+	if st.IsTerminal() {
+		if err := c.refuseResumeAttempt(ctx, st); err != nil {
+			return ResumeResult{}, err
+		}
+	}
 	if st.IsSuspended() {
-		if err := c.refuseIfLiveSibling(ctx, st, "resume"); err != nil {
+		if err := c.refuseResumeAttempt(ctx, st); err != nil {
 			return ResumeResult{}, err
 		}
 		return c.resumeSuspended(ctx, st)
@@ -121,7 +135,7 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 			"%w: run %s is %s; resume is valid from a named halt state",
 			ErrNotResumable, runID, st.Name())
 	}
-	if err := c.refuseIfLiveSibling(ctx, st, "resume"); err != nil {
+	if err := c.refuseResumeAttempt(ctx, st); err != nil {
 		return ResumeResult{}, err
 	}
 	// halted:operator_halt carries budget 0 (run.RetryBudgets), so there is no

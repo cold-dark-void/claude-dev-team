@@ -78,6 +78,9 @@ var (
 	ErrNotRetryable = errors.New("chief: the run is not retryable")
 	// ErrLiveAttempt refuses a second live attempt of one ticket.
 	ErrLiveAttempt = errors.New("chief: a live attempt already exists for the ticket")
+	// ErrSupersededAttempt refuses recovery of an attempt the ticket family
+	// has already moved beyond.
+	ErrSupersededAttempt = errors.New("chief: the run is superseded by a newer attempt")
 	// ErrResumeSpent refuses a resume whose halt reason has no retry budget
 	// left. It chains the journal's own budget exhaustion, so the budget rule
 	// stays the one replay enforces (SPEC-045 M5): halted:operator_halt

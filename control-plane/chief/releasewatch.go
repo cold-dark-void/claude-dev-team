@@ -2601,7 +2601,8 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 	if err != nil {
 		return out
 	}
-	selected, skipped := deploySuspendedSelection(states, ids)
+	shipReadings := c.attemptShipReadings(ctx, states, nil)
+	selected, skipped := deploySuspendedSelectionAt(states, ids, c.now(), shipReadings)
 	var extra []string
 	for id := range selected {
 		if !containsString(ids, id) {

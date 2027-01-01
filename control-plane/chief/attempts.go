@@ -78,11 +78,12 @@ func attemptRunStatuses(states map[string]*journal.State, ticket string, shipped
 
 // attemptShipReadings supplies the same serve-time shipped signal the board
 // cache uses, so a shipped operator halt is a carrier in the ladder as well.
-// Only source's ticket is read; unrelated halted runs cannot affect this skip.
+// A nil source reads every ticket; otherwise only source's ticket is read.
 func (c *Chief) attemptShipReadings(ctx context.Context, states map[string]*journal.State, source *journal.State) map[string]bool {
 	shipped := map[string]bool{}
 	for id, st := range states {
-		if source == nil || st == nil || st.Status != journal.StatusHalted || st.Ticket != source.Ticket {
+		if st == nil || st.Status != journal.StatusHalted ||
+			(source != nil && st.Ticket != source.Ticket) {
 			continue
 		}
 		if c.shippedAttemptReading(ctx, st) {
@@ -263,26 +264,76 @@ type liveAttemptObservation struct {
 	LiveRunID string `json:"live_run_id"`
 }
 
+// journalAttemptRefusal writes a refusal on a non-terminal journal location.
+// A failed terminal source cannot accept a repair row during replay.
+func (c *Chief) journalAttemptRefusal(ctx context.Context, st *journal.State,
+	prefer, verb, key, action string, obs any, refusal error) error {
+	target := st.RunID
+	if st.IsTerminal() {
+		target = c.nonterminalAttemptRun(ctx, st.Ticket, prefer)
+	}
+	if target == "" {
+		return refusal
+	}
+	if _, _, jerr := c.journalStepRow(ctx, target, recoveryTarget(verb), action, key, obs); jerr != nil {
+		return fmt.Errorf("%w (journal: %v)", refusal, jerr)
+	}
+	return refusal
+}
+
 // refuseLiveAttempt journals the reason on a non-terminal journal location.
 // A failed terminal source cannot accept a repair row during replay.
 func (c *Chief) refuseLiveAttempt(ctx context.Context, st *journal.State,
 	verb, liveID string, sentinel error) error {
 	err := fmt.Errorf("%w: run %s has live attempt %s for ticket %s", sentinel,
 		st.RunID, liveID, st.Ticket)
-	target := st.RunID
-	if st.IsTerminal() {
-		target = c.nonterminalAttemptRun(ctx, st.Ticket, liveID)
-	}
-	if target == "" {
-		return err
-	}
 	obs := liveAttemptObservation{Verb: verb, RunID: st.RunID, LiveRunID: liveID}
 	key := "cdt920:live-attempt:" + verb + ":" + st.RunID + ":" + liveID
-	if _, _, jerr := c.journalStepRow(ctx, target, recoveryTarget(verb),
-		"refused "+verb+"; live attempt "+liveID, key, obs); jerr != nil {
-		return fmt.Errorf("%w (journal: %v)", err, jerr)
+	return c.journalAttemptRefusal(ctx, st, liveID, verb, key,
+		"refused "+verb+"; live attempt "+liveID, obs, err)
+}
+
+type supersededAttemptObservation struct {
+	Verb       string `json:"verb"`
+	RunID      string `json:"run_id"`
+	NewerRunID string `json:"newer_run_id"`
+}
+
+// refuseSupersededAttempt journals the named recovery refusal once. The
+// live-sibling check has already run; when it refused, this row is never
+// reached and the shipped ErrLiveAttempt response stands.
+func (c *Chief) refuseSupersededAttempt(ctx context.Context, st *journal.State,
+	verb, newer string) error {
+	err := fmt.Errorf("%w: run %s is superseded by attempt %s for ticket %s", ErrSupersededAttempt,
+		st.RunID, newer, st.Ticket)
+	obs := supersededAttemptObservation{Verb: verb, RunID: st.RunID, NewerRunID: newer}
+	key := "cdt965:superseded:" + verb + ":" + st.RunID + ":" + newer
+	return c.journalAttemptRefusal(ctx, st, newer, verb, key,
+		"refused "+verb+"; superseded by attempt "+newer, obs, err)
+}
+
+func (c *Chief) refuseIfSuperseded(ctx context.Context, st *journal.State, verb string) error {
+	states, err := c.attemptStates(ctx)
+	if err != nil {
+		return err
 	}
-	return err
+	newer, superseded := supersededByAt(states, st, c.now(), c.attemptShipReadings(ctx, states, st))
+	if !superseded {
+		return nil
+	}
+	// CDT-921's session-bearing live sibling is a shipped exception: when
+	// the live-sibling fold deliberately ignored that sibling, Resume keeps
+	// its positive arm instead of adding a second refusal.
+	if newer != "" && liveAttemptState(states[newer]) && liveSibling(states, st) == "" {
+		return nil
+	}
+	if newer == "" {
+		// A terminal run with no carrying sibling keeps its shipped
+		// ErrNotResumable response; only a named newer attempt gets the new
+		// superseded refusal.
+		return nil
+	}
+	return c.refuseSupersededAttempt(ctx, st, verb, newer)
 }
 
 func (c *Chief) liveAttemptSibling(ctx context.Context, st *journal.State) (string, error) {
@@ -310,12 +361,38 @@ func (c *Chief) skipSupersededOrLive(ctx context.Context, states map[string]*jou
 }
 
 func deploySuspendedSelection(states map[string]*journal.State, ids []string) (map[string]bool, map[string]string) {
+	return deploySuspendedSelectionAt(states, ids, time.Now().UTC(), nil)
+}
+
+// deploySuspendedSelectionAt applies the board family fold before choosing a
+// suspended attempt. The wrapper keeps the existing pure selection seam for
+// callers that do not have a chief clock; resumeDeployRuns uses the injected
+// clock and shipped readings through this form.
+func deploySuspendedSelectionAt(states map[string]*journal.State, ids []string,
+	now time.Time, shipped map[string]bool) (map[string]bool, map[string]string) {
 	selected := map[string]bool{}
 	skipped := map[string]string{}
 	wanted := map[string]bool{}
 	for _, id := range ids {
 		if st := states[id]; st != nil && st.Ticket != "" {
 			wanted[st.Ticket] = true
+		}
+	}
+	superseded := map[string]bool{}
+	for id, st := range states {
+		if st == nil || !wanted[st.Ticket] || !st.IsSuspended() {
+			continue
+		}
+		newer, ok := supersededByAt(states, st, now, shipped)
+		if ok && newer != "" && liveAttemptState(states[newer]) &&
+			liveAttemptNewer(st, states[newer], id, newer, st.Ticket) {
+			// Keep CDT-921's session/progress ordering for live siblings;
+			// the shared fold still names terminal superseders.
+			continue
+		}
+		if ok {
+			superseded[id] = true
+			skipped[id] = newer
 		}
 	}
 	best := func(candidates []string, ticket string) string {
@@ -332,7 +409,7 @@ func deploySuspendedSelection(states map[string]*journal.State, ids []string) (m
 	for ticket := range wanted {
 		var candidates []string
 		for id, st := range states {
-			if st == nil || st.Ticket != ticket {
+			if st == nil || st.Ticket != ticket || superseded[id] {
 				continue
 			}
 			if st.IsSuspended() || st.Status == journal.StatusClaimed || st.Status == journal.StatusRunning {
@@ -346,7 +423,9 @@ func deploySuspendedSelection(states map[string]*journal.State, ids []string) (m
 		if !states[winner].IsSuspended() {
 			for id, st := range states {
 				if st != nil && st.Ticket == ticket && st.IsSuspended() {
-					skipped[id] = winner
+					if _, ok := skipped[id]; !ok {
+						skipped[id] = winner
+					}
 				}
 			}
 			continue
@@ -354,7 +433,9 @@ func deploySuspendedSelection(states map[string]*journal.State, ids []string) (m
 		selected[winner] = true
 		for id, st := range states {
 			if id != winner && st != nil && st.Ticket == ticket && st.IsSuspended() {
-				skipped[id] = winner
+				if _, ok := skipped[id]; !ok {
+					skipped[id] = winner
+				}
 			}
 		}
 	}

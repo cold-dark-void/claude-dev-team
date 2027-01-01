@@ -39,6 +39,11 @@ type takeoverCandidate struct {
 	// takeover reconstructs the run from the journal alone (SPEC-046 AC8).
 	WallclockCapS int64
 	IterationCapS int64
+	// SupersededBy names the family winner when this selected attempt must
+	// only produce a recovery skip row.
+	SupersededBy string
+	superseded   bool
+	replay       *journal.State
 }
 
 // takeoverSet folds every run's replayed state and returns the closed
@@ -47,34 +52,47 @@ type takeoverCandidate struct {
 // Nothing else is ever selected — not the other named halts, not the terminal
 // states, not `new`, not the reconcile.JournalRun pseudo-Run.
 //
-// The read is the journal replay and the lease row only: no queue read, no
-// slot read (P4), and no state is projected for a run that is not selected
-// (M7). It is a pure read — it writes no row.
+// The read folds each run's replayed state once through the shared attempt
+// read model, then reads only the lease row: no queue or slot read (P4). The
+// selection itself is a pure read — it writes no row.
 //
 // The fold is a snapshot, not a lock. A run that is live by the time the scan
 // executor reaches it is refused by the lease itself
 // (run.Machine.Claim → journal.ErrLeaseHeld), which is M4's mechanism; the
 // scan never claims a run is takeable.
 func (c *Chief) takeoverSet(ctx context.Context) ([]takeoverCandidate, error) {
-	ids, err := c.runIDs(ctx)
+	allIDs, err := c.runIDs(ctx)
 	if err != nil {
 		return nil, err
+	}
+	ids := make([]string, 0, len(allIDs))
+	for _, id := range allIDs {
+		if id != reconcile.JournalRun {
+			ids = append(ids, id)
+		}
+	}
+	states := make(map[string]*journal.State, len(ids))
+	for _, id := range ids {
+		st, readErr := c.runState(ctx, id)
+		if readErr != nil {
+			// Only a replay failure suppresses a candidate. Other read errors
+			// fail the scan rather than hiding them as an empty selection.
+			if errors.Is(readErr, journal.ErrReplayInconsistent) {
+				continue
+			}
+			return nil, readErr
+		}
+		if st != nil {
+			states[id] = st
+		}
 	}
 	now := c.now()
 	var out []takeoverCandidate
 	for _, id := range ids {
-		if id == reconcile.JournalRun {
-			// AC1: the reconciler's own log is not a run.
+		st := states[id]
+		if st == nil {
+			// Replay failures were omitted above; no state means no candidate.
 			continue
-		}
-		st, err := c.runState(ctx, id)
-		if err != nil {
-			// Only a replay failure suppresses a candidate. Other read errors
-			// fail the scan rather than hiding them as an empty selection.
-			if errors.Is(err, journal.ErrReplayInconsistent) {
-				continue
-			}
-			return nil, err
 		}
 		lease, hasLease, err := c.leaseFor(ctx, id)
 		if err != nil {
@@ -86,6 +104,12 @@ func (c *Chief) takeoverSet(ctx context.Context) ([]takeoverCandidate, error) {
 		cand, ok := takeoverSelect(st, lease, hasLease, now)
 		if !ok {
 			continue
+		}
+		cand.replay = st
+		if newer, superseded := supersededByAt(states, st, now,
+			c.attemptShipReadings(ctx, states, st)); superseded {
+			cand.SupersededBy = newer
+			cand.superseded = true
 		}
 		out = append(out, cand)
 	}
@@ -242,15 +266,45 @@ func (r TakeoverReport) LinesFor(runID string) []string {
 	return out
 }
 
+// skipSupersededTakeover records the recovery answer without claiming the
+// run or deriving a host. The keyed repair row makes reticks and restarts
+// idempotent.
+func (c *Chief) skipSupersededTakeover(ctx context.Context, cand takeoverCandidate,
+	newer string) TakeoverRun {
+	line := TakeoverRun{RunID: cand.RunID, State: cand.State}
+	st := cand.replay
+	if st == nil {
+		var err error
+		st, err = c.runState(ctx, cand.RunID)
+		if err != nil {
+			line.Outcome = TakeoverRefused
+			line.Reason = err.Error()
+			return line
+		}
+	}
+	if err := c.journalSupersededSkip(ctx, st, "takeover", "superseded:"+cand.RunID, newer); err != nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = err.Error()
+		return line
+	}
+	line.Outcome = TakeoverSkipped
+	if newer == "" {
+		line.Reason = "superseded terminal attempt"
+	} else {
+		line.Reason = "superseded by attempt " + newer
+	}
+	return line
+}
+
 // TakeoverScan is the takeover's one entry point (SPEC-044 M2/M3): it takes
 // every run of the M1 selection set over through the host adapter's Start —
 // the same spawn path a routed run rides — serially, one run at a time
 // (S2, DRI OQ4), and reports what each one did. A tick that finds more
 // selected runs than it finishes leaves the rest to the next tick.
 //
-// The pass writes no journal row of its own: no run_halted, no repair, no
-// projected state. Every row a takeover carries is the machine's own,
-// journaled by the start verb behind Adapter.Start.
+// Apart from the idempotent superseded-skip repair, the pass writes no
+// run_halted or projected state. Every action row a takeover carries is the
+// machine's own, journaled by the start verb behind Adapter.Start.
 //
 // One run's failure never ends the pass (M6): a skip, a refusal, or an
 // unconfirmed start is a report line, and the scan moves to the next run.
@@ -270,16 +324,30 @@ func (c *Chief) TakeoverScan(ctx context.Context) (TakeoverReport, error) {
 	if err != nil {
 		return TakeoverReport{}, fmt.Errorf("chief: takeover scan: %w", err)
 	}
+	var rep TakeoverReport
+	// Superseded candidates are answered before the slot sweep or any action
+	// road. They are not re-supervised and therefore cannot keep a slot.
+	resupervised := make(map[string]bool, len(cands))
+	for _, cand := range cands {
+		if cand.superseded {
+			if err := ctx.Err(); err != nil {
+				c.recordTakeover(rep)
+				c.logTakeover(rep)
+				return rep, err
+			}
+			rep.add(c.skipSupersededTakeover(ctx, cand, cand.SupersededBy))
+			continue
+		}
+		resupervised[cand.RunID] = true
+	}
 	// The slot sweep (SPEC-044 CDT-838 AC2) runs on the selection set: a run
 	// this pass re-supervises keeps its held slot, because its re-admission is
 	// the pass's own act.
-	resupervised := make(map[string]bool, len(cands))
-	for _, cand := range cands {
-		resupervised[cand.RunID] = true
-	}
 	c.logSlotSweep(c.sweepSlots(ctx, resupervised))
-	var rep TakeoverReport
 	for _, cand := range cands {
+		if cand.superseded {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			c.recordTakeover(rep)
 			c.logTakeover(rep)
@@ -345,6 +413,23 @@ func (c *Chief) logTakeover(rep TakeoverReport) {
 // back as a report line, never as an error the pass would swallow.
 func (c *Chief) takeoverOne(ctx context.Context, cand takeoverCandidate) TakeoverRun {
 	line := TakeoverRun{RunID: cand.RunID, State: cand.State}
+	states, err := c.attemptStates(ctx)
+	if err != nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = err.Error()
+		return line
+	}
+	st := states[cand.RunID]
+	if st == nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = "the run replay is unavailable, so the takeover re-check fails closed"
+		return line
+	}
+	if newer, superseded := supersededByAt(states, st, c.now(),
+		c.attemptShipReadings(ctx, states, st)); superseded {
+		cand.replay = st
+		return c.skipSupersededTakeover(ctx, cand, newer)
+	}
 	if !takeoverNodeLocal(cand.Owner) {
 		line.Outcome = TakeoverRefused
 		line.Reason = fmt.Sprintf("the takeover is node-local: the lease owner %q names a "+

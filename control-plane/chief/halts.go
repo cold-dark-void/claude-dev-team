@@ -136,6 +136,8 @@ func notifySize(path string) int64 {
 // `halted:stalled` — the re-spawn landed and the run runs again, so the
 // stall is behind it and the phone stays silent.
 //
+// A superseded stalled run is also answered: its family winner has already
+// taken over the ticket, so the skip is the answer and the phone stays silent.
 // Every other answer is false, so the page stands: a halt the scan refused
 // (the spent stalled budget, a foreign-node runner, a matrix refusal) leaves
 // the run in `halted:stalled`, a skipped run has no host to re-spawn, and a
@@ -148,7 +150,15 @@ func (c *Chief) takeoverAnswered(ctx context.Context, h HaltReport) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return st.Name() != stalledState, nil
+	if st.Name() != stalledState {
+		return true, nil
+	}
+	states, err := c.attemptStates(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, superseded := supersededByAt(states, st, c.now(), c.attemptShipReadings(ctx, states, st))
+	return superseded, nil
 }
 
 // pageRetryEvery bounds the page scan's retry (SPEC-062 ### CDT-897 AC4): an
@@ -197,8 +207,9 @@ func outcomeSame(last pageOutcome, delivered bool, err string) bool {
 // record's own outcome stamps, so a restart inherits it.
 //
 // The takeover answers a stalled halt (SPEC-044 M9/AC9): a
-// `halted:stalled` row whose run the scan has taken over pages nothing —
-// the re-spawn is the response. A halt the scan does not answer keeps its
+// `halted:stalled` row whose run the scan has taken over or whose attempt
+// family is superseded pages nothing — the re-spawn or skip is the response.
+// A halt the scan does not answer keeps its
 // page: a refusal, a skip, a spent stalled budget, and every halt of
 // another reason (AC8) all stay on the record's at-least-once rules.
 //

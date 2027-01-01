@@ -493,30 +493,34 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 	}
 	waitForBoardState(t, srv, "CDT-672-r2", "halted:"+run.ReasonOperatorHalt)
 
-	// Resume (SPEC-044 CDT-840 AC5): the operator's stop leaves its halt. The
-	// reason carries budget 0, so the verb spends nothing and continues the
-	// journaled host session.
+	// The older operator halt is superseded by r2 and refuses resume (SPEC-077
+	// AC3). The highest attempt keeps the shipped zero-budget resume arm.
 	status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}")
+	if status != http.StatusConflict || !strings.Contains(string(out), "superseded") ||
+		!strings.Contains(string(out), "CDT-672-r2") {
+		t.Fatalf("resume of the superseded operator halt = %d %s, want 409 naming r2", status, out)
+	}
+	status, out = postStatus(t, srv, "/v1/runs/CDT-672-r2/resume", "{}")
 	if status != http.StatusAccepted {
-		t.Fatalf("resume of the operator halt = %d %s, want 202 — budget 0 is not a spent budget",
+		t.Fatalf("resume of the highest operator halt = %d %s, want 202 — budget 0 is not a spent budget",
 			status, out)
 	}
 	deadline = time.Now().Add(10 * time.Second)
 	for {
-		if apiState(t, srv, "CDT-672") == string(journal.StatusRunning) {
+		if apiState(t, srv, "CDT-672-r2") == string(journal.StatusRunning) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the resumed run stayed %s, want running", apiState(t, srv, "CDT-672"))
+			t.Fatalf("the resumed run stayed %s, want running", apiState(t, srv, "CDT-672-r2"))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	rows = apiClosedKinds(t, srv, "CDT-672")
+	rows = apiClosedKinds(t, srv, "CDT-672-r2")
 	if n := apiKindCount(rows, journal.KindRunResumed); n != 1 {
 		t.Errorf("run_resumed rows = %d, want the one resume row", n)
 	}
 	// From running, the same verb is the state refusal.
-	if status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}"); status != http.StatusConflict {
+	if status, out = postStatus(t, srv, "/v1/runs/CDT-672-r2/resume", "{}"); status != http.StatusConflict {
 		t.Fatalf("resume from running = %d %s, want 409", status, out)
 	}
 

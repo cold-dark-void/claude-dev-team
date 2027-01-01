@@ -565,11 +565,10 @@ func statusOf(err error) int {
 		errors.Is(err, journal.ErrStaleToken), errors.Is(err, journal.ErrNotOwner),
 		errors.Is(err, ErrNotSuspendable), errors.Is(err, ErrAlreadySuspended),
 		errors.Is(err, ErrSuspendBlocked),
-		errors.Is(err, ErrNotStoppable), errors.Is(err, ErrNotResumable),
-		errors.Is(err, ErrNotAnswerable),
-		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrLiveAttempt), errors.Is(err, ErrNoJournaledSession),
-		errors.Is(err, ErrNoSessionForSteer),
-		errors.Is(err, journal.ErrBudgetExhausted):
+		errors.Is(err, ErrNotResumable), errors.Is(err, ErrNotAnswerable),
+		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrLiveAttempt), errors.Is(err, ErrSupersededAttempt),
+		errors.Is(err, ErrNoJournaledSession), errors.Is(err, ErrNoSessionForSteer),
+		errors.Is(err, ErrNotStoppable), errors.Is(err, journal.ErrBudgetExhausted):
 		return http.StatusConflict
 	// The stream registry cap (SPEC-047 M6) is a temporary overload, not a
 	// malformed request and not a conflict with a run's state: the client may

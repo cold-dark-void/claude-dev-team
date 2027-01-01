@@ -134,7 +134,10 @@ endpoints — the one interface (CDT-650 AC6).
   node agent's supervision gate — which today resumes only
   `halted:stalled` — MUST accept the operator resume of the run's current
   halt reason under the same machine call (`run.Machine.Resume`), so no
-  second resume path and no new event kind exist.
+  second resume path and no new event kind exist. `SPEC-077 ### CDT-965`
+  AC3 additionally requires `ErrSupersededAttempt` (HTTP 409) for a superseded
+  run, naming the newer attempt and journaling the refusal; the existing
+  live-sibling refusal remains first.
 - **M6 — Retry.** `POST /v1/runs/{run}/retry` starts a NEW run carrying the
   same `ticket` field, the same `workflow`, and the same journaled model,
   at attempt N+1 (M2). Retry MUST be valid from `failed` and from

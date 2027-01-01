@@ -265,6 +265,9 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   valid-from amendment, and
   `specs/core/SPEC-063-chief-post-release-watch.md` `### CDT-861` AC8 names
   the stopped-episode and completed-deploy question-clearing amendment;
+  `SPEC-077 ### CDT-965` AC1–AC9 extends the superseded reading to boot
+  takeover, deploy resume, stalled-retry paging, and `/resume` refusal while
+  the CDT-920 ladder and live-attempt rules remain in force;
   `bash tools/spec-lint.sh` and `bash skills/docs-drift/test.sh` pass.  
   Verify: bash skills/docs-drift/test.sh
 - **AC9.** [process] Shipped as one patch release with `/release`:

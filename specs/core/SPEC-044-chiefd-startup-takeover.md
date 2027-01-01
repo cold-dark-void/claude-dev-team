@@ -430,6 +430,9 @@ the agent writes frames, never builds them.
   `halted:stalled`. It never selects `halted:operator_halt`,
   `halted:lease_lost`, `halted:reconcile_failed`, `halted:budget_exhausted`,
   `completed`, `failed`, `new`, or the `reconcile.JournalRun` pseudo-Run.
+  `SPEC-077 ### CDT-965` AC1/AC5 amends this closed set: a superseded candidate
+  in any of these states is skipped and journaled before any takeover action;
+  the selection states and their exclusions remain unchanged.
 - **AC2.** The scan repeats. The scan runs on the halt-watch cadence
   (`chief.DefaultWatchInterval`, 5 s) for the service lifetime; every AC1-set
   run is taken over within stall limit + scan interval of chiefd being up,
@@ -463,6 +466,9 @@ the agent writes frames, never builds them.
 - **AC10.** Budget-bound; no respawn loop. A `halted:stalled` takeover
   resumes and spends the stalled retry budget (2, `run.RetryBudgets`); when
   spent, the run stays halted, pages once, and chiefd stops re-spawning it.
+  `SPEC-077 ### CDT-965` AC1/AC5/AC6 amends the superseded arm: a superseded
+  stalled attempt is skipped and its halt answered without a respawn or page;
+  the budget rule for the highest unsuperseded attempt is unchanged.
 - **AC11.** Board-visible. After adoption the web UI run board's state
   cell reads `running` and the halt cell clears, with no operator action;
   the journal rows (`lease_acquired` reason `takeover` token+1 →

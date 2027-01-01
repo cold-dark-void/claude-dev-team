@@ -321,7 +321,10 @@ suspend unloads, pause does not.
   shipped; no new event kind, no new halt reason, no UI route or page change,
   no render produced, and no PNG read. At most one live attempt per ticket,
   the upgrade resume's live-attempt selection, and the slot-wait suspend
-  reading are `SPEC-068 ### CDT-920` AC2/AC3 (CDT-920).  
+  reading are `SPEC-068 ### CDT-920` AC2/AC3 (CDT-920).
+  `SPEC-077 ### CDT-965` AC3 additionally refuses a superseded suspended run
+  with `ErrSupersededAttempt` (409), naming the newer attempt; the premise and
+  session rules above remain unchanged.
   Verify: bash control-plane/test.sh
 - **AC4.** Spec and docs truth: `SPEC-054` M7 names the run id, ticket id, and
   premise naming on every continue prompt and the premise re-send on a
