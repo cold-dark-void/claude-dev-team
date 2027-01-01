@@ -120,9 +120,19 @@ func (c *Chief) apiTickets(w http.ResponseWriter, r *http.Request) {
 // AC3/AC5), the composed command and the budget caps in effect included
 // (SPEC-046 M9).
 func (c *Chief) apiRuns(w http.ResponseWriter, r *http.Request) {
+	// Capture the cursor before copying rows. A fold landing during Details
+	// then cannot move the cursor past the rows this response served.
+	seq := c.boardCursor()
+	if max, maxErr := journal.MaxSeq(r.Context(), c.eng); maxErr == nil && (seq == 0 || seq > max) {
+		seq = max
+	}
 	runs, err := c.Details(r.Context())
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if len(runs) > 0 && seq == 0 {
+		writeError(w, fmt.Errorf("chief: snapshot sequence unavailable"))
 		return
 	}
 	// The digest gate (SPEC-056 ### CDT-872 AC2): the Today page asks for the
@@ -131,7 +141,9 @@ func (c *Chief) apiRuns(w http.ResponseWriter, r *http.Request) {
 	if wantsTodayDigest(r.URL.Query()) {
 		c.fillTodayDigest(r.Context(), runs, c.now())
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"runs": runs, "seq": seq,
+	})
 }
 
 // apiRun serves GET /v1/runs/{runID}: one run's detail. The run options in

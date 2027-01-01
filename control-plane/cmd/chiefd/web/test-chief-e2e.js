@@ -6,10 +6,10 @@ import {execFileSync} from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import {createPage, fetchJSON, sleep, visibleHelper} from "./test-chief-cdp.js";
 
 const [origin, debugPortText, artifactDir] = process.argv.slice(2);
 const debugPort = Number(debugPortText);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const knownFail = new Map(JSON.parse(fs.readFileSync(
   new URL("./test-chief-e2e-known-fail.json", import.meta.url), "utf8",
 )).map((entry) => [entry.case, entry]));
@@ -34,52 +34,12 @@ const deadline = setTimeout(() => {
   process.exit(2);
 }, 480000);
 
-async function fetchJSON(url) {
-  const response = await fetch(url, {signal: AbortSignal.timeout(5000)});
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  return response.json();
-}
-
 // emitRunEvent appends a real journal row through the target tree's seeder so
 // a running run keeps emitting while the browser walks its tabs.
 function emitRunEvent(run, kind, payload) {
   if (!seedBin || !seedDB) throw new Error("seeder environment CHIEF_E2E_SEED/CHIEF_E2E_DB is missing");
   execFileSync(seedBin, ["--db", seedDB, "--run", run, "--kind", kind, "--payload", JSON.stringify(payload)],
     {stdio: "ignore"});
-}
-
-async function connect(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`WebSocket open deadline: ${url}`)), 5000);
-    ws.addEventListener("open", () => { clearTimeout(timer); resolve(); }, {once: true});
-    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error(`WebSocket failed: ${url}`)); }, {once: true});
-  });
-  return ws;
-}
-
-function client(ws) {
-  let nextID = 1;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(event.data);
-    if (!msg.id) return;
-    const waiter = pending.get(msg.id);
-    if (!waiter) return;
-    pending.delete(msg.id);
-    clearTimeout(waiter.timer);
-    if (msg.error) waiter.reject(new Error(JSON.stringify(msg.error)));
-    else waiter.resolve(msg.result);
-  });
-  return (method, params = {}) => new Promise((resolve, reject) => {
-    const id = nextID++;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`CDP deadline: ${method}`));
-    }, 10000);
-    pending.set(id, {resolve, reject, timer});
-    ws.send(JSON.stringify({id, method, params}));
-  });
 }
 
 function assert(condition, message) {
@@ -89,12 +49,7 @@ function assert(condition, message) {
 // One browser-side preamble is injected into each evaluation. The product DOM
 // stays untouched; these helpers only select and dispatch on the served page.
 const browserDom = `
-const visible = (n) => {
-  if (!n || n.hidden) return false;
-  const r = n.getBoundingClientRect();
-  const s = getComputedStyle(n);
-  return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility !== "hidden";
-};
+${visibleHelper}
 const findVisible = (selector) => Array.from(document.querySelectorAll(selector)).find(visible) || null;
 const clickNode = (n) => {
   if (!n) return false;
@@ -121,37 +76,6 @@ function urlPathname(url) {
   } catch (_) {
     return "";
   }
-}
-
-function hasExactPathToken(value, expected) {
-  return String(value || "").split(/[\s"'<>()]+/).some((token) => urlPathname(token) === expected);
-}
-
-function has404StatusPhrase(text) {
-  return /status of 404|404 \(Not Found\)/.test(String(text || ""));
-}
-
-function isFavicon(url) {
-  // chiefd does not serve /favicon.ico; HTTP responses exempt only this path.
-  return urlPathname(url) === "/favicon.ico";
-}
-
-function isFaviconError(error) {
-  const text = String(error.text || "");
-  return /Failed to load resource/.test(text) && has404StatusPhrase(text)
-    && (urlPathname(error.url) === "/favicon.ico" || hasExactPathToken(text, "/favicon.ico"));
-}
-
-// Documented exemption (DRIVER-RULING-960-SHIP-1 item 1): chiefd serves no
-// /v1/chat route, and only the /chat page's own /v1/chat 404 is exempt. The
-// exemption is scoped to that URL on that page, like /favicon.ico.
-function isChat404(error) {
-  if (urlPathname(error.page) !== "/chat") return false;
-  const text = String(error.text || "");
-  const exactURL = urlPathname(error.url) === "/v1/chat";
-  if (error.kind === "http") return error.status === 404 && exactURL;
-  if (error.kind !== "console" && error.kind !== "log") return false;
-  return has404StatusPhrase(text) && (exactURL || hasExactPathToken(text, "/v1/chat"));
 }
 
 function paeth(a, b, c) {
@@ -208,28 +132,15 @@ function decodePng(buffer) {
   return {width, height, bpp, pixels};
 }
 
-async function makePage(width = 1440, height = 900, pauseStream = true) {
-  const browserInfo = await fetchJSON(`http://127.0.0.1:${debugPort}/json/version`);
-  const browser = await connect(browserInfo.webSocketDebuggerUrl);
-  const browserCall = client(browser);
-  const context = await browserCall("Target.createBrowserContext");
-  const target = await browserCall("Target.createTarget", {
-    url: "about:blank", browserContextId: context.browserContextId,
-  });
-  let pageTarget;
-  for (let i = 0; i < 50; i += 1) {
-    const targets = await fetchJSON(`http://127.0.0.1:${debugPort}/json/list`);
-    pageTarget = targets.find((entry) => entry.id === target.targetId);
-    if (pageTarget) break;
-    await sleep(100);
-  }
-  assert(pageTarget, "isolated Chromium target did not appear");
-  const page = await connect(pageTarget.webSocketDebuggerUrl);
-  const call = client(page);
+async function makePage(width = 1440, height = 900, pauseStream = true, options = {}) {
+  const {browser, browserCall, context, target, page, call} = await createPage(debugPort);
   const errors = [];
+  const requests = [];
+  const requestURLs = new Map();
   const fontURLs = [];
   const streamURLs = [];
   const paused = new Map();
+  const heldRuns = new Map();
   let currentPath = "";
   page.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data);
@@ -239,19 +150,28 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
     if (msg.method === "Page.navigatedWithinDocument") {
       currentPath = urlPathname(msg.params.url);
     }
-    if (msg.method === "Network.requestWillBeSent" && msg.params.request.url.includes("/v1/stream")) {
-      streamURLs.push(msg.params.request.url);
+    if (msg.method === "Network.requestWillBeSent") {
+      const url = msg.params.request.url;
+      requests.push(url);
+      requestURLs.set(msg.params.requestId, url);
+      if (url.includes("/v1/stream")) streamURLs.push(url);
     }
     if (msg.method === "Fetch.requestPaused") {
-      if (msg.params.request.url.includes("/v1/stream")) paused.set(msg.params.requestId, msg.params.requestId);
+      if (msg.params.request.url === `${origin}/v1/runs` && session.holdRuns) {
+        heldRuns.set(msg.params.requestId, msg.params.request);
+      } else if (msg.params.request.url.includes("/v1/stream")) paused.set(msg.params.requestId, msg.params.requestId);
       else call("Fetch.continueRequest", {requestId: msg.params.requestId}).catch(() => {});
       return;
     }
     if (msg.method === "Network.responseReceived") {
       const response = msg.params.response;
-      if (response.status >= 400 && !isFavicon(response.url)) {
+      if (response.status >= 400) {
         errors.push({kind: "http", url: response.url, status: response.status, page: currentPath});
       }
+    }
+    if (msg.method === "Network.loadingFailed" && !msg.params.canceled) {
+      errors.push({kind: "network", url: requestURLs.get(msg.params.requestId) || "",
+        text: msg.params.errorText || "request failed", page: currentPath});
     }
     if (msg.method === "Network.requestWillBeSent" && /\.woff2(?:$|\?)/.test(msg.params.request.url)) {
       fontURLs.push(msg.params.request.url);
@@ -263,10 +183,9 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
       const values = msg.params.args.map((a) => a.value || a.description || "");
       const text = values.join(" ");
       const url = values.find((value) => String(value).startsWith("http")) || "";
-      if (!isFaviconError({url, text})) errors.push({kind: "console", text, url, page: currentPath});
+      errors.push({kind: "console", text, url, page: currentPath});
     }
-    if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error"
-      && !isFaviconError({url: msg.params.entry.url || "", text: msg.params.entry.text})) {
+    if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error") {
       errors.push({kind: "log", text: msg.params.entry.text, url: msg.params.entry.url || "", page: currentPath});
     }
   });
@@ -278,7 +197,8 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
     width, height, deviceScaleFactor: 1, mobile: width <= 640,
   });
   const session = {
-    browser, browserCall, context, page, call, errors, fontURLs, streamURLs, width, height,
+    browser, browserCall, context, page, call, errors, requests, requestURLs, fontURLs, streamURLs, width, height,
+    holdRuns:!!options.holdRuns, heldRuns,
     async evaluate(expression) {
       const result = await call("Runtime.evaluate", {
         expression, returnByValue: true, awaitPromise: true,
@@ -300,7 +220,7 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
             const rows = Array.from(document.querySelectorAll('[data-mockup-run], [data-run], .line, .msg, .kanban-card, .timeline-lane, .it, .row, .card, .lane'))
               .filter(visible).length;
             const text = document.body ? document.body.innerText : "";
-            const loading = /Loading…|Loading\\.\\.\\.|Reading the journal…/.test(text);
+            const loading = /Loading…|Loading\\.\\.\\.|Reading runs…/.test(text);
             const atTarget = location.origin === ${JSON.stringify(origin)}
               && location.pathname + location.search === ${JSON.stringify(pathname)};
             return {url: location.href, readyState: document.readyState, rows, loading,
@@ -321,6 +241,13 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
     },
     async pauseStream() {
       await call("Fetch.enable", {patterns: [{urlPattern: "*", requestStage: "Request"}]});
+    },
+    async releaseRunSnapshot() {
+      this.holdRuns = false;
+      for (const requestId of heldRuns.keys()) {
+        await call("Fetch.continueRequest", {requestId}).catch(() => {});
+      }
+      heldRuns.clear();
     },
     async state() {
       return this.evaluate(`(async () => {
@@ -352,7 +279,7 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
         return {
           url: location.href,
           text: document.body ? document.body.innerText.slice(0, 4000) : "",
-          loading: /Loading…|Loading\\.\\.\\.|Reading the journal…/.test(document.body ? document.body.innerText : ""),
+          loading: /Loading…|Loading\\.\\.\\.|Reading runs…/.test(document.body ? document.body.innerText : ""),
           detailOpen: !!detail || document.body.dataset.runDetail === "open",
           detail: rect(detail),
           detailCandidates: candidates("#detail, .detail, .card2, .sheet, [role='dialog'][aria-label='Run detail']"),
@@ -373,6 +300,42 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
             sectionDisplay:section ? getComputedStyle(section).display : "missing",
             footVisible:foot ? visible(foot) : false,
             footText:foot ? foot.innerText : "", clipped:clippedText(rail)} : null,
+          railAudit: rail ? (() => {
+            const bounds = rail.getBoundingClientRect();
+            const links = Array.from(rail.querySelectorAll("nav a, nav button")).filter(visible);
+            const linkData = links.map((node) => {
+              const r = node.getBoundingClientRect();
+              const icon = node.querySelector("svg");
+              const ir = icon ? icon.getBoundingClientRect() : null;
+              const badge = node.querySelector("em.nav-count");
+              const br = badge ? badge.getBoundingClientRect() : null;
+              return {key:node.dataset.k || node.id || "", left:r.left, top:r.top,
+                right:r.right, bottom:r.bottom, width:r.width, height:r.height,
+                iconX:ir ? ir.left + ir.width / 2 : null,
+                title:node.getAttribute("title") || "", aria:node.getAttribute("aria-label") || "",
+                badge:badge ? {text:badge.textContent.trim(), visible:visible(badge),
+                  position:getComputedStyle(badge).position,
+                  left:br.left, top:br.top, right:br.right, bottom:br.bottom} : null};
+            });
+            const descendants = [rail, ...rail.querySelectorAll("*")].filter(visible);
+            const escapes = descendants.filter((node) => {
+              const r = node.getBoundingClientRect();
+              return r.left < bounds.left - 1 || r.right > bounds.right + 1;
+            }).map((node) => ({tag:node.tagName, className:node.className || "",
+              left:node.getBoundingClientRect().left, right:node.getBoundingClientRect().right}));
+            const labels = Array.from(rail.querySelectorAll(".nav-label, .nav-sec, .sec, .ws span, .ws i"))
+              .filter(visible).map((node) => node.textContent.trim());
+            const toggleNode = rail.querySelector('[data-mockup-action="rail-toggle"], #sidebar-toggle, [data-action="rail-toggle"], .foot svg');
+            const tr = toggleNode ? toggleNode.getBoundingClientRect() : null;
+            const brandMark = rail.querySelector(".ws b, .brand-glyph");
+            return {scrollWidth:rail.scrollWidth, clientWidth:rail.clientWidth,
+              scrollHeight:rail.scrollHeight, clientHeight:rail.clientHeight,
+              escapes, labels, links:linkData,
+              toggle:tr ? {x:tr.left + tr.width / 2, y:tr.top + tr.height / 2,
+                visible:visible(toggleNode), aria:toggleNode.getAttribute("aria-expanded")} : null,
+              brandMark:brandMark ? visible(brandMark) : false};
+          })() : null,
+          main: rect(first("main")),
           header: header ? {rect:rect(header),scrollWidth:header.scrollWidth,clientWidth:header.clientWidth,
             clipped:clippedText(header)} : null,
           dialogOpen: !!dialog,
@@ -563,8 +526,9 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
       fs.writeFileSync(`${base}.console.json`, JSON.stringify({error:String(error),state,firstPaint:this.firstPaint,httpAndScriptErrors:this.errors,fontURLs:this.fontURLs,streamURLs:this.streamURLs}, null, 2));
     },
     async dispose() {
+      await this.releaseRunSnapshot();
       for (const requestId of paused.keys()) {
-        try { await call("Fetch.continueRequest", {requestId}); } catch (_) {}
+        try { await call("Fetch.failRequest", {requestId, errorReason:"Aborted"}); } catch (_) {}
       }
       paused.clear();
       try { await browserCall("Target.closeTarget", {targetId:target.targetId}); } catch (_) {}
@@ -578,9 +542,9 @@ async function makePage(width = 1440, height = 900, pauseStream = true) {
 }
 
 function hardFailures(session, state) {
-  const errors = session.errors.filter((e) => !isChat404(e));
+  const errors = session.errors;
   const failures = errors.map((e) => `${e.kind}${e.page ? ` on ${e.page}` : ""}: ${e.url || ""} ${e.status || ""} ${e.text || ""}`);
-  if (state && state.loading) failures.push("Loading…/Reading the journal… remains visible after 2 s");
+  if (state && state.loading) failures.push("Loading…/Reading runs… remains visible after 2 s");
   if (session.firstPaint && (!session.firstPaint.painted || session.firstPaint.loading)) {
     failures.push(`first paint did not paint rows within 2 s: ${JSON.stringify(session.firstPaint)}`);
   }
@@ -618,9 +582,12 @@ async function runCase(name, fn, options = {}) {
   let session;
   let state;
   try {
-    session = await makePage(options.width || 1440, options.height || 900, options.pauseStream !== false);
+    session = await makePage(options.width || 1440, options.height || 900, options.pauseStream !== false, options);
     if (options.path) await session.navigate(options.path, options.wait || 2200);
     await fn(session);
+    // Let the final navigation's responses reach the CDP listeners before
+    // deciding that the case had no failed requests.
+    await sleep(250);
     state = await session.state();
     const hard = hardFailures(session, state);
     if (hard.length) {
@@ -702,19 +669,80 @@ async function main() {
 
   await runCase("api-runs-visible", async (session) => {
     const api = await fetchJSON(`${origin}/v1/runs`);
+    const iconResponse = await fetch(`${origin}/favicon.ico`);
+    const iconBytes = Buffer.from(await iconResponse.arrayBuffer());
+    assert(iconResponse.status === 200, `GET /favicon.ico = ${iconResponse.status}, want 200`);
+    assert(iconBytes.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0]))
+      && iconBytes.includes(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    "GET /favicon.ico did not return PNG-in-ICO bytes");
     for (const pathname of ["/runs?view=list", "/runs?view=board", "/runs?view=timeline", "/today", "/needs"]) {
       await session.navigate(pathname);
       if (pathname.startsWith("/runs")) await session.click("#runs-filter-all, [data-filter='all']").catch(() => {});
       const state = await session.state();
       const expected = pathname.startsWith("/runs") ? api.runs
         : pathname === "/today" ? api.runs.filter((r) => r.needs_operator === true || r.shipped === true)
-          : api.runs.filter((r) => r.run_id === haltID);
+          : api.runs.filter((r) => r.needs_operator === true);
       const missing = expected.filter((r) => !state.runIds.includes(r.run_id));
       assert(missing.length === 0, `API runs missing from ${pathname}: ${missing.map((r) => r.run_id).join(", ")}`);
     }
+    assert(!session.errors.some((e) => urlPathname(e.url) === "/favicon.ico" || /favicon\.ico/.test(String(e.text || ""))),
+      `favicon error in resource checks: ${JSON.stringify(session.errors)}`);
   }, {path:"/runs?view=list", pauseStream:false});
 
-  await runJourneys({runCase, openFrom, closeCase, waitFor, pages, runID, runTicket, sleep, assert, emitRunEvent});
+  await runCase("today-runs-counts-match-api", async (session) => {
+    const readCounts = () => session.evaluate(`(() => {
+      ${browserDom}
+      const number = (node) => node && /^\\d+$/.test(node.textContent.trim())
+        ? Number(node.textContent.trim()) : null;
+      const header = findVisible("main > header");
+      const tiles = Array.from(document.querySelectorAll(".count")).filter(visible)
+        .map((node) => number(node.querySelector("b")));
+      return {
+        railNeeds:number(document.querySelector("aside nav a[data-k='needs'] em")),
+        railRuns:number(document.querySelector("aside nav a[data-k='runs'] em")),
+        headerHalts:number(header && header.querySelector(".acts a[href='/needs'] em")),
+        headerRuns:header && header.querySelector(":scope > .t3")
+          ? header.querySelector(":scope > .t3").textContent.trim() : null,
+        tiles,
+        rows:Array.from(document.querySelectorAll(".row")).filter(visible).length,
+        cards:Array.from(document.querySelectorAll(".card")).filter(visible).length
+      };
+    })()`);
+    const today = await readCounts();
+    const api = await fetchJSON(`${origin}/v1/runs`);
+    const expected = await session.evaluate(`(() => {
+      const rows = ${JSON.stringify(api.runs)};
+      const folded = ticketRows(rows);
+      return {all:folded.length,
+        needs:folded.filter((r) => runGroupKey(r) === "needs-you").length,
+        active:folded.filter((r) => isActiveRow(r)).length};
+    })()`);
+    assert(today.railNeeds === expected.needs,
+      `Today sidebar Needs you ${today.railNeeds}, API ${expected.needs}`);
+    assert(today.railRuns === expected.active,
+      `Today sidebar Runs ${today.railRuns}, API active ${expected.active}`);
+    assert(today.headerHalts === expected.needs,
+      `Today header open halts ${today.headerHalts}, API ${expected.needs}`);
+    assert(today.tiles[0] === expected.all,
+      `Today all-runs tile ${today.tiles[0]}, API ${expected.all}`);
+    assert(today.tiles[1] === expected.needs,
+      `Today open-halts tile ${today.tiles[1]}, API ${expected.needs}`);
+
+    await session.releaseRunSnapshot();
+    await session.navigate("/runs?view=list");
+    const list = await readCounts();
+    assert(list.railNeeds === expected.needs && list.railRuns === expected.active,
+      `Runs sidebar counts ${list.railNeeds}/${list.railRuns}, API ${expected.needs}/${expected.active}`);
+    assert(list.headerRuns === `All · ${expected.all} runs`,
+      `Runs header ${list.headerRuns}, API ${expected.all}`);
+    assert(list.rows === expected.all, `Runs rows ${list.rows}, API ${expected.all}`);
+
+    await session.navigate("/runs?view=board");
+    const board = await readCounts();
+    assert(board.cards === expected.all, `Board cards ${board.cards}, API ${expected.all}`);
+  }, {path:"/today", pauseStream:true, holdRuns:true});
+
+  await runJourneys({runCase, openFrom, closeCase, waitFor, pages, runID, runTicket, haltID, sleep, assert, emitRunEvent, origin, fetchJSON, hardFailures});
 
   // Cold Loading proof is complete; size cases evaluate geometry against a
   // warm fixture snapshot rather than a transient cold-cache read.

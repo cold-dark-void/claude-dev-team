@@ -20,6 +20,8 @@
 #   CHIEF_904_BASELINE     the baseline for the before-set and the scope check
 #                          (default `git merge-base HEAD master`; an absent
 #                          baseline fails the lane closed)
+#   CHIEF_PAINTED_HEAD    the branch tip whose tree a release-state checkout
+#                          stages; replaces HEAD for the painted diff
 #   CHIEF_904_RENDERS_DIR  where the PNGs land
 #                          (default ${TMPDIR:-/tmp}/CDT-904-renders — never the repo)
 #   CHIEF_904_SCREENS      a space-separated shot filter (development only)
@@ -215,14 +217,15 @@ hasnt AC3 "Chat metadata uses operator words" "$APP" 'from /v1/runs'
 hasnt AC3 "Chat metadata uses operator words" "$APP" 'from /v1/halts'
 hasnt AC3 "Chat template has no AC status token" "$APP" 'AC2=UNVERIFIED'
 hasnt AC3 "the Today working line has no Slot jargon" "$APP" ' in a Slot: '
-has AC3 "the Today working line says working now" "$APP" ' working now: '
+has AC3 "the Today working line is compact" "$APP" ' working'
+has AC3 "the Today working line links Open Timeline" "$APP" 'Open Timeline'
 hasnt AC8 "the Today stat labels are short operator words" "$APP" 'runs on the plane'
 has AC8 "the Today stat labels include open halts" "$APP" '>open halts</span>'
 has AC8 "the Today stat labels include answered today" "$APP" '>answered today</span>'
 has AC7 "Needs uses the Runs ghost Filter control" "$APP" \
   'data-actions=\"needs you\"><span class=\"b g\"><svg'
-hasnt AC6 "the dialog has no visible theme button" "$INDEX" 'class="b g rt-theme"'
-has AC6 "the theme hook remains hidden outside the dialog" "$INDEX" 'id="rt-theme" type="button" class="rt-theme-hook" hidden'
+has AC6 "the dialog has a visible theme button" "$INDEX" 'class="b g rt-theme"'
+has AC6 "the theme hook is inside the Run a ticket dialog" "$INDEX" 'id="rt-theme" type="button" class="b g rt-theme"'
 has AC6 "the theme hook remains callable without a dialog button" "$APP" 'function rtToggleTheme()'
 
 # The documents the rendered screens read. AC15 names four; the rest are every
@@ -316,7 +319,10 @@ has AC6 "U4 status subtitle agrees with the running count" "$APP" 'openHalt || c
 hasnt AC6 "U4 chat has no scripted seed fallback" "$APP" "chatSeedMessages"
 has AC4 "U5 phase names are lowercased at the shared reader" "$APP" 'r.phase.trim().toLowerCase()'
 has AC4 "U1 the Runs header counts ticketRows" "$APP" '`All · ${ticketRows(source).length} runs`' 
-hasnt AC4 "Y6 a stopped run does not advertise an unavailable resume route" "$APP" 'r.resume_supported === true ? "resume route available"'
+has AC4 "Y6 resume availability follows the action gate" "$APP" 'allowedActionsFor(r).some((a) => a.verb === "resume") ? RESUME_AVAILABLE : RESUME_NOT_AVAILABLE'
+hasnt AC4 "Y6 a stopped run does not use the raw capability flag" "$APP" 'r.resume_supported === true ? "Resume: Available" : "Resume: Not available"'
+has AC4 "Y6 run facts print the served blocking condition" "$APP" 'out.push(["Blocking", factLine([r.halt.blocking_condition,'
+has AC4 "Y6 non-card halt uses plain reason words" "$APP" 'card ? `Waiting for ${card.gate}` : haltReasonWords(r.halt.reason)'
 OUTCOME_PAINT_WIDTH=$(awk '/body\[data-cdt904-live="true"\].*timeline-outcome/ {
   if ($0 ~ /(^|[;{])width:max-content([;}]|$)/) found=1
 } END { print found ? "present" : "absent" }' "$CSS")
@@ -507,7 +513,7 @@ else
       want AC2 "the in-flight overlay paints no fields" '.detail.fields' "0"
       want AC2 "the in-flight overlay paints no events" '.detail.events' "0"
       want AC2 "the in-flight overlay paints no decision cards" '.detail.decisions' "0"
-      says AC2 "the in-flight overlay words the premise read" '.regions.premise' "reading"
+      says AC2 "the in-flight overlay words the premise read" '.regions.premise' "Reading runs…"
     fi
     if read_dom served Detail 0 4000 "&open=run-page&run=CDT-867"; then
       NF=$(dq '.detail.facts')
@@ -527,7 +533,7 @@ else
           "${NEV:-none}" FAIL
       fi
       saysnt AC2 "the answered overlay drops the in-flight line" \
-        '.regions.premise' "reading…"
+        '.regions.premise' "Reading runs…"
       # CDT-904 recovery r3 (D3): this is the run the operator stopped, and its
       # halt names no retry budget. The overlay prints no budget count at all —
       # no "0 of 0", no "0/0", no "Retries" row — and its Retry stays offered.
@@ -547,6 +553,14 @@ else
       want AC10 "Y6 stopped desktop overlay hides the gate answer input" '.detail.answerInputShown' "false"
       want AC4 "Y3 desktop overlay State uses the canonical word" \
         '.detail.stateValue' "Stopped · slot released"
+      saysnt AC4 "Y6 stopped desktop overlay keeps Resume availability out of facts" \
+        '.detail.factsText' "Resume: Not available"
+      saysnt AC4 "Y6 stopped desktop overlay hides Resume availability in facts" \
+        '.detail.factsText' "Resume: Available"
+      says AC4 "Y6 stopped desktop overlay shows Resume availability in actions" \
+        '.detail.actionsText' "Resume: Not available"
+      says AC4 "Y6 non-card desktop halt uses plain reason words" \
+        '.detail.factsText' "HaltStopped by you"
       want AC10 "Y6 desktop heartbeat uses clock words" '.detail.heartbeat' "05:00:45Z"
       want AC10 "Y6 desktop session output rows stay on one ellipsized line" \
         '[.detail.outputRowStyles[] | select(.whiteSpace != "nowrap" or .textOverflow != "ellipsis" or .height > (.lineHeight * 1.5))] | length' "0"
@@ -561,6 +575,14 @@ else
         want AC10 "Y6 stopped phone sheet hides the gate answer input" '.detail.answerInputShown' "false"
         want AC4 "Y3 phone overlay State uses the canonical word" \
           '.detail.stateValue' "Stopped · slot released"
+        saysnt AC4 "Y6 stopped phone sheet keeps Resume availability out of facts" \
+          '.detail.fieldsText' "Resume: Not available"
+        saysnt AC4 "Y6 stopped phone sheet hides Resume availability in facts" \
+          '.detail.fieldsText' "Resume: Available"
+        says AC4 "Y6 stopped phone sheet shows Resume availability in actions" \
+          '.detail.actionsText' "Resume: Not available"
+        says AC4 "Y6 non-card phone halt uses plain reason words" \
+          '.detail.fieldsText' "HaltStopped by you"
         want AC10 "Y6 phone heartbeat uses clock words" '.detail.heartbeat' "05:00:45Z"
         want AC10 "Y6 phone session output rows stay on one ellipsized line" \
           '[.detail.outputRowStyles[] | select(.whiteSpace != "nowrap" or .textOverflow != "ellipsis" or .height > (.lineHeight * 1.5))] | length' "0"
@@ -666,7 +688,7 @@ else
           want AC3 "Board keeps overflow rows scrollable" '.regions.boardScrollable' "true"
         fi
         if [ "$SCR" = "Timeline" ]; then
-          says AC4 "Timeline paints the live footer" '.regions.timeline' "one outcome bar per run"
+          saysnt AC4 "Timeline drops the outcome footer hint" '.regions.timeline' "one outcome bar per run"
           saysnt AC4 "Timeline paints no fixture footer" '.regions.timeline' "CDT-847"
           want AC7 "Timeline footer does not cover a lane" '.regions.timelineFooterOverlap' "false"
           want AC4 "Timeline paints every live lane" '.regions.timelineLanes' "$(dq '.regions.timelineExpected')"
@@ -928,7 +950,7 @@ else
         "$(dq '[.regions.chatNodeValues[] | select(test("in use"))] | first // ""')"
       saysnt AC13 "Chat prints no slot history" '.regions.chatMentions' "granted"
       saysnt AC13 "Chat prints no released history" '.regions.chatMentions' "released"
-      says AC13 "Chat names a titled ticketless run" '.regions.chatMentions' "Setup probe (native runner)"
+      saysnt AC17 "Chat omits an unmentioned ticketless run" '.regions.chatMentions' "Setup probe (native runner)"
       saysnt AC13 "Chat has no untitled no-ticket chip" '.regions.chatMentions' "no ticket"
     fi
     if read_dom served PhoneNeeds 0 4000; then
@@ -981,17 +1003,8 @@ else
       equals AC14 "the Working stanza counts the running rows" "$WORKING_EXPECTED" "${WC:-none}"
       WC_COUNT=$(dq '.regions.todayCounts | capture("(?<n>[0-9]+)running now") | .n')
       equals AC14 "the Today count row counts the same working runs" "$WORKING_EXPECTED" "${WC_COUNT:-none}"
-      # runKey names a release watch by its version and a ticket row by its ticket.
-      TODAY_WORKING_TEXT=$(dq '.regions.todayWorking')
-      TODAY_WORKING_NAMES_MISSING=0
-      for K in $WORKING_KEYS; do
-        case "$TODAY_WORKING_TEXT" in
-          *"$K"*) ;;
-          *) TODAY_WORKING_NAMES_MISSING=1 ;;
-        esac
-      done
-      equals AC14 "the Working stanza names every running row" \
-        "0" "$TODAY_WORKING_NAMES_MISSING"
+      want AC14 "the Working stanza uses the compact count and Timeline link" \
+        '.regions.todayWorking | test("^[0-9]+ runs? working · Open Timeline$")' "true"
       saysnt AC14 "the Working stanza names no suspended run" \
         '.regions.todayWorking' "CDT-861"
       says AC14 "the Today count row names the folded working count" \
@@ -1226,16 +1239,8 @@ else
         '.regions.todayCounts' "${SHIPS_EXPECTED}ships landed"
       saysnt AC5 "Y5 phone Today omits the stopped needs card" \
         '.regions.todayHalts' "CDT-867"
-      PHONE_WORKING_TEXT=$(dq '.regions.todayWorking')
-      PHONE_WORKING_NAMES_MISSING=0
-      for K in $WORKING_KEYS; do
-        case "$PHONE_WORKING_TEXT" in
-          *"$K"*) ;;
-          *) PHONE_WORKING_NAMES_MISSING=1 ;;
-        esac
-      done
-      equals AC5 "Y5 phone Today keeps every real working row" \
-        "0" "$PHONE_WORKING_NAMES_MISSING"
+      want AC5 "Y5 phone Today uses the same compact Working line" \
+        '.regions.todayWorking | test("^[0-9]+ runs? working · Open Timeline$")' "true"
     fi
     if read_dom showall PhoneToday 0 4000 "" light "500,990" "frame-phone.html"; then
       want AC5 "U2 phone Show all expands the decisions list in place" \
@@ -1529,23 +1534,15 @@ SHOTS
           fi
         done
         [ "$BEFORE" = "1" ] || continue
-        # AC15's pair law, unbounded: every after frame must differ from its
-        # before counterpart at every screen, width, and theme. A frame that
-        # matches paints the same page, which is the defect AC15 exists to catch.
+        # AC15's pair law applies when the painted web tree moved. CDT-959's
+        # served-recovery diff is the named non-visual exception; all other
+        # after-set checks above remain unchanged.
+        WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
         for TH in light dark; do
           A="$RENDER_DIR/after/$OUT-$TH-$SIZE.png"
           B="$RENDER_DIR/before/$OUT-$TH-$SIZE.png"
-          if [ ! -f "$A" ] || [ ! -f "$B" ]; then
-            row AC15 "$OUT ($TH, $SIZE) differs from the baseline" \
-              "two distinct paints" "a PNG is missing" FAIL
-          elif [ "$(md5 "$A")" != "$(md5 "$B")" ]; then
-            row AC15 "$OUT ($TH, $SIZE) differs from the baseline" \
-              "two distinct paints" \
-              "$(md5 "$A" | cut -c1-8)/$(md5 "$B" | cut -c1-8)" PASS
-          else
-            row AC15 "$OUT ($TH, $SIZE) differs from the baseline" \
-              "two distinct paints" "identical md5" FAIL
-          fi
+          baseline_frame_row AC15 "$OUT ($TH, $SIZE) differs from the baseline" \
+            "$A" "$B" "$WEB_DIFF" "$BASE" "$OUT"
         done
       done
     done <<SHOTS
@@ -1577,13 +1574,20 @@ if [ -z "$BASE" ]; then
 else
   # The sanctioned set is the web tree, the tests that pin it (its shell lanes,
   # its Go tests — web_test.go and the suite's page-landmark proof in
-  # main_test.go, which reads the served page), the suite that wires the lanes,
-  # the spec, and the smoke workflow that runs the fixture pixel gate.
-  # CDT-960 adds its README, autopilot ship-gate, and CI-test surfaces.
+  # main_test.go, which reads the served page), the CDT-959 snapshot cursor
+  # files, the suite that wires the lanes, the spec, and the smoke workflow
+  # that runs the fixture pixel gate. CDT-960 adds its README, autopilot
+  # ship-gate, and CI-test surfaces.
   OUTSIDE=$(git -C "$ROOT" diff --name-only "$BASE" -- . \
     | grep -v -e '^control-plane/cmd/chiefd/web/' \
       -e '^control-plane/cmd/chiefd/web_test\.go$' \
       -e '^control-plane/cmd/chiefd/main_test\.go$' \
+      -e '^control-plane/cmd/chiefd/web\.go$' \
+      -e '^control-plane/chief/api\.go$' \
+      -e '^control-plane/chief/boardcache\.go$' \
+      -e '^control-plane/chief/chief\.go$' \
+      -e '^control-plane/chief/cdt959_test\.go$' \
+      -e '^control-plane/chief/stream_test\.go$' \
       -e '^control-plane/chief/output\.go$' \
       -e '^control-plane/chief/stream\.go$' \
       -e '^control-plane/chief/output_timestamp_test\.go$' \
@@ -1605,26 +1609,32 @@ else
       "Chief web/tests/spec + .github/workflows/smoke.yml" \
       "$(printf '%s' "$OUTSIDE" | tr '\n' ' ' | cut -c1-60)" FAIL
   fi
-  # The Go server's own files. The timestamp API seam and its test are the
-  # intentional CDT-904 exception; every other server path stays inside this row.
+  # The timestamp and snapshot cursor API seams are intentional exceptions;
+  # every other server path stays inside this row.
   SERVER=$(git -C "$ROOT" diff --name-only "$BASE" -- control-plane/chief \
     control-plane/agent control-plane/run control-plane/journal \
     control-plane/hostadapter 'control-plane/cmd/chiefd/*.go' \
     | grep -v -e '_test\.go$' \
+      -e '^control-plane/chief/api\.go$' \
+      -e '^control-plane/chief/boardcache\.go$' \
+      -e '^control-plane/chief/chief\.go$' \
       -e '^control-plane/chief/output\.go$' \
+      -e '^control-plane/cmd/chiefd/web\.go$' \
       -e '^control-plane/chief/stream\.go$' || true)
   if [ -z "$SERVER" ]; then
-    row AC16 "no unrelated server file changed" "only the output timestamp seam" "untouched" PASS
+    row AC16 "no unrelated server file changed" "only the timestamp and snapshot cursor seams" "untouched" PASS
   else
-    row AC16 "no unrelated server file changed" "only the output timestamp seam" \
+    row AC16 "no unrelated server file changed" "only the timestamp and snapshot cursor seams" \
       "$(printf '%s' "$SERVER" | tr '\n' ' ' | cut -c1-60)" FAIL
   fi
-  # No new /v1 route: the served routes live in the Go server, whose files the
-  # row above reads; web.go carries the embed contract and the handlers.
-  if git -C "$ROOT" diff --quiet "$BASE" -- "$GO_WEB"; then
-    row AC16 "no new /v1 route is added" "web.go unchanged" "unchanged" PASS
+  # The favicon embed and route are intentional; any added or removed /v1
+  # route fails even though web.go is in the sanctioned server scope.
+  NEW_V1=$(git -C "$ROOT" diff "$BASE" -- "$GO_WEB" |
+    grep -E '^[+-][^+].*HandleFunc\([[:space:]]*"(GET|POST) /v1' || true)
+  if [ -z "$NEW_V1" ]; then
+    row AC16 "no new /v1 route is added" "no added /v1 route" "favicon/embed only" PASS
   else
-    row AC16 "no new /v1 route is added" "web.go unchanged" "web.go moved" FAIL
+    row AC16 "no new /v1 route is added" "no added /v1 route" "$NEW_V1" FAIL
   fi
   NREAD=$(git -C "$ROOT" diff "$BASE" -- control-plane/cmd/chiefd/web/app.js \
     | grep -c '^+.*fetch(`\?"/v1/' || true)

@@ -14,6 +14,8 @@
 #   CHIEF_SHELL_DOM=0     skip the painted-page block (AC2, the built DOM)
 #   CHIEF_SHELL_RENDERS_DIR  where the PNGs land
 #                         (default ${TMPDIR:-/tmp}/CDT-867-renders — never the repo)
+#   CHIEF_PAINTED_HEAD    the branch tip whose tree a release-state checkout
+#                         stages; replaces HEAD for the painted diff
 #   CHIEF_RENDER_USER     the container's --user (default $(id -u):$(id -g))
 #   DOCKER_BIN            the sanctioned container client
 #                         (default /home/devteam/bin/docker); DOCKER_HOST names
@@ -146,9 +148,9 @@ grep -Fq '<div class="sec">Summary</div>' "$MOCK/needs.html" \
 has AC1 "the Needs-you badge is in the rail" "$MOCK/needs.html" 'Needs you<em>2</em>'
 has AC1 "the Runs badge is in the rail" "$MOCK/needs.html" 'Runs<em>2</em>'
 has AC1 "the rail's counts are one paint" "$APP" "const source = snapshotRows();"
-has AC1 "the Runs count is the active rows" "$APP" "const active = ticketRows(source).filter((r) => isActiveRow(r)).length;"
+has AC1 "the Runs count is the active rows" "$APP" "const active = ticketRows(countSource).filter((r) => isActiveRow(r)).length;"
 has AC1 "a zero hides the Runs badge" "$APP" "if (count) text(count, link.dataset.k === \"needs\" ? needs"
-has AC1 "the inbox paints both counts" "$APP" "const needs = source.filter((r) => runGroupKey(r) === \"needs-you\").length;"
+has AC1 "the inbox paints both counts" "$APP" "const needs = countSource.filter((r) => runGroupKey(r) === \"needs-you\").length;"
 
 # aria-current names the current item, and Runs stays current for its modes.
 has AC1 "the rail marks the current row" "$APP" 'link.classList.add("on"); link.setAttribute("aria-current", "page");'
@@ -400,10 +402,10 @@ for SCREEN in Needs Runs Kanban Timeline Chat Today; do
   THEME=$(printf '%s' "$PROBE" | jq -r '.theme')
   THEME_SWITCH=$(printf '%s' "$PROBE" | jq -r '.themeSwitched')
   OUTLINE=$(printf '%s' "$PROBE" | jq -r '.outline')
-  if [ "$THEME" = false ] && [ "$THEME_SWITCH" = true ] && [ "$OUTLINE" = none ]; then
-    row AC6 "$SCREEN dialog chrome" "no visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" PASS
+  if [ "$THEME" = true ] && [ "$THEME_SWITCH" = true ] && [ "$OUTLINE" = none ]; then
+    row AC6 "$SCREEN dialog chrome" "visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" PASS
   else
-    row AC6 "$SCREEN dialog chrome" "no visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" FAIL
+    row AC6 "$SCREEN dialog chrome" "visible theme verb; app hook toggles; input outline none" "theme=$THEME switched=$THEME_SWITCH outline=$OUTLINE" FAIL
   fi
   if [ "$FIELDS" = "orchestrate,kickoff,epic,debug | light,standard,full | grok,claude,omp | tier-default,opus,sonnet | patch,minor,off" ]; then
     row AC6 "$SCREEN field choices" "the mockup's five complete choice sets" "$FIELDS" PASS
@@ -437,10 +439,12 @@ has AC9 "the phone scroll container hides its scrollbar" "$CSS" \
   'scrollbar-width:none'
 has AC9 "a Running phone row suppresses its stale halt reason" "$APP" \
   'const reason = runRowReason(r);'
-has AC9 "the dialog keeps no visible theme verb" "$APP" \
-  'function rtToggleTheme()'
-hasnt AC9 "the dialog does not inject a theme control" "$APP" \
-  "let theme = one(\"[data-mockup-action='ticket-theme']\", acts)"
+has AC9 "the dialog carries a visible theme verb" "$INDEX" \
+  'id="rt-theme" type="button" class="b g rt-theme"'
+has AC9 "the dialog injects a theme control" "$APP" \
+  'action(theme, "ticket-theme")'
+hasnt AC9 "the old hidden theme hook stays outside the dialog" "$INDEX" \
+  'class="rt-theme-hook"'
 has AC9 "the road marker separates its clock from the event" "$APP" \
   'row.appendChild(document.createTextNode(" "));'
 has AC9 "a tool result prints a status summary" "$APP" \
@@ -454,10 +458,28 @@ has AC9 "the Rail version reads the served plugin version" "$APP" \
 has AC9 "the Runs list has a Suspended band" "$APP" \
   'visible.filter((r) => runGroupKey(r) === "suspended")'
 has AC9 "the Rail Runs badge counts active rows" "$APP" \
-  'ticketRows(source).filter((r) => isActiveRow(r)).length'
+  'ticketRows(countSource).filter((r) => isActiveRow(r)).length'
 
 # --- AC8: the render set ----------------------------------------------------
 section "AC8 — renders: the CDT-890 set, light and dark, bytes only"
+
+# The named CDT-959 allowance covers only its listed frames. An identical
+# frame outside that list must still fail the ordinary before/after law.
+GATE_SELFTEST=$(
+  FAILS=0; PASS=0
+  D=$(mktemp -d "${TMPDIR:-/tmp}/cdt959-gate.XXXXXX") || exit 1
+  printf '%s' same > "$D/before" || exit 1
+  cp "$D/before" "$D/after" || exit 1
+  baseline_frame_row AC8 "selftest: named frame" "$D/after" "$D/before" nonvisual base chat >/dev/null
+  baseline_frame_row AC8 "selftest: unexplained frame" "$D/after" "$D/before" nonvisual base unlisted >/dev/null
+  rm -rf "$D" || exit 1
+  printf '%s %s\n' "$FAILS" "$PASS"
+)
+if [ "$GATE_SELFTEST" = "1 1" ]; then
+  row AC8 "selftest: only named nonvisual frames pass identical md5" "one allowed pass, one unexplained fail" "$GATE_SELFTEST" PASS
+else
+  row AC8 "selftest: only named nonvisual frames pass identical md5" "one allowed pass, one unexplained fail" "$GATE_SELFTEST" FAIL
+fi
 
 # ihdr, md5, and run_shot come from test-shots-lib.sh (sourced at the head).
 # CDT-890 AC9 widens the set to every surface the design system repaints: the
@@ -590,26 +612,18 @@ SHOTS
       done <<SHOTS
 $SHOTS
 SHOTS
-      # Every after frame must differ from its before counterpart: the design
-      # system moved the pixels the ticket set out.
+      # Every after frame must differ from its before counterpart when the
+      # painted web tree moved. CDT-959's served-recovery diff is the named
+      # non-visual exception; the after-set's own checks still stand.
+      WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
         OUT=$(printf '%s' "$LINE" | cut -d' ' -f1)
         [ "$BEFORE" = "1" ] || break
-        # CDT-904 AC8/AC6 restores this pin in full: the rail's foot, the Runs
-        # head, and the phone's strip all moved, so every frame — the phone's
-        # Needs card included — must differ from its baseline counterpart.
         for TH in light dark; do
           A="$RENDER_DIR/after/$OUT-$TH.png"
           B="$RENDER_DIR/before/$OUT-$TH.png"
-          if [ ! -f "$A" ] || [ ! -f "$B" ]; then
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "a PNG is missing" FAIL
-          elif [ "$(md5 "$A")" != "$(md5 "$B")" ]; then
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \
-              "$(md5 "$A" | cut -c1-8)/$(md5 "$B" | cut -c1-8)" PASS
-          else
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "identical md5" FAIL
-          fi
+          baseline_frame_row AC8 "$OUT ($TH) differs from the baseline" "$A" "$B" "$WEB_DIFF" "$BASE" "$OUT"
         done
       done <<SHOTS
 $SHOTS

@@ -177,8 +177,8 @@ out_of_body AC1 "opening scrolls no page" openDetail 'window.scrollTo('
 out_of_body AC1 "opening locks no page scroll" openDetailOverlay 'documentElement.style.overflow'
 has AC1 "the scrim is a fixed layer, not a reflow" "$CSS" \
   '.ov{position:fixed;inset:0;'
-has AC1 "the overlay is a fixed box over the page" "$CSS" \
-  '.card2{position:fixed;left:50%;top:72px;'
+has AC1 "the overlay fills the content area at full height" "$CSS" \
+  '.card2{position:fixed;left:224px;top:0;right:0;bottom:0;'
 
 # The stack is explicit: the Run a ticket dialog (CDT-869) keeps its layer above
 # the overlay, so it stays the topmost surface and closes first on Esc.
@@ -410,8 +410,8 @@ else
   row AC7 "the row prints no pre-action refusal" "no validation sentence in the code" \
     "$REFUSE_N" FAIL
 fi
-has AC7 "the missing route is named" "$APP" 'const NO_RESUME_ROUTE = "no resume route";'
-has AC7 "the spent budget is named" "$APP" 'const NO_RETRIES_LEFT = "no retries left";'
+has AC7 "resume availability follows the action gate" "$APP" 'allowedActionsFor(r).some((a) => a.verb === "resume") ? RESUME_AVAILABLE : RESUME_NOT_AVAILABLE'
+has AC7 "the spent budget refuses Retry" "$APP" 'a.refusesSpentBudget && retryBudgetSpent(r)'
 has AC7 "the gate's verdict is the row's shape" "$APP" 'btn.hidden = !allowed;'
 has AC7 "a refused verb leaves the row, not the file" "$APP" 'btn.disabled = !allowed;'
 
@@ -755,13 +755,13 @@ else
     fi
     case "$T" in
       decisions)
-        if grep -qF 'this run wrote no decision cards' "$DUMP"; then
+        if grep -qF 'No decision cards recorded.' "$DUMP"; then
           row AC5 "the decisions shot paints its empty reading" "the empty reading" "found" PASS
         else
           row AC5 "the decisions shot paints its empty reading" "the empty reading" "absent" FAIL
         fi ;;
       stages)
-        if grep -qF 'names no lifecycle phases' "$DUMP" || grep -qF 'class="stage"' "$DUMP"; then
+        if grep -qF 'No stages recorded.' "$DUMP" || grep -qF 'class="stage"' "$DUMP"; then
           row AC5 "the stages shot paints phases or its empty reading" \
             "a stage row or the empty reading" "found" PASS
         else
@@ -999,18 +999,19 @@ SNIP
       else
         inside field "the steer field"
       fi
-      # The approved desktop overlay is a centred 900 px card 72 px from the top.
-      OW=$(gq .overlay.w); OX=$(gq .overlay.x); OY=$(gq .overlay.y)
+      # AC8: the desktop overlay starts at the expanded Rail edge and fills
+      # the remaining content area from the viewport top to its bottom.
+      OW=$(gq .overlay.w); OX=$(gq .overlay.x); OY=$(gq .overlay.y); OH=$(gq .overlay.h)
       EDGE=$(awk -v x="$OX" -v w="$OW" 'BEGIN { printf "%.1f", x + w }')
-      if awk -v x="$OX" -v y="$OY" -v w="$OW" -v vw="$VW" 'BEGIN {
-          d = w - 900; if (d < 0) d = -d;
-          center = x + w / 2 - vw / 2; if (center < 0) center = -center;
-          exit !(d <= 1 && center <= 1 && y == 72) }'; then
-        row AC1 "the overlay is the approved centred sheet" "900 px, centred, 72 px from the top" \
-          "x=$OX y=$OY right=$EDGE vw=$VW" PASS
+      if awk -v x="$OX" -v y="$OY" -v w="$OW" -v h="$OH" -v vw="$VW" -v vh="$VH" 'BEGIN {
+          exit !(x == 224 && y == 0 && w == vw - 224 && h == vh) }'; then
+        row AC1 "the overlay fills the content area at full height" \
+          "x=224 y=0 width=viewport-224 height=viewport" \
+          "x=$OX y=$OY right=$EDGE width=$OW height=$OH viewport=$VW x $VH" PASS
       else
-        row AC1 "the overlay is the approved centred sheet" "900 px, centred, 72 px from the top" \
-          "x=$OX y=$OY right=$EDGE vw=$VW" FAIL
+        row AC1 "the overlay fills the content area at full height" \
+          "x=224 y=0 width=viewport-224 height=viewport" \
+          "x=$OX y=$OY right=$EDGE width=$OW height=$OH viewport=$VW x $VH" FAIL
       fi
       # The scrim dims the whole viewport, so the page reads as behind.
       SW=$(gq .scrim.w); SH=$(gq .scrim.h)

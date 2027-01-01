@@ -1,8 +1,1 @@
-[
-  {
-    "case": "dark-theme-every-page",
-    "ticket": "CDT-959",
-    "match": "dark theme switch is missing",
-    "reason": "The visible Run a ticket dialog has no theme switch on either proof target; the theme toggle is a past design ruling (CDT-763-F2); CDT-959 does not add one."
-  }
-]
+[]

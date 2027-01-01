@@ -72,25 +72,15 @@ guard_stop() {
   GUARD_PID=""
   return 0
 }
-cleanup() {
-  if [ -n "$BROWSER_NAME" ]; then
-    timeout 5 "$DOCKER_BIN" rm -f "$BROWSER_NAME" >/dev/null 2>&1 || true
-  fi
-  if [ -n "$BROWSER_PID" ]; then
-    /bin/kill -TERM -- "-$BROWSER_PID" 2>/dev/null || true
-  fi
-  chiefd_stop
+e2e_cleanup_hook() {
   guard_stop
   if [ "$SUCCEEDED" -eq 1 ] && [ -z "$EXTERNAL_ARTIFACTS" ]; then
-    rm -rf "$ARTIFACT_DIR"
+    rm -rf "$ARTIFACT_DIR" || return 1
   fi
-  rm -rf "$WORK"
   return 0
 }
-trap cleanup EXIT
-trap 'cleanup; trap - EXIT; exit 129' HUP
-trap 'cleanup; trap - EXIT; exit 143' INT
-trap 'cleanup; trap - EXIT; exit 143' TERM
+LANE_CLEANUP_HOOK=e2e_cleanup_hook
+chiefd_install_trap
 
 die() { echo "chief-e2e: $*" >&2; exit 2; }
 for TOOL in go jq curl sqlite3 timeout git tr; do
@@ -140,8 +130,13 @@ seed_run() {
   $SEED --run "$run" --kind run_started --payload '{"stall_limit_s":3600}' \
     >>"$WORK/seed.log" 2>&1 || die "start failed for $run"
 }
-seed_run E2E-RUNNING CDT-960-RUN 2
+OLD_TS=$(date -u -d '6 hours ago' '+%Y-%m-%dT%H:%M:%SZ') || die "running fixture clock failed"
+sqlite3 "$DB" "INSERT INTO events(ts,run_id,kind,payload_json) VALUES
+  ('$OLD_TS','E2E-RUNNING','run_claimed','{\"owner\":\"node-agent-e2e\",\"token\":2,\"ticket\":\"CDT-960-RUN\",\"workflow\":\"orchestrate\",\"model\":\"e2e-offline\"}'),
+  ('$OLD_TS','E2E-RUNNING','run_started','{\"stall_limit_s\":3600}');" \
+  >>"$WORK/seed.log" 2>&1 || die "running fixture insert failed"
 seed_run E2E-HALT CDT-960-HALT 3
+$SEED --run E2E-HALT --start grok >>"$WORK/seed.log" 2>&1 || die "halt host fixture failed"
 mkdir -p "$MROOT/.claude/autopilot" || die "halt ledger directory failed"
 printf '%s\n' '{"schema_version":1,"type":"autopilot_decision","ts":"2026-12-30T00:00:00Z","run_id":"E2E-HALT","workflow":"orchestrate","ticket_id":"CDT-960-HALT","gate":"plan-approve","decision":"halt","decided_by":"auto","blocking_condition":"BC1","rationale":"CDT-960 operator decision","actor":"auto"}' \
   > "$MROOT/.claude/autopilot/CDT-960-HALT.jsonl" || die "halt card failed"
@@ -162,6 +157,10 @@ seed_run E2E-SHIP CDT-960-SHIP 6
 $SEED --run E2E-SHIP --kind run_halted --payload \
   '{"reason":"operator_halt","detail":"CDT-960 shipped fixture","retry_budget":0,"retry_remaining":0}' \
   >>"$WORK/seed.log" 2>&1 || die "ship fixture failed"
+seed_run E2E-NEEDS CDT-960-NEEDS 7
+$SEED --run E2E-NEEDS --kind run_halted --payload \
+  '{"reason":"stalled","detail":"CDT-960 stalled fixture","retry_budget":1,"retry_remaining":1}' \
+  >>"$WORK/seed.log" 2>&1 || die "needs fixture failed"
 
 # The output run uses the host's real Grok transcript layout below a temporary
 # HOME and cwd. No operator transcript or model server is read.
@@ -177,6 +176,9 @@ while [ "$N" -le 320 ]; do
     >> "$TRANSCRIPT_DIR/chat_history.jsonl" || die "transcript write failed"
   N=$((N + 1))
 done
+$SEED --run E2E-RUNNING --kind heartbeat \
+  --payload '{"owner":"node-agent-e2e","token":2}' \
+  >>"$WORK/seed.log" 2>&1 || die "running heartbeat fixture failed"
 
 # A temporary record root supplies the ship card and both master refs. The
 # fake gh makes the first release-watch pass stop at its CI read, before any
@@ -288,16 +290,7 @@ chiefd_spawn_served "$WORK" "$PORT" "$DB" "$WORK/chiefd.log" \
   "http_proxy=http://127.0.0.1:$PROXY_PORT" "https_proxy=http://127.0.0.1:$PROXY_PORT" \
   "all_proxy=http://127.0.0.1:$PROXY_PORT" "no_proxy=127.0.0.1,localhost" \
   "GIT_CONFIG_NOSYSTEM=1" "CHIEF_E2E_HOST_LOG=$HOST_LOG" "CHIEF_E2E_REAL_GIT=$REAL_GIT"
-READY=0
-DEADLINE=$((SECONDS + 30))
-while [ "$SECONDS" -lt "$DEADLINE" ]; do
-  if curl -fsS -m 1 -o /dev/null "$ORIGIN/v1/version" 2>/dev/null; then
-    READY=1
-    break
-  fi
-  chiefd_target_alive "$CHIEFD_PID" "$CHIEFD_PGID" || break
-  sleep 0.2
-done
+chiefd_wait_ready "$PORT" /v1/version 30
 if [ "$READY" != "1" ]; then
   sed -n '1,40p' "$WORK/chiefd.log" >&2
   die "chiefd did not become ready"
@@ -314,23 +307,8 @@ while [ "$SECONDS" -lt "$DEADLINE" ]; do
 done
 [ "$WATCH_READY" = "1" ] || die "release-watch report was not served"
 DEBUG_PORT=$(chiefd_free_port 26000 26899) || die "no DevTools port"
-setsid "$DOCKER_BIN" run --rm --name "$BROWSER_NAME" --network=host \
-  --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp "$IMAGE" \
-  chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-  --disable-background-networking --disable-component-update --no-first-run \
-  --remote-debugging-port="$DEBUG_PORT" --remote-debugging-address=127.0.0.1 \
-  --remote-allow-origins='*' --user-data-dir=/tmp/chief-e2e-profile \
-  --window-size=1440,900 about:blank >"$IO/chromium.log" 2>&1 &
-BROWSER_PID=$!
-READY=0
-DEADLINE=$((SECONDS + 20))
-while [ "$SECONDS" -lt "$DEADLINE" ]; do
-  if curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$DEBUG_PORT/json/version" 2>/dev/null; then
-    READY=1
-    break
-  fi
-  sleep 0.2
-done
+browser_spawn "$BROWSER_NAME" "$DEBUG_PORT" /tmp/chief-e2e-profile "$IO/chromium.log"
+browser_wait_ready "$DEBUG_PORT"
 if [ "$READY" != "1" ]; then
   sed -n '1,30p' "$IO/chromium.log" >&2
   die "Chromium DevTools did not become ready"

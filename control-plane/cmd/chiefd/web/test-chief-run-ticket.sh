@@ -207,7 +207,7 @@ else
     'focus on #rt-ticket' "absent" FAIL
 fi
 has AC1 "the dialog names the page it opened over" "$APP" \
-  'chat: "from Chat — the thread stays behind",'
+  'chat: "From Chat — the thread stays behind",'
 FROM_N=$(awk '/^const RT_FROM = \{/,/^\};/' "$APP" | grep -c '^  [a-z]*:')
 equals AC1 "every page has its own from-line" 5 "$FROM_N"
 # The page behind keeps painting: the scrim is an overlay layer, dimmed, and the

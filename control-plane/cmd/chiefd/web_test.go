@@ -1462,7 +1462,7 @@ func TestTheTicketRoutesFreeTextLeavesThePageAndStaysTheApi(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`premise\.className = d\.premise \? "premise" : "premise premise-plain"`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`premise\.textContent = d\.premise \|\| "the journal names no premise for this run\."`))
+		regexp.MustCompile(`premise\.textContent = d\.premise \|\| "No premise recorded\."`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<p id="detail-premise"`))
 }
 
@@ -1616,7 +1616,7 @@ func TestTheDetailViewRendersTheComposedCommandAndCaps(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`premise\.className = d\.premise \? "premise" : "premise premise-plain"`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`premise\.textContent = d\.premise \|\| "the journal names no premise for this run\."`))
+		regexp.MustCompile(`premise\.textContent = d\.premise \|\| "No premise recorded\."`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`pair\(fields, "Wallclock cap", d\.wallclock_cap_s \?`))
 	mustMatch(t, "app.js", js,
@@ -2021,9 +2021,8 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function choiceAllowed\(r, verb\) \{.*if \(verb === ANSWER\) return isGateHalt\(r\);.*`+
 			`return allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === verb\);`))
-	if !strings.Contains(js, `"no resume route"`) {
-		t.Error("a host with no resume route gets no card tag naming the gate")
-	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === "resume"\).*RESUME_NOT_AVAILABLE`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)if \(allowed && decisionChosenVerb\(r\) === c\.verb\) btn\.classList\.add\("on"\);`))
 	// CDT-763-F3 (ruling T5): the footer is the artboard's acts row
@@ -4041,7 +4040,7 @@ func TestThePageShowsTheServedBuildIdentity(t *testing.T) {
 
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<span id="build-version" class="muted"></span>`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(`getJSON\("/v1/version"\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`\$\("build-version"\)\.textContent = `+"`chiefd"))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`\$\("build-version"\)\.textContent = `+"`Chiefd"))
 	// The failed read clears the line: the page renders no version, never a
 	// guessed one.
 	mustMatch(t, "app.js", js,
@@ -4078,7 +4077,7 @@ func TestTheRailNamesTheServedVersionPair(t *testing.T) {
 		t.Fatal("app.js ships no loadVersion reader")
 	}
 	// The painted stamp and its tooltip come off one served payload.
-	for _, want := range []string{`v.version ? ` + "`chiefd v${v.version}`" + ` : ""`,
+	for _, want := range []string{`v.version ? ` + "`Chiefd v${v.version}`" + ` : ""`,
 		`$("brand-version").textContent = stamp;`,
 		`$("brand-version").title = nodeLineText();`} {
 		if !strings.Contains(version[1], want) {
@@ -5123,21 +5122,11 @@ func TestTheTodayWorkingStanzaNamesTheLiveRunsAndTheirPhases(t *testing.T) {
 	if now == nil {
 		t.Fatal("app.js ships no renderTodayNow stanza painter (AC2)")
 	}
-	for _, want := range []string{"working.map(runPhaseLabel)", "working.length",
+	for _, want := range []string{"working.length", " working", "OPEN_TIMELINE",
 		`link.href = "/runs?view=timeline"`, "SUMMARY_EMPTY.working"} {
 		if !strings.Contains(now[1], want) {
 			t.Errorf("the Working now stanza carries no %s: the stanza is not the served "+
 				"live reading (AC2)", want)
-		}
-	}
-	label := regexp.MustCompile(`(?s)function runPhaseLabel\(r\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if label == nil {
-		t.Fatal("app.js ships no shared run/phase label helper")
-	}
-	for _, want := range []string{"runKey(r)", "phaseCell(r, false)"} {
-		if !strings.Contains(label[1], want) {
-			t.Errorf("the shared run/phase label carries no %s", want)
 		}
 	}
 	if !strings.Contains(js, `if (isReleaseEpisode(r)) return null;`) {
@@ -5221,8 +5210,8 @@ func TestTheChatAsideWordsTheBoardMetaLine(t *testing.T) {
 			t.Errorf("the chat state word carries no %s", want)
 		}
 	}
-	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
-		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "Waiting for a slot · Autopilot auto" {
+		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "Waiting for a slot · Autopilot auto")
 	}
 
 	meta := regexp.MustCompile(`(?s)function chatRunMeta\(r\) \{(.*?)\n\}`).
@@ -6126,7 +6115,6 @@ type boardRules struct {
 	pill     map[string]string
 	triage   map[string]string
 	fallback string
-	none     string
 	inbox    inboxRules
 	gate     []jsGateAction
 	labels   map[string]string
@@ -6148,7 +6136,6 @@ func boardRulesFor(t *testing.T, js string) boardRules {
 		pill:      jsFormWords(t, js, "pill"),
 		triage:    jsFormWords(t, js, "triage"),
 		fallback:  jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
-		none:      jsStringConst(t, js, `const NOT_SETTLED = "([^"]+)"`),
 		inbox:     inboxRulesFor(t, js),
 		gate:      jsGateActions(t, js),
 		labels:    jsChoiceLabels(t, js),
@@ -6815,11 +6802,6 @@ func TestTheOverlayVerbsRideTheRunPageGate(t *testing.T) {
 			t.Errorf("the %s row's enabled overlay verbs are %v, want %v (the run page's gate)",
 				b.row.RunID, got, expect)
 		}
-	}
-	// A row the gate leaves with nothing says nothing: the shared refusal is
-	// the state, named in words, not a code.
-	if strings.Contains(rules.none, "?") || strings.Contains(rules.none, "_") {
-		t.Errorf("the row's unsettled line reads %q", rules.none)
 	}
 	// The row's reason line is the gate's own, rebuilt on every verdict: the
 	// readings a previous run left are cleared before the new verdict paints
@@ -8035,7 +8017,7 @@ func TestTheNodeLineIsTheArtboardsUptime(t *testing.T) {
 		t.Fatal("app.js ships no nodeLineText reader")
 	}
 	for _, want := range []string{
-		`"chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))`,
+		`"Chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))`,
 		`factLine([chiefdHostname, up])`,
 	} {
 		if !strings.Contains(bar[1], want) {
@@ -8560,8 +8542,8 @@ func TestTheKanbanCardMetaLineWordsTheRunFacts(t *testing.T) {
 	}
 	// F4, as amended by CDT-763-F2 (driver item R5, ruling T5.1): the waiting
 	// reading is the spawn-slot meta sentence — the host suffix dies.
-	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
-		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "Waiting for a slot · Autopilot auto" {
+		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "Waiting for a slot · Autopilot auto")
 	}
 	// F3 (CDT-715-C4 r4): the running card's track is the indeterminate
 	// stripe — the card sets no width, so the line claims no fraction.
@@ -10276,13 +10258,10 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 
 }
 
-// CDT-753-C6 ruling (R5, CDT-759 comment 89ce7d3b): the thread's rows are the
-// journal's. The page reads GET /v1/chat — the rows the operator's screen
-// shows, in that order — and renders every row through its own say() path, so
-// the seeded notice lands at its chronological position among them. chiefd
-// proper serves no /v1/chat (the thread is the page's own session), so a page
-// against the real server keeps the seed the board rows give it. No word of
-// the thread lives in the page's code.
+// CDT-753-C6 ruling (R5, CDT-759 comment 89ce7d3b): a live fixture may supply
+// the thread's rows locally, and every row renders through say() in order. chiefd
+// proper serves no /v1/chat, so the page keeps the board's seed without making
+// a network request. No word of the thread lives in the page's code.
 func TestTheChatThreadRendersTheJournaledRowsInTheirOrder(t *testing.T) {
 	js := webAsset(t, "app.js")
 
@@ -10293,11 +10272,13 @@ func TestTheChatThreadRendersTheJournaledRowsInTheirOrder(t *testing.T) {
 	}
 	body := seed[1]
 
-	// The rows are a journal read, and the seed runs once per page load. The
-	// read carries its own fallback: chiefd proper serves no /v1/chat.
-	mustMatch(t, "app.js", body, regexp.MustCompile(`getJSON\("/v1/chat"\)`))
-	if !strings.Contains(body, `getJSON("/v1/chat").catch(() => null)`) {
-		t.Error("the thread read carries no fallback: chiefd proper serves no /v1/chat")
+	// The seed runs once per page load and reads only a local live fixture.
+	// chiefd proper serves no /v1/chat, so no network read is permitted.
+	if strings.Contains(body, `getJSON("/v1/chat")`) || strings.Contains(body, `fetch("/v1/chat")`) {
+		t.Error("the thread seed requests the unserved /v1/chat endpoint")
+	}
+	if !strings.Contains(body, `window.__live.lookup("/v1/chat")`) {
+		t.Error("the thread seed has no local live-fixture fallback")
 	}
 	if !strings.Contains(body, "if (chatSeeded || !runs.length) return;") {
 		t.Error("the chat seed no longer runs once per page load")
@@ -11405,16 +11386,16 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 		`<a id="needs-now-link" class="needs-now-link" href="/runs\?view=list">`))
 
 	// The card's words are the page's own readings: the run key, the age, the
-	// state word, the pane's title, the served halt facts as one fact line, and
-	// the state icon that names the state.
+	// state word, the pane's title, one clipped short reason, and the state icon
+	// that names the state.
 	card := regexp.MustCompile(`(?s)function phoneHaltCard\(r\) \{(.*?)\n\}\n`).
 		FindStringSubmatch(js)
 	if card == nil {
 		t.Fatal("app.js ships no phoneHaltCard builder (AC5)")
 	}
 	for _, want := range []string{"runKey(r)", "fmtAgeShort(r.last_heartbeat_ts)",
-		`stateForm(r, "triage")`, "inboxTitle(r)", "factLine([", "stateIconNode(r)",
-		`data-conf="run-status-dot"`, "r.halt.blocking_condition", "phoneHaltActions(r)"} {
+		`stateForm(r, "triage")`, "inboxTitle(r)", "shortHaltReason(r)", "markShortReason", "stateIconNode(r)",
+		`data-conf="run-status-dot"`, "phoneHaltActions(r)"} {
 		if !strings.Contains(card[1], want) {
 			t.Errorf("the phone halt card carries no %s: the card is not the served reading (AC5)", want)
 		}
@@ -11546,7 +11527,7 @@ func TestTheUsageTextNamesTheStreamVerbs(t *testing.T) {
 // (CDT-716-C6 puts the Chromium conformance suite under web/conformance/)
 // rides the release; the explicit list cannot match it.
 func TestTheEmbeddedWebUIIsExactlyTheServedAssetList(t *testing.T) {
-	want := []string{"app.js",
+	want := []string{"app.js", "favicon.ico",
 		"fonts/fraunces-latin.woff2",
 		"fonts/ibm-plex-mono-medium.woff2", "fonts/ibm-plex-mono-regular.woff2",
 		"fonts/inter-bold.woff2", "fonts/inter-regular.woff2",
@@ -11599,8 +11580,13 @@ func TestEveryAssetThePageReferencesServes(t *testing.T) {
 			"halt sentence through that file, so it must load first")
 	}
 
+	// Baseline c6c56fe3's served-page CDP console captured "Failed to load
+	// resource: the server responded with a status of 404 (Not Found)" for
+	// /chief-ui-canvas/reference/fonts/inter-regular.woff2 and inter-bold.woff2.
+	// The direct /static/fonts references below are the fix; the lane also
+	// asserts that no font URL answers 404 in the fixed browser console.
 	fontRefs := map[string]bool{}
-	for _, m := range regexp.MustCompile(`url\("../chief-ui-canvas/reference/fonts/([^"]+\.woff2)"\)`).FindAllStringSubmatch(css, -1) {
+	for _, m := range regexp.MustCompile(`url\("/static/fonts/([^"]+\.woff2)"\)`).FindAllStringSubmatch(css, -1) {
 		fontRefs[m[1]] = true
 	}
 	for _, want := range []string{"inter-regular.woff2", "inter-bold.woff2", "ibm-plex-mono-regular.woff2"} {
@@ -11623,8 +11609,7 @@ func TestEveryAssetThePageReferencesServes(t *testing.T) {
 			t.Errorf("GET /static/%s serves no bytes", ref)
 		}
 	}
-	// The runtime rewrites the approved relative font URLs to these bundled
-	// routes for both file: and served pages.
+	// The stylesheet names these bundled routes directly for served pages.
 	for ref := range fontRefs {
 		status, body := getStatus(t, srv, "/static/fonts/"+ref)
 		if status != http.StatusOK || strings.TrimSpace(body) == "" {
@@ -11665,16 +11650,18 @@ func jsFuncBody(t *testing.T, js, header string) string {
 	return body[1]
 }
 
-// AC10/M9: the page opens exactly one EventSource to /v1/stream, built in the
-// init-time stream client and in no view render, and the init order is
-// poll-first, stream-takes-over.
+// AC2 (CDT-959): the page opens exactly one EventSource to /v1/stream, built
+// in the init-time stream client and in no view render. The snapshot read paints
+// first; the stream then connects above the sequence that read folded.
 func TestThePageOpensOneJournalStream(t *testing.T) {
 	js := webAsset(t, "app.js")
-	if n := strings.Count(js, `new EventSource("/v1/stream")`); n != 1 {
+	stream := "new EventSource(`/v1/stream?after=${journalCursor}`)"
+	if n := strings.Count(js, stream); n != 1 {
 		t.Errorf("app.js opens %d journal streams, want the page's one (SPEC-047 M9)", n)
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function openJournalStream\(\) \{.*new EventSource\("/v1/stream"\)`))
+		"(?s)function openJournalStream\\(\\) \\{.*"+regexp.QuoteMeta(stream)))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`runsDoc\.seq`))
 
 	// No view render constructs a stream: the singleton is page-level, so a
 	// per-view stream cannot multiply across the six views.
@@ -11685,29 +11672,43 @@ func TestThePageOpensOneJournalStream(t *testing.T) {
 		}
 	}
 
-	// Poll-first, then the stream takes over: the unconditional first board
-	// read, then the arming poll, then the stream.
 	// The dialog's chip build opens the boot tail (CDT-869 AC4): the retired
 	// form's sync call left the page with it.
 	tail := js[strings.LastIndex(js, "rtBuildChips();"):]
-	// The boot's board read is the line the URL open waits on (SPEC-050 AC2).
 	bootRead := "const bootRead = refreshBoard();"
-	for _, line := range []string{bootRead, "armBoardPoll();", "openJournalStream();"} {
-		at := strings.Index(tail, "\n"+line)
-		if at < 0 {
-			t.Fatalf("the init block never runs %s", line)
-		}
-		if line == bootRead {
-			continue
-		}
-		want := bootRead
-		if line == "openJournalStream();" {
-			want = "armBoardPoll();"
-		}
-		if strings.Index(tail, "\n"+want) > at {
-			t.Errorf("%s runs before %s: the page must poll first and let the stream take over",
-				line, want)
-		}
+	streamBoot := "bootRead.then(() => openFromURL()).then(openJournalStream);"
+	bootAt := strings.Index(tail, "\n"+bootRead)
+	streamAt := strings.Index(tail, "\n"+streamBoot)
+	if bootAt < 0 || streamAt < 0 {
+		t.Fatalf("the init block lacks the snapshot-first boot or cursor stream")
+	}
+	if streamAt < bootAt {
+		t.Error("the stream opens before the snapshot read: first paint must not wait on replay")
+	}
+	if strings.Contains(tail, "\narmBoardPoll();") {
+		t.Error("the boot starts a second board poll before the snapshot-first stream")
+	}
+	// Baseline c6c56fe3 combined bootRead = refreshBoard() with an immediate
+	// armBoardPoll(), issuing a second board read. The delayed fallback leaves
+	// the boot tail with one snapshot read.
+	bootEnd := strings.Index(tail, "const MOCKUP_TEMPLATES")
+	if bootEnd < 0 {
+		t.Fatal("the boot tail has no mockup template boundary")
+	}
+	if n := strings.Count(tail[:bootEnd], "refreshBoard()"); n != 1 {
+		t.Errorf("the boot tail contains %d board reads, want one snapshot read", n)
+	}
+}
+
+// MUST AC2: a stream that neither opens nor errors still gets a delayed
+// board-poll fallback; boot keeps one snapshot read.
+func TestCDT959BootArmsDelayedPollUntilJournalStreamOpens(t *testing.T) {
+	js := webAsset(t, "app.js")
+	body := jsFuncBody(t, js, `armJournalOpenPoll\(\)`)
+	mustMatch(t, "app.js", body, regexp.MustCompile(`(?s)setTimeout\(.*armBoardPoll\(\);.*\}, 2000\);`))
+	stream := jsFuncBody(t, js, `openJournalStream\(\)`)
+	if !strings.Contains(stream, "armJournalOpenPoll();") {
+		t.Error("openJournalStream leaves no poll fallback while the stream is pending")
 	}
 }
 
@@ -11918,8 +11919,8 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 	// The AC1 reading, one named const — as amended by CDT-763-F2 (driver
 	// item R5, ruling T5.1): the reading is the spawn-slot meta sentence and
 	// the "on claude" host suffix dies (the host is the ledger's own fact).
-	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
-		t.Errorf("the spawn-slot reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "Waiting for a slot · Autopilot auto" {
+		t.Errorf("the spawn-slot reading is %q, want %q (CDT-763-F2 R5)", got, "Waiting for a slot · Autopilot auto")
 	}
 
 	// The reading's carriers, as amended by CDT-763-F2 R5: the state carrier
@@ -12015,9 +12016,14 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 		t.Error("the pane's heading still asks the three-verb question: CDT-811 AC3 " +
 			"words the heading from the ticket and the gate")
 	}
+	decision := jsFuncBody(t, js, `decisionQuestion\(r\)`)
+	if strings.Contains(decision, "const verbs = decisionChoices(r)") ||
+		strings.Contains(decision, `"The run halted. Resume it, retry it, or stop it?"`) {
+		t.Error("decisionQuestion keeps a redundant three-verb guard beside decisionActionQuestion (SPEC-003)")
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function decisionQuestion\(r\) \{.*isHaltKey\(k\)\) \{.*`+
-			`workflowHaltQuestion\(r, card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
+			`workflowHaltQuestion\(r, card\).*decisionActionQuestion\(r, "The run halted\."\)`))
 	// The approval-wait card's answer-remainder rides the halt's prose
 	// (CDT-731 AC4/D7, kept in the body by CDT-811 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -12171,7 +12177,7 @@ func TestStopIsOfferedForAStalledRun(t *testing.T) {
 
 	// The card's stop tag reads the artboard's word (needs.html:29 "Final").
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*if \(c\.verb === "stop"\) return "Final";`))
+		`(?s)function choiceTag\(r, c, recommended\) \{.*if \(c\.verb === "stop"\) return "Final";`))
 }
 
 // TestTheStopGateAgreesBetweenTheJSAndGoGates pins CDT-920 AC6: the test parses
@@ -12585,7 +12591,7 @@ func TestTheNeedsYouCardCarriesTheHaltFactsTheVerbPickerAndTheOneSummaryLine(t *
 			`\s*\n\s*if \(servedAsk\(r\)\) \{\s*\n\s*renderAskAnswerGate\(\);\s*\n\s*return;\s*\n\s*\}`+
 			`\s*\n\s*setAnswerGate\(decisionCardsPost, "", ANSWER_RULING_PLACEHOLDER\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`act\.hidden = decisionCardsPost \|\| !\$\("decision-answer"\)\.disabled;`))
+		`act\.hidden = !verb \|\| decisionCardsPost \|\| !\$\("decision-answer"\)\.disabled;`))
 	// The box's enable/disable fold is one function both doors call: the gate
 	// reading hands it `off`, the ask door hands it the ask's words with the box
 	// open (SPEC-044 ### CDT-871 AC4, SPEC-059 ### CDT-883 AC2).
@@ -12861,8 +12867,8 @@ func TestTheDisplayWordsAreTheArtboardsOwn(t *testing.T) {
 		`full: "Claude Code"`, `title: "Claude"`, `mono: "claude"`,
 		`grok: { full: "grok", title: "grok", mono: "grok" }`, `mono: "omp"`,
 		`padStart(2, "0")`,
-		"token ${p.token}", "pid ${outcome.pid}", "× ${hb}",
-		`"last session event"`,
+		"Token ${p.token}", "PID ${outcome.pid}", "× ${hb}",
+		`"Last session event"`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js ships no display word %s", want)
@@ -13397,8 +13403,8 @@ func TestThePhonePageFillsTheFrame(t *testing.T) {
 	}
 }
 
-// CDT-763-C11 ruling K3, carried on CDT-872 AC5: the phone's halt card words
-// the board's facts — the journaled title, the halt's own facts, the state
+// CDT-763-C11 ruling K3, carried on CDT-872 AC5 and CDT-959 AC12: the phone's
+// halt card words the journaled title, one clipped short reason, the state
 // reading, and the journal's age — and its verbs are the gate's own, read
 // through surfaceVerbs. CDT-763-F6 (driver item P3) retired the phone's hero
 // card (mobileTopCard); the phone home is the Needs-you artboard's card stack,
@@ -13427,7 +13433,8 @@ func TestThePhoneHaltCardWordsTheBoardFacts(t *testing.T) {
 	}
 	for _, want := range []string{
 		`inboxTitle(r)`,
-		`factLine([`,
+		`shortHaltReason(r)`,
+		`markShortReason`,
 		`fmtAgeShort(r.last_heartbeat_ts)`,
 		`stateForm(r, "triage")`,
 		`phoneHaltActions(r)`} {
@@ -13967,7 +13974,7 @@ func TestTheSessionHeaderWordsItsSilence(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)const lastOut = lastOutputSourceTS\(d\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"const silent = stateKey\\(d\\.state\\) === \"running\" && lastOut\\n\\s*\\? `silent \\$\\{fmtAgeShort\\(lastOut\\)\\}`"))
+		"const silent = stateKey\\(d\\.state\\) === \"running\" && lastOut\\n\\s*\\? `Silent \\$\\{fmtAgeShort\\(lastOut\\)\\}`"))
 	// The clock is the last output's age and nothing else: no invented
 	// fraction, no stall sentence in its place.
 	if strings.Contains(js, `"stalled — the session waits on the operator"`) {
@@ -14045,10 +14052,10 @@ func TestTheHaltWhyIsOnePlainSentence(t *testing.T) {
 	if !strings.Contains(why[1], "haltWhy(r)") || !strings.Contains(why[1], "retry_remaining") {
 		t.Error("decisionWhy words no halt reading, or leaves the board's retry count out")
 	}
-	// The phone's halt card words the halt's own facts on one clipped line, and
-	// a halt that names no fact prints no line at all (AC5).
+	// The phone's halt card words the short reason on one clipped line, and
+	// a halt that names no reason prints no line at all (AC5/AC12).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function phoneHaltCard\(r\) \{.*const why = factLine\(\[.*if \(why\) card\.appendChild\(el\("p", "phone-halt-why", why\)\);`))
+		`(?s)function phoneHaltCard\(r\) \{.*const why = shortHaltReason\(r\);.*if \(why\) card\.appendChild\(markShortReason\(el\("p", "phone-halt-why", why\)\)`))
 
 }
 
@@ -14070,7 +14077,7 @@ func TestTheConformanceDatasetPrintsNoFailedReading(t *testing.T) {
 	} {
 		if strings.Contains(js, banned) {
 			t.Errorf("app.js carries the retired spawn-slot reading %q (CDT-763-F2 R5: the reading is %q)",
-				banned, "waiting for a slot · autopilot auto")
+				banned, "Waiting for a slot · Autopilot auto")
 		}
 	}
 
@@ -14457,9 +14464,9 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 	// surface with its own verb order. The overlay's static row rides the
 	// gate's verdict directly (gateActions), and the set equality below keeps
 	// it on the same reading.
-	if n := strings.Count(js, "surfaceVerbs(r)"); n != 4 {
+	if n := strings.Count(js, "surfaceVerbs(r)"); n != 5 {
 		t.Errorf("the page reads the gate's verbs in %d places, want the shared row plus "+
-			"its three card surfaces (CDT-904 Y4/Y5)", n)
+			"its four action surfaces (CDT-904 Y4/Y5 and the detail row)", n)
 	}
 	// The card's primary slot is constructive: Stop never takes the fill (L9,
 	// G5). The map that words the phone's slots names the ghost for Stop and
@@ -15979,11 +15986,11 @@ func TestAHaltCardCarriesOneShortReasonLine(t *testing.T) {
 	// The card builders print the short line; the prose stays on the panes.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function shortHaltReason\(r\) \{.*const word = stateForm\(r, "triage"\).*`+
-			`const cause = haltCause\(r\);.*return cause \?`))
+			`const cause = haltCause\(r\);.*return clipWords\(cause \?.*SHORT_REASON_CHARS\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryWhy\(r\) \{.*return shortHaltReason\(r\)`))
 	// The digest's halt row words the same short line, and the phone's card
-	// words the halt's own facts (AC2/AC5).
+	// words the same clipped reason (AC2/AC5/AC12).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderTodayHalts\(needs\) \{.*ti: why \|\| summaryWhy\(r\)`))
 	for _, card := range []string{"inboxRow", "boardRow", "kanbanCard",
@@ -16146,7 +16153,7 @@ func TestTheRunsListOpensOnLiveWorkOnly(t *testing.T) {
 	// The uptime law is untouched: served started_unix_ms, the real duration,
 	// and the honest unknown when none is served.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function nodeLineText\(\) \{.*chiefdStartedMs\s*\n?\s*\? "chiefd up " \+ ageWords\(Math\.max\(0, Math\.round\(\(Date\.now\(\) - chiefdStartedMs\) / 1000\)\)\)`))
+		`(?s)function nodeLineText\(\) \{.*chiefdStartedMs\s*\n?\s*\? "Chiefd up " \+ ageWords\(Math\.max\(0, Math\.round\(\(Date\.now\(\) - chiefdStartedMs\) / 1000\)\)\)`))
 	// CDT-811 AC4: an uptime the service never served leaves the line — the
 	// joiner drops an absent fact, so no head claims "unknown".
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -16868,7 +16875,7 @@ func TestAnUnknownRunReadsRunNotFound(t *testing.T) {
 		`$("detail").querySelector(".detail-head .crumbs").hidden = true;`,
 		`$("detail-body").hidden = true;`,
 		`$("detail-notfound-crumb").textContent = id;`,
-		"`No run in the journal has the id ${id}.`",
+		"`No run found with the id ${id}.`",
 	} {
 		if !strings.Contains(show[1], want) {
 			t.Errorf("the run-not-found state ships no %s: the absence is not an empty state (D5)", want)
@@ -17000,8 +17007,6 @@ type headerVerb struct {
 
 func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb {
 	t.Helper()
-	noRetries := jsStringConst(t, js, `const NO_RETRIES_LEFT = "([^"]+)"`)
-	noRoute := jsStringConst(t, js, `const NO_RESUME_ROUTE = "([^"]+)"`)
 	key := jsStateKey(r.State)
 	if r.Halt != nil && r.Halt.Reason == "operator_halt" {
 		key = "stopped"
@@ -17035,7 +17040,6 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 		// DRIVER-RULING-904-RENDER-1 (D4): a verb the state, the host's route,
 		// or the retry budget cannot take leaves the row, titled with nothing —
 		// the page prints no refusal before the operator acts.
-		_, _ = noRoute, noRetries
 		out = append(out, headerVerb{verb: a.verb, visible: allowed, live: allowed})
 	}
 	// renderDetailVerbFill (SPEC-045 ### CDT-813 AC3, the operator's render-review
@@ -17195,9 +17199,6 @@ func TestARunWithNoRetriesLeftNeverOffersALiveRetry(t *testing.T) {
 		t.Errorf("app.js reads the budget verdict in %d places, want the gate's two folds "+
 			"and the card's tag (AC1)", n)
 	}
-	if got := jsStringConst(t, js, `const NO_RETRIES_LEFT = "([^"]+)"`); got != "no retries left" {
-		t.Errorf("the spent budget words itself %q, want the card's own %q", got, "no retries left")
-	}
 	// Both folds of the one gate read it.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function allowedActionsFor\(r\) \{.*`+
@@ -17212,10 +17213,19 @@ func TestARunWithNoRetriesLeftNeverOffersALiveRetry(t *testing.T) {
 		`(?s)function gateActions\(detail\) \{.*`+
 			`if \(allowed && action\.refusesSpentBudget && retryBudgetSpent\(detail\)\) \{\s*\n\s*allowed = false;\s*\n\s*\}`+
 			`\s*\n\s*btn\.hidden = !allowed;\s*\n\s*btn\.disabled = !allowed;\s*\n\s*btn\.title = "";`))
-	// The decision card's tag reads the same reader and the same words.
+	// A spent-budget Retry leaves the card set instead of painting a disabled
+	// card or a refusal tag. The remaining card and action assertions below
+	// prove the gate still refuses the verb on every surface.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*`+
-			`c\.verb === "retry" && retryBudgetSpent\(r\)\) return NO_RETRIES_LEFT;`))
+		`(?s)function decisionChoices\(r\) \{.*`+
+			`return CHOICES\.filter\(\(c\) => choiceAllowed\(r, c\.verb\)\);`))
+	card := regexp.MustCompile(`(?s)function choiceCard\(r, c\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no choiceCard reader")
+	}
+	if strings.Contains(card[1], "btn.disabled = true") || strings.Contains(card[1], "aria-disabled") {
+		t.Error("a disallowed choice still renders a disabled card or refusal tag")
+	}
 
 	// The detail header's verdict, in Go over the served shapes.
 	gateHalt := chief.RunDetail{RunStatus: chief.RunStatus{
@@ -19372,12 +19382,14 @@ func TestTheStalledBadgeNamesItsReasonAndDuration(t *testing.T) {
 	}
 	body := line[1]
 	for _, want := range []string{
-		"isStalled(r)", "c.last_progress_ts", "c.progress_limit_s",
-		"No session output for", " (limit ", "Last output ",
+		"isStalled(r)", "c.last_progress_ts", "No session output for", "Last output ",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the badge line carries no %s (CDT-836 AC4)", want)
 		}
+	}
+	if strings.Contains(body, "progress_limit_s") || strings.Contains(body, "limit ") {
+		t.Error("the badge line prints the internal progress bound")
 	}
 	// A run with no progress time never claims the reading.
 	if !strings.Contains(body, "Number.isNaN(t)") {
@@ -19393,16 +19405,18 @@ func TestTheStalledBadgeNamesItsReasonAndDuration(t *testing.T) {
 
 	// The duration ladder words the pair the spec names: "10 h 2 min",
 	// "10 min", "45 s".
-	dur := regexp.MustCompile(`(?s)function stallDurationWords\(seconds\) \{(.*?)\n\}`).
+	dur := regexp.MustCompile(`(?s)function stallDurationWords\(seconds, long = false\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if dur == nil {
 		t.Fatal("app.js ships no stallDurationWords ladder")
 	}
-	for _, want := range []string{"} s", "} min", "} h ", "% AGE_HOUR_S"} {
+	for _, want := range []string{"} s", "} min", "} h ", "% AGE_HOUR_S", " second", " minute", " hour"} {
 		if !strings.Contains(dur[1], want) {
 			t.Errorf("the duration ladder words no %s (CDT-836 AC4)", want)
 		}
 	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionWhy\(r\) \{.*stallDurationWords\(seconds, true\)`))
 	if !strings.Contains(js, "function stallClock(ts) {") {
 		t.Error("app.js composes no last-output clock (CDT-836 AC4)")
 	}
@@ -20485,7 +20499,6 @@ func TestCDT904FinalRenderHelpers(t *testing.T) {
 	for _, want := range []string{
 		"function phaseCell(r, labeled = true)",
 		"function phaseOrElse(r, fallback)",
-		"function runPhaseLabel(r)",
 		"function timelineTicks(win)",
 		"function logicalOutputRows(lines, host, events)",
 		"let todayDigestRows = null;",
@@ -20889,5 +20902,114 @@ func TestCDT904Final2SnapshotBuilderPreservesRecordedCapture(t *testing.T) {
 	}
 	if got := digestRows[0]["today_cards"].([]any); len(got) != 1 {
 		t.Errorf("recorded today_cards length = %d, want 1", len(got))
+	}
+}
+
+func TestCDT959ThemeControlHasOneLegacySource(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	if !strings.Contains(js, `clone($("rt-theme"))`) {
+		t.Error("the mockup dialog does not clone the legacy #rt-theme control")
+	}
+	if strings.Contains(js, `theme.id = "rt-theme"`) {
+		t.Error("addTicket still gives the mockup control the legacy id")
+	}
+	if !strings.Contains(js, `theme.id = "mockup-rt-theme"`) {
+		t.Error("the mockup theme control has no unique id")
+	}
+	if strings.Contains(page, ">Switch to the dark theme</button>") {
+		t.Error("index.html writes the theme label instead of rtThemeLabel")
+	}
+	if got := strings.Count(js, `"Switch to the dark theme"`); got != 1 {
+		t.Errorf("app.js writes the dark-theme label %d times, want one", got)
+	}
+}
+
+func TestCDT959ShortReasonMarkingHasOneHelper(t *testing.T) {
+	js := webAsset(t, "app.js")
+	if !strings.Contains(js, `function markShortReason(node)`) {
+		t.Error("short-reason marking has no shared helper")
+	}
+	if got := strings.Count(js, `classList.add("short-reason")`); got != 1 {
+		t.Errorf("short-reason classList marking occurs %d times, want one helper", got)
+	}
+	for _, call := range []string{`markShortReason(el(`, `markShortReason(reasonNode)`, `markShortReason(meta)`, `markShortReason(title)`} {
+		if !strings.Contains(js, call) {
+			t.Errorf("a reason surface does not use the shared marker: %s", call)
+		}
+	}
+}
+
+func TestCDT959DetailDoesNotReuseRationaleAsPremise(t *testing.T) {
+	js := webAsset(t, "app.js")
+	if strings.Contains(js, `? premise.textContent : "") || decisionWhy(r)`) {
+		t.Error("fillDetail falls back to decisionWhy for the premise and duplicates the rationale")
+	}
+	if !strings.Contains(js, `const premiseText = r.premise ||`) {
+		t.Error("fillDetail does not read the run premise first")
+	}
+}
+
+func TestCDT959RunsScrollPropertyHasOneHelper(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(`(?s)function runsScrollProperty\(mode\)\s*\{\s*return mode === "timeline" \? "scrollLeft" : "scrollTop";\s*\}`))
+	if got := strings.Count(js, `node[runsScrollProperty(runsMode)]`); got != 2 {
+		t.Errorf("runs scroll property helper is used %d times, want save and restore", got)
+	}
+	if strings.Contains(js, `runsMode === "timeline" ? node.scrollLeft : node.scrollTop`) {
+		t.Error("runs scroll save/restore still selects the property inline")
+	}
+}
+
+func TestCDT959DriversShareCDPModule(t *testing.T) {
+	for _, name := range []string{"test-chief-e2e.js", "test-chief-live-recovery.js"} {
+		t.Run(name, func(t *testing.T) {
+			js := webSourceFile(t, name)
+			if !strings.Contains(js, `from "./test-chief-cdp.js"`) {
+				t.Error("driver does not import the shared CDP module")
+			}
+			for _, banned := range []string{
+				"async function fetchJSON", "async function connect", "function client(",
+				"const browserInfo = await fetchJSON", "const VISIBLE_HELPER =",
+				"Target.createBrowserContext", "Target.createTarget", "const visible = (n) =>",
+			} {
+				if strings.Contains(js, banned) {
+					t.Errorf("driver retains duplicated CDP/bootstrap code: %s", banned)
+				}
+			}
+		})
+	}
+	shared := webSourceFile(t, "test-chief-cdp.js")
+	for _, want := range []string{
+		"export async function fetchJSON", "export async function connect", "export function client",
+		"export async function createPage", "export const visibleHelper",
+	} {
+		if !strings.Contains(shared, want) {
+			t.Errorf("shared CDP module lacks %s", want)
+		}
+	}
+}
+
+func TestCDT959LanesShareServedLifecycle(t *testing.T) {
+	for _, name := range []string{"test-chief-e2e.sh", "test-chief-live-recovery.sh"} {
+		t.Run(name, func(t *testing.T) {
+			lane := webSourceFile(t, name)
+			for _, want := range []string{"chiefd_install_trap", "chiefd_wait_ready", "browser_spawn", "browser_wait_ready"} {
+				if !strings.Contains(lane, want) {
+					t.Errorf("lane does not use shared served lifecycle helper %s", want)
+				}
+			}
+			for _, banned := range []string{"cleanup() {", "trap cleanup EXIT", `setsid "$DOCKER_BIN" run`} {
+				if strings.Contains(lane, banned) {
+					t.Errorf("lane retains duplicated lifecycle block: %s", banned)
+				}
+			}
+		})
+	}
+	lib := webSourceFile(t, "test-shots-lib.sh")
+	for _, want := range []string{"browser_cleanup() {", "browser_spawn() {", "browser_wait_ready() {", "LANE_CLEANUP_HOOK"} {
+		if !strings.Contains(lib, want) {
+			t.Errorf("shared lifecycle library lacks %s", want)
+		}
 	}
 }

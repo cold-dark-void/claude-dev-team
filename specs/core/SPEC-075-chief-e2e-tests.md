@@ -25,7 +25,7 @@ seeded data, and clicks through them. Six regressions shipped:
 6. The run detail was too small to read the output (fixed 900 px card,
    `overflow:hidden`, log not scrollable).
 
-CDT-959 (SPEC-074) fixes the first three. At scope time its branch diff touches
+CDT-959 (SPEC-078) fixes the first three. At scope time its branch diff touches
 `app.js`, `index.html`, `style.css`, `api.go`, `stream.go`, and the tests; the
 outside-click close, the Overview-tab return, and the overlay size/output-scroll
 fixes are not in that diff. This ticket's suite must find those too; bugs it
@@ -61,8 +61,8 @@ Scope-time reading:
   listed as required); `tools/ci-workflow-test.sh` gates workflow shape,
   including G2 (`timeout-minutes` 10 for non-`all-tests`/`macos` jobs) and G3
   (every `uses:` SHA-pinned with a version comment).
-- Spec numbering: sibling branches hold SPEC-073 (CDT-958) and SPEC-074
-  (CDT-959); this ticket takes SPEC-075 as the next free number.
+- Spec numbering: master holds SPEC-073 (CDT-958), SPEC-074 (CDT-961), and
+  SPEC-075 (CDT-960); feat/CDT-963 holds SPEC-076; CDT-959 takes SPEC-078.
 
 ## Design decision
 
@@ -246,7 +246,7 @@ Scope-time reading:
 
 - Baseline shipped with the six regressions: v2.10.61, commit `c6c56fe3`
   (`CHANGELOG.md` v2.10.61 and `control-plane/cmd/chiefd/web/` at that commit).
-- Served-page failure precedent: CDT-959 (SPEC-074) records the 404 font paths,
+- Served-page failure precedent: CDT-959 (SPEC-078) records the 404 font paths,
   the stuck `Loading…` first paint, and the collapsed sidebar in its Overview;
   `control-plane/cmd/chiefd/web/test-chief-live-recovery.sh` shows the temp
   chiefd + container Chromium + Node CDP driver pattern.
@@ -317,5 +317,6 @@ resolved the driver questions:
 
 | Date | Change |
 |------|--------|
+| 2026-12-31 | CDT-959: corrected the SPEC-075 cross-references from the branch's former SPEC-074 identifier to SPEC-078 after the master merge; no behavior change. |
 | 2026-12-30 | CDT-960: scoped — Chief end-to-end browser tests (served-page journeys, temp chiefd with ≥100 000-event journal and every fixture state, hard-failure assertions, no-local-font check, operator journeys, sizes, CI `chief-e2e` job with artifact upload, ship-choice gate check, and the `--root` regression proof against `c6c56fe3` and CDT-959) registered — index row (Status DRAFT); AC1–AC7 technical with Verify lines, AC8–AC9 [process]. |
 | 2026-12-30 | CDT-960: applied DRIVER-RULING-960-SHIP-1 — `/v1/chat` exemption scoped to `/chat` only and removed from register; live-event tab walk with Overview assertions after each return; `aria-expanded` on every page, widths 1024/1180, v2.10.60 stored Rail reload test; gate halts when shipped ticket is named in register; dark theme stays known-fail CDT-959; AC9 records the driver ruling and patch ship. |

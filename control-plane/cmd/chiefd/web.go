@@ -18,7 +18,7 @@ import (
 // web/conformance/, and the fonts directory's README is provenance — neither
 // rides the binary, and neither reaches a route.
 //
-//go:embed web/index.html web/style.css web/app.js web/halt-question.js web/fonts/*.woff2
+//go:embed web/index.html web/style.css web/app.js web/halt-question.js web/favicon.ico web/fonts/*.woff2
 var webFS embed.FS
 
 // uiViews is SPEC-050 D1's route table: the view paths that serve the embedded
@@ -79,6 +79,9 @@ func uiHandler() http.Handler {
 		serveAsset(w, sub, "index.html", "text/html; charset=utf-8")
 	}
 	mux.HandleFunc("GET /{$}", servePage)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		serveAsset(w, sub, "favicon.ico", "image/x-icon")
+	})
 	// The route table's view paths, and the run paths beside them. withUI
 	// gates both on isUIRoute, so the /runs/ subtree pattern here answers the
 	// run routes and nothing else.
@@ -138,7 +141,7 @@ func serveAsset(w http.ResponseWriter, fsys fs.FS, name, contentType string) {
 func withUI(api http.Handler) http.Handler {
 	ui := uiHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/static/") ||
+		if r.URL.Path == "/" || r.URL.Path == "/favicon.ico" || strings.HasPrefix(r.URL.Path, "/static/") ||
 			isUIRoute(r.URL.Path) {
 			ui.ServeHTTP(w, r)
 			return

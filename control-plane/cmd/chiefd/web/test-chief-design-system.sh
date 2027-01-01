@@ -66,7 +66,10 @@ tokens = set(re.findall(r'var\((--[a-zA-Z0-9-]+)', style))
 known_tokens = set(re.findall(r'(--[a-zA-Z0-9-]+)\s*:', allowed))
 missing.extend('token ' + token for token in sorted(tokens - known_tokens))
 lines = len(style.splitlines())
-if not style.startswith(ui):
+# CDT-959 moves only the three font src routes to the served /static/fonts/
+# paths; the design-system prefix is otherwise byte-identical.
+prefix_style = style.replace('url("/static/fonts/', 'url("../chief-ui-canvas/reference/fonts/')
+if not prefix_style.startswith(ui):
     missing.append('ui.css prefix')
 if lines >= 400:
     missing.append('line cap %d' % lines)
@@ -166,6 +169,8 @@ required = required[screen]
 required_tags = common_tags | ({'a'} if screen in ('runs-list','runs-board','runs-timeline','chat','today','phone-run-detail') else set())
 missing = []
 for tag, classes in sorted(expected):
+    # AC16 retires the top-level Today/Runs back link.
+    if screen in {'runs-list','runs-board','runs-timeline','today'} and tag == 'a' and set(classes) == {'b','g'}: continue
     if tag not in required_tags and not (set(classes) & required): continue
     need = tuple(c for c in classes if not (screen == 'chat' and c == 'me'))
     if not any(at == tag and set(need).issubset(set(ac)) for at, ac in actual):

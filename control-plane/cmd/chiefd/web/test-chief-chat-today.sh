@@ -296,15 +296,16 @@ has AC2 "the version rides the shipped mark" "$GO_CHIEF/boardcache.go" \
 has AC2 "the day rides the same read" "$GO_CHIEF/boardcache.go" \
   'rs.ShippedVersion, rs.ShippedTS = rel.Version, rel.TS'
 
-# The open halts ride the served needs_operator rows; Working now names the live runs.
+# The open halts ride the served needs_operator rows; Working now is a compact count.
 in_body AC2 "renderSummary: const needs = summaryNeedsRows(rows);" renderSummary 'const needs = summaryNeedsRows(rows);'
-in_body AC2 "renderTodayHalts words the halt's reason" renderTodayHalts \
-  'haltReasonWords(r.halt.reason)'
-in_body AC2 "renderTodayHalts: r.halt.blocking_condition" renderTodayHalts 'r.halt.blocking_condition'
+in_body AC2 "renderTodayHalts words the short halt reason" renderTodayHalts \
+  'shortHaltReason(r)'
+in_body AC2 "renderTodayHalts marks the one-line reason" renderTodayHalts 'markShortReason'
 in_body AC2 "renderTodayHalts: stateForm(r, 'triage')" renderTodayHalts 'stateForm(r, "triage")'
-in_body AC2 "renderTodayNow: phase labels share one source" renderTodayNow 'working.map(runPhaseLabel)'
-in_body AC2 "runPhaseLabel: phase reads through the shared cell" runPhaseLabel 'const phase = phaseCell(r, false);'
-in_body AC2 'runPhaseLabel: in phase ${phase}' runPhaseLabel 'in phase ${phase}'
+in_body AC2 "renderTodayNow: compact working count" renderTodayNow \
+  '`${working.length} ${working.length === 1 ? "run" : "runs"} working`'
+in_body AC2 "renderTodayNow: compact Timeline link" renderTodayNow \
+  'el("a", "today-now-link", OPEN_TIMELINE)'
 
 # ---------------------------------------------------------------------------
 section "AC3 — Today links into the surfaces that own them"
@@ -656,7 +657,8 @@ SNIP
         box: true,
         rows: box.querySelectorAll(".line").length,
         empty: !!box.querySelector("p.t3"),
-        words: (box.textContent || "").replace(/\s+/g, " ").trim().length
+        words: (box.textContent || "").replace(/\s+/g, " ").trim().length,
+        text: (box.textContent || "").replace(/\s+/g, " ").trim()
       });
     }
     emit(JSON.stringify(out));
@@ -758,13 +760,16 @@ SNIP
     else
       SEC_N=$(printf '%s' "$DT1" | command jq -r '.sections | length' 2>/dev/null)
       BAD=$(printf '%s' "$DT1" | command jq -r \
-        '[.sections[] | select(.rows == 0 and .empty == false and .words <= 30) | .label] | join(", ")' 2>/dev/null)
-      if [ "${SEC_N:-0}" -ge 4 ] && [ -z "$BAD" ]; then
+        '[.sections[] | select(.label != "Working now" and .rows == 0 and .empty == false and .words <= 30) | .label] | join(", ")' 2>/dev/null)
+      WORKING_OK=$(printf '%s' "$DT1" | command jq -r \
+        '[.sections[] | select(.label == "Working now" and ((.text // "") | test("^[0-9]+ runs? working · Open Timeline$")))] | length' 2>/dev/null)
+      if [ "${SEC_N:-0}" -ge 4 ] && [ -z "$BAD" ] && [ "${WORKING_OK:-0}" -eq 1 ]; then
         row AC14 "every painted Today section carries rows or words" \
           "no label-only section" "$SEC_N sections" PASS
       else
         row AC14 "every painted Today section carries rows or words" \
-          "no label-only section" "quiet: ${BAD:-none}, sections=${SEC_N:-0}" FAIL
+          "no label-only section; compact Working line" \
+          "quiet: ${BAD:-none}, sections=${SEC_N:-0}, working=${WORKING_OK:-0}" FAIL
       fi
       EMPTY_BOX=$(printf '%s' "$DT1" | command jq -r \
         '[.sections[] | select(.rows == 0 and .box == true and .words == 0) | .label] | join(", ")' 2>/dev/null)

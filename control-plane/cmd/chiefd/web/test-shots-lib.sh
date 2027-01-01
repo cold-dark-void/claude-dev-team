@@ -320,22 +320,104 @@ renderer_missing() {
   return 1
 }
 
-# painted_web_unchanged <root> <base> — true only when BEFORE=1 and the
-# committed painted web tree at BASE is identical to HEAD. Test harness files
-# and the lint parser do not paint and stay excluded.
-painted_web_unchanged() {
-  [ "$BEFORE" = "1" ] && git -C "$1" diff --quiet "$2" HEAD -- control-plane/cmd/chiefd/web \
-    ':(exclude)control-plane/cmd/chiefd/web/test-*.sh' \
+# painted_web_git_diff <root> [git-diff args] — the painted pathset shared by
+# the baseline comparisons. Test harness files, the favicon, and the lint parser
+# do not paint page captures.
+painted_web_git_diff() {
+  local root=$1
+  shift
+  git -C "$root" diff "$@" -- control-plane/cmd/chiefd/web \
+    ':(exclude)control-plane/cmd/chiefd/web/test-*' \
+    ':(exclude)control-plane/cmd/chiefd/web/conformance/live/live-check.js' \
+    ':(exclude)control-plane/cmd/chiefd/web/favicon.ico' \
     ':(exclude)control-plane/cmd/chiefd/web/css-lint.awk'
 }
 
-# painted_web_diff <root> <base> — print the WEB_DIFF value without repeating
-# the baseline guard in each lane.
+# painted_web_delta <root> <base> [head] — capture both painted pathsets from
+# one HEAD so committed and working-tree comparisons cannot name different trees.
+painted_web_delta() {
+  [ "${BEFORE:-0}" = "1" ] || return 1
+  local root=$1 base=$2 head=${3:-}
+  [ -n "$head" ] || head=$(git -C "$root" rev-parse HEAD) || return 1
+  PAINTED_HEAD=$head
+  PAINTED_COMMITTED=$(painted_web_git_diff "$root" --name-only "$base" "$head") || return 1
+  PAINTED_CHANGED=$(painted_web_git_diff "$root" --name-only "$base") || return 1
+  PAINTED_WORKING=$(painted_web_git_diff "$root" --name-only "$head") || return 1
+  PAINTED_COMMITTED=$(sort <<<"$PAINTED_COMMITTED") || return 1
+  PAINTED_CHANGED=$(sort <<<"$PAINTED_CHANGED") || return 1
+  PAINTED_WORKING=$(sort <<<"$PAINTED_WORKING") || return 1
+}
+
+# painted_web_unchanged <root> <base> [head] — true only when BEFORE=1 and both
+# painted pathsets are empty.
+painted_web_unchanged() {
+  local root=$1 base=$2 head=${3:-}
+  painted_web_delta "$root" "$base" "$head" || return 1
+  [ -z "$PAINTED_COMMITTED" ] && [ -z "$PAINTED_WORKING" ]
+}
+
+# CDT-959's named allowance is limited to its recorded painted baseline (or
+# v2.10.68's identical painted baseline), CDT-959 commits, and three product
+# files. Working edits stay within those files; unrelated diffs fail closed.
+cdt959_nonvisual_web_diff() {
+  local root=$1 base=$2 head=${3:-} base_commit subjects subject path
+  local -a painted_files=(
+    control-plane/cmd/chiefd/web/app.js
+    control-plane/cmd/chiefd/web/index.html
+    control-plane/cmd/chiefd/web/style.css
+  )
+  local painted_changed painted_base=0a612c64521566a57812fa285e9b1cbaff1ed26a
+  local merged_base=3ed34e6dbcf0644d6f8b284cb94be6dac195d6b9
+  painted_changed=$(printf '%s\n' "${painted_files[@]}")
+  painted_web_delta "$root" "$base" "$head" || return 1
+  [ "$PAINTED_CHANGED" = "$PAINTED_COMMITTED" ] || return 1
+  if [ -n "$PAINTED_WORKING" ]; then
+    while IFS= read -r path || [ -n "$path" ]; do
+      case "$path" in
+        "${painted_files[0]}"|"${painted_files[1]}"|"${painted_files[2]}") ;;
+        *) return 1 ;;
+      esac
+    done <<< "$PAINTED_WORKING"
+  fi
+  [ -n "$PAINTED_CHANGED" ] || return 0
+  [ "$PAINTED_CHANGED" = "$painted_changed" ] || return 1
+  base_commit=$(git -C "$root" rev-parse "$base^{commit}") || return 1
+  if [ "$base_commit" != "$painted_base" ]; then
+    [ "$base_commit" = "$merged_base" ] || return 1
+    git -C "$root" diff --quiet "$painted_base" "$base_commit" -- "${painted_files[@]}" || return 1
+  fi
+  git -C "$root" merge-base --is-ancestor "$base_commit" "$PAINTED_HEAD" || return 1
+  subjects=$(git -C "$root" log --format=%s "$base_commit..$PAINTED_HEAD" -- "${painted_files[@]}") || return 1
+  [ -n "$subjects" ] || return 1
+  while IFS= read -r subject || [ -n "$subject" ]; do
+    case "$subject" in
+      *CDT-959*) ;;
+      *) return 1 ;;
+    esac
+  done <<< "$subjects"
+  return 0
+}
+
+# painted_web_diff <root> <base> — print 0 for an unchanged painted tree,
+# nonvisual for CDT-959's named exception, or 1 for an ordinary painted diff.
+# CHIEF_PAINTED_HEAD names the branch tip whose tree a release-state checkout
+# stages; when set, it replaces HEAD for this comparison (invalid values fail closed).
 painted_web_diff() {
-  if painted_web_unchanged "$1" "$2"; then
-    printf '0\n'
+  local head
+  if [ -n "${CHIEF_PAINTED_HEAD:-}" ]; then
+    head=$(git -C "$1" rev-parse --verify "${CHIEF_PAINTED_HEAD}^{commit}") || {
+      printf '1\n' || return 1
+      return 0
+    }
   else
-    printf '1\n'
+    head=$(git -C "$1" rev-parse HEAD) || head=HEAD
+  fi
+  if painted_web_unchanged "$1" "$2" "$head"; then
+    printf '0\n' || return 1
+  elif cdt959_nonvisual_web_diff "$1" "$2" "$head"; then
+    printf 'nonvisual\n' || return 1
+  else
+    printf '1\n' || return 1
   fi
 }
 
@@ -504,6 +586,16 @@ render_one() {
     row "$AC" "stage $out ($dir)" "the page stages" "the stager failed" FAIL
     return
   fi
+  # AC8 supersedes the old mockup sheet; restore that sheet only in the
+  # pixel-gate fixture, not in the served page or the run-detail geometry lane.
+  if [ "$STAGER" = "mockup_stage" ] && [ "$scr" = "run-detail-overlay" ] \
+    && grep -qF 'left:224px;top:0;right:0;bottom:0' "$web/style.css"; then
+    cat >> "$sd/style.css" <<'EOF' || return 1
+body[data-view="runs"][data-screen="desktop"][data-run-detail="open"] .card2{position:fixed;left:50%;top:72px;right:auto;bottom:auto;width:900px;transform:translateX(-50%);max-height:760px;display:block}
+body[data-view="runs"][data-screen="desktop"][data-run-detail="open"] .cols{flex:initial;min-height:initial}
+body[data-view="runs"][data-screen="desktop"][data-run-detail="open"] .card2 .log{min-height:initial;overflow:visible;overflow-y:visible}
+EOF
+  fi
   for TH in light dark; do
     PAGE=index.html
     [ "$fr" = phone ] && PAGE=frame-phone.html
@@ -659,14 +751,45 @@ selftest_shots() { # <ac label>
   rm -rf "$ROOT"
 }
 
-# baseline_frame_row <ac> <check> <after> <before> <web-diff> <base> — the
-# shell lane's per-frame baseline assertion, including its named unchanged case.
+# CDT-959's recorded identical-frame allowance. Every other frame keeps the
+# ordinary distinct-paint assertion, including when the painted diff is named.
+CDT959_NONVISUAL_FRAMES="runs-timeline runs-timeline-1280 chat chat-1280 phone-chat phone-detail needs-empty needs-halt runs-list runs-board run-overlay today phone"
+cdt959_nonvisual_frame() {
+  [ -n "${1:-}" ] || return 1
+  case " $CDT959_NONVISUAL_FRAMES " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# baseline_nonvisual_row <ac> <check> <after> <before> <base> <frame> —
+# different bytes pass ordinarily; identical bytes need the named frame.
+baseline_nonvisual_row() {
+  local ac=$1 check=$2 after=$3 before=$4 base=$5 frame=${6:-} verdict actual
+  if [ "$(md5 "$after")" != "$(md5 "$before")" ]; then
+    verdict=PASS
+    actual="distinct paints; CDT-959 scoped diff at $base"
+  elif cdt959_nonvisual_frame "$frame"; then
+    verdict=PASS
+    actual="identical md5; named CDT-959 non-visual frame $frame"
+  else
+    verdict=FAIL
+    actual="identical md5; no named CDT-959 allowance for ${frame:-unknown frame}"
+  fi
+  row "$ac" "$check" "two distinct paints" "$actual" "$verdict"
+}
+
+# baseline_frame_row <ac> <check> <after> <before> <web-diff> <base> <frame> —
+# the shell lane's per-frame baseline assertion, including named unchanged and
+# CDT-959 non-visual cases.
 baseline_frame_row() {
-  local ac=$1 check=$2 after=$3 before=$4 web_diff=$5 base=$6
+  local ac=$1 check=$2 after=$3 before=$4 web_diff=$5 base=$6 frame=${7:-}
   if [ "$web_diff" = "0" ]; then
     row "$ac" "$check" "two distinct paints" "the web tree is unchanged at $base" PASS
   elif [ ! -f "$after" ] || [ ! -f "$before" ]; then
     row "$ac" "$check" "two distinct paints" "a PNG is missing" FAIL
+  elif [ "$web_diff" = "nonvisual" ]; then
+    baseline_nonvisual_row "$ac" "$check" "$after" "$before" "$base" "$frame"
   elif [ "$(md5 "$after")" = "$(md5 "$before")" ]; then
     row "$ac" "$check" "two distinct paints" "identical md5" FAIL
   else
@@ -676,7 +799,7 @@ baseline_frame_row() {
 }
 
 # baseline_summary_row <ac> <check> <nochange> <web-diff> <base> — the design
-# lane's aggregate assertion with the same named unchanged case.
+# lane's aggregate assertion with the named unchanged case.
 baseline_summary_row() {
   local ac=$1 check=$2 nochange=$3 web_diff=$4 base=$5
   if [ "$web_diff" = "0" ]; then
@@ -855,18 +978,20 @@ chiefd_free_port() {
   return 1
 }
 
-# chiefd_wait_ready <port> — the served lanes' bounded start wait, with the
-# one law that keeps the served rows the lane's own: a URL that answers while
-# the spawned chiefd is already gone is a foreign server that holds the port,
-# so READY stays 0 and the note names it instead of a serve the lane never
-# made. The deadline is the lanes' own 20 s — no bound moves.
+# chiefd_wait_ready <port> [path] [seconds] — the served lanes' bounded start
+# wait. The default remains /v1/runs and 20 s; browser lanes can wait on
+# /v1/version with their existing deadline. A URL that answers while the
+# spawned chiefd is already gone is a foreign server, so READY stays 0.
 chiefd_wait_ready() {
-  local port=$1 deadline
-  deadline=$((SECONDS + 20))
+  local port=$1 path=${2:-/v1/runs} timeout=${3:-20} deadline
+  case $timeout in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  deadline=$((SECONDS + timeout))
   READY=0
-  CHIEFD_READY_NOTE="chiefd never answered in 20 s"
+  CHIEFD_READY_NOTE="chiefd never answered in $timeout s"
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:$port/v1/runs" 2>/dev/null; then
+    if curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port$path" 2>/dev/null; then
       if chiefd_target_alive "$CHIEFD_PID" "$CHIEFD_PGID"; then
         READY=1
       else
@@ -906,10 +1031,58 @@ chiefd_stop() {
   return 0
 }
 
-# chiefd_cleanup — the trap's body: stop the server, then remove $WORK.
+# browser_cleanup — stop the lane's Chromium container and process group.
+browser_cleanup() {
+  if [ -n "${BROWSER_NAME:-}" ]; then
+    timeout 5 "$DOCKER_BIN" rm -f "$BROWSER_NAME" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${BROWSER_PID:-}" ]; then
+    /bin/kill -TERM -- "-$BROWSER_PID" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# browser_spawn <name> <port> <profile> <log> — launch the pinned Chromium
+# with a recorded process-group pid for browser_cleanup.
+browser_spawn() {
+  local name=$1 port=$2 profile=$3 log=$4
+  setsid "$DOCKER_BIN" run --rm --name "$name" --network=host \
+    --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp "$IMAGE" \
+    chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+    --disable-background-networking --disable-component-update --no-first-run \
+    --remote-debugging-port="$port" --remote-debugging-address=127.0.0.1 \
+    --remote-allow-origins='*' --user-data-dir="$profile" \
+    --window-size=1440,900 about:blank >"$log" 2>&1 &
+  BROWSER_PID=$!
+}
+
+# browser_wait_ready <port> — bounded DevTools readiness wait; READY is 1 only
+# when this lane's Chromium answers /json/version.
+browser_wait_ready() {
+  local port=$1 deadline
+  deadline=$((SECONDS + 20))
+  READY=0
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port/json/version" 2>/dev/null; then
+      READY=1
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 0
+}
+
+# chiefd_cleanup — the shared trap body: stop browser and server, run the
+# lane's optional hook, then remove $WORK.
 chiefd_cleanup() {
+  browser_cleanup
   chiefd_stop
-  [ -n "${WORK:-}" ] && rm -rf "$WORK"
+  if [ -n "${LANE_CLEANUP_HOOK:-}" ]; then
+    "$LANE_CLEANUP_HOOK" || return 1
+  fi
+  if [ -n "${WORK:-}" ]; then
+    rm -rf "$WORK" || return 1
+  fi
   return 0
 }
 

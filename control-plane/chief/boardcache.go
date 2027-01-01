@@ -92,6 +92,9 @@ func (bc *boardCache) resetLocked() {
 // journal's own helper — the cheap check that an unchanged journal costs
 // (journal.MaxSeq).
 func (c *Chief) boardMaxSeq(ctx context.Context) (int64, error) {
+	if c.boardMaxSeqFn != nil {
+		return c.boardMaxSeqFn(ctx)
+	}
 	return journal.MaxSeq(ctx, c.eng)
 }
 

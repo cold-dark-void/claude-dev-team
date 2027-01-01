@@ -222,6 +222,34 @@ func TestTheUIRidesTheAPISPort(t *testing.T) {
 	}
 }
 
+func TestFaviconIsEmbeddedAndServed(t *testing.T) {
+	srv := httptest.NewServer(withUI(http.NotFoundHandler()))
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw := readAll(t, res)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /favicon.ico = %d, want 200", res.StatusCode)
+	}
+	if got := res.Header.Get("Content-Type"); got != "image/x-icon" {
+		t.Errorf("favicon Content-Type = %q, want image/x-icon", got)
+	}
+	if !strings.HasPrefix(raw, "\x00\x00\x01\x00") || !strings.Contains(raw, "\x89PNG\r\n\x1a\n") {
+		t.Fatalf("favicon is not a PNG-in-ICO: %d bytes", len(raw))
+	}
+	res, err = http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if page := readAll(t, res); !strings.Contains(page, `<link rel="icon" type="image/x-icon" href="/favicon.ico">`) {
+		t.Error("the page head does not declare the embedded favicon")
+	}
+}
+
 // AC15 (SPEC-044 M8): a chiefd shutdown journals no run event. The real
 // main.run serves with a run in flight, SIGTERM stops it, and the journal
 // gains no row — no halted:operator_halt, no halt row of any reason. chiefd

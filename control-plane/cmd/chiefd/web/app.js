@@ -47,6 +47,11 @@ function el(tag, className, text) {
   return node;
 }
 
+function markShortReason(node) {
+  if (node) node.classList.add("short-reason");
+  return node;
+}
+
 // conf stamps one conformance marker on a node from its literal attribute
 // text. The role literal lives at each call site: the conformance checker
 // greps the page's own bytes for the marker attribute (layerA.awk:308). The
@@ -347,14 +352,19 @@ function runsScrollNode(mode) {
   return $(`runs-scroll-${runsModeRow(mode)[1].replace("runs-mode-", "")}`);
 }
 
+function runsScrollProperty(mode) {
+  return mode === "timeline" ? "scrollLeft" : "scrollTop";
+}
+
 function saveRunsScroll() {
   const node = runsScrollNode(runsMode);
-  if (node) runsScroll[runsMode] = node.scrollTop;
+  if (node) runsScroll[runsMode] = node[runsScrollProperty(runsMode)];
 }
 
 function restoreRunsScroll() {
   const node = runsScrollNode(runsMode);
-  if (node) node.scrollTop = runsScroll[runsMode];
+  if (!node) return;
+  node[runsScrollProperty(runsMode)] = runsScroll[runsMode];
 }
 
 // showRunsMode paints the chosen mode and folds the other two. The order is
@@ -502,15 +512,15 @@ const REDIRECTS = {
 const RUN_PATH = /^\/runs\/([^/]+)(?:\/(output|events))?$/;
 
 // RUN_TABS is the overlay's one tab strip (CDT-870 AC4): the tab word, its
-// control, and the panel it shows, in the order the strip reads. The table is
-// published (window, below) so the conformance lanes drive the tabs through the
-// page's own shape and ship no copy of it.
+// control, panel, and visible heading, in the order the strip reads. The table
+// is published (window, below) so the conformance lanes drive the tabs through
+// the page's own shape and ship no copy of it.
 const RUN_TABS = [
-  ["overview", "run-tab-overview", "run-pane-overview"],
-  ["output", "run-tab-output", "run-pane-output"],
-  ["stages", "run-tab-stages", "run-pane-stages"],
-  ["journal", "run-tab-journal", "run-pane-journal"],
-  ["decisions", "run-tab-decisions", "run-pane-decisions"],
+  ["overview", "run-tab-overview", "run-pane-overview", "Premise"],
+  ["output", "run-tab-output", "run-pane-output", "Session output"],
+  ["stages", "run-tab-stages", "run-pane-stages", "Stages"],
+  ["journal", "run-tab-journal", "run-pane-journal", "Activity"],
+  ["decisions", "run-tab-decisions", "run-pane-decisions", "Decision cards"],
 ];
 
 // RUN_PANELS maps each focus word onto the tab its path opens (D2, CDT-870
@@ -668,8 +678,8 @@ function detailTrapTab(ev) {
 // STAGES_EMPTY and DECISIONS_EMPTY are the two tabs' explicit empty readings
 // (AC5): the page says the journal names no phases, and that the run wrote no
 // decision cards. It never leaves an unlabelled blank, and never invents a row.
-const STAGES_EMPTY = "— the journal names no lifecycle phases for this run —";
-const DECISIONS_EMPTY = "— this run wrote no decision cards —";
+const STAGES_EMPTY = "No stages recorded.";
+const DECISIONS_EMPTY = "No decision cards recorded.";
 
 // renderStages cuts the stages tab from the journal rows the overlay already
 // holds, with the Runs timeline's own reading (AC5): timelinePhases over the
@@ -713,6 +723,7 @@ async function loadDecisions() {
     const cards = doc.decisions || [];
     if (!cards.length) {
       item(list, DECISIONS_EMPTY);
+      scheduleMockupRender();
       return;
     }
     for (const card of cards) {
@@ -725,6 +736,7 @@ async function loadDecisions() {
       ])));
       list.appendChild(li);
     }
+    scheduleMockupRender();
   } catch (err) {
     if (runID !== selectedRun) return;
     showRefusal(`The decision cards are unreadable: ${err.message}`);
@@ -1151,6 +1163,19 @@ function rememberChoice(key, value) {
 // load, and a collapsed choice carries to the next visit under one key of
 // its own, guarded like the theme's.
 const SIDEBAR_KEY = "chief.sidebar";
+const RAIL_EXPAND_LABEL = "Expand the sidebar";
+const RAIL_COLLAPSE_LABEL = "Collapse the sidebar";
+
+function railToggleLabel(collapsed) {
+  return collapsed ? RAIL_EXPAND_LABEL : RAIL_COLLAPSE_LABEL;
+}
+
+function setRailToggle(toggle, collapsed) {
+  const label = railToggleLabel(collapsed);
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+}
 
 function storedRail() {
   return storedChoice(SIDEBAR_KEY, (v) => v === "collapsed", "") === "collapsed";
@@ -1162,9 +1187,9 @@ function rememberRail(collapsed) {
 
 function applyRail(collapsed) {
   document.body.dataset.rail = collapsed ? "collapsed" : "expanded";
-  const btn = $("sidebar-toggle");
-  btn.setAttribute("aria-expanded", String(!collapsed));
-  btn.title = collapsed ? "Expand the sidebar" : "Collapse the sidebar";
+  for (const toggle of document.querySelectorAll('#sidebar-toggle, [data-mockup-action="rail-toggle"]')) {
+    setRailToggle(toggle, collapsed);
+  }
 }
 
 // updateNavNeeds paints the Needs-you count on the rail's triage row (the
@@ -1284,15 +1309,20 @@ function isStalled(r) {
   return !!(c && (c.stalled || c.no_progress));
 }
 
-// stallDurationWords is the Stalled badge's duration ladder
-// (SPEC-045 ### CDT-836 AC4): "10 h 2 min", "10 min", "45 s". The run-age
-// ladder (runAgeWords) is the row cell's one-word form and cannot carry a
-// bound beside a duration, so the badge words its own pair.
-function stallDurationWords(seconds) {
+// stallDurationWords is the shared seconds-to-words ladder
+// (SPEC-045 ### CDT-836 AC4): compact badge pairs ("10 h 2 min", "10 min",
+// "45 s") and the long prose form used by the stalled reason.
+function stallDurationWords(seconds, long = false) {
   const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} s`;
-  if (s < AGE_HOUR_S) return `${Math.round(s / 60)} min`;
+  if (s < 60) {
+    return long ? `${s} second${s === 1 ? "" : "s"}` : `${s} s`;
+  }
+  if (s < AGE_HOUR_S) {
+    const minutes = Math.round(s / 60);
+    return long ? `${minutes} minute${minutes === 1 ? "" : "s"}` : `${minutes} min`;
+  }
   const h = Math.floor(s / AGE_HOUR_S);
+  if (long) return `${h} hour${h === 1 ? "" : "s"}`;
   const m = Math.round((s % AGE_HOUR_S) / 60);
   return m ? `${h} h ${m} min` : `${h} h`;
 }
@@ -1316,10 +1346,10 @@ function heartbeatClock(ts) {
 }
 
 // stalledBadgeLine is the Stalled badge's reading: the quiet since the last
-// session output, the no-progress bound the run's own run_started row
-// journaled, and the last output's clock time
-// (SPEC-045 ### CDT-836 AC4). isStalled (the CDT-697 AC5 fold) is the only
-// trigger, and a run with no progress time never claims the reading.
+// session output, the no-progress bound in the checks reading, and the last
+// output's clock time (SPEC-045 ### CDT-836 AC4). isStalled (the CDT-697 AC5
+// fold) is the only trigger, and a run with no progress time never claims the
+// reading.
 function stalledBadgeLine(r) {
   if (!isStalled(r)) return "";
   const c = checksById.get(r.run_id) || {};
@@ -1327,10 +1357,8 @@ function stalledBadgeLine(r) {
   const t = last ? Date.parse(last) : NaN;
   if (Number.isNaN(t)) return "";
   const quiet = stallDurationWords((Date.now() - t) / 1000);
-  const limit = Number(c.progress_limit_s) || 0;
-  const bound = limit > 0 ? ` (limit ${stallDurationWords(limit)})` : "";
   const clock = stallClock(last);
-  return `No session output for ${quiet}${bound}.` +
+  return `No session output for ${quiet}.` +
     (clock ? ` Last output ${clock}.` : "");
 }
 
@@ -1842,7 +1870,7 @@ function runStateKey(r) {
 // and the autopilot that will spend the slot. The "on claude" host suffix
 // dies — the host is the slot ledger's own fact, never a suffix the page
 // composes.
-const SPAWN_SLOT_WAITING = "waiting for a slot · autopilot auto";
+const SPAWN_SLOT_WAITING = "Waiting for a slot · Autopilot auto";
 
 function spawnSlotReading(r) {
   return SPAWN_SLOT_WAITING;
@@ -1989,12 +2017,14 @@ const READ_EMPTY = {
 
 // READ_WORDS is the in-flight line each region paints: a loading placeholder
 // that keeps the page's layout (AC2).
+const READING_RUNS = "Reading runs…";
+
 const READ_WORDS = {
-  inbox: "Reading the journal…",
-  board: "Reading the journal…",
-  digest: "Reading the journal…",
-  decision: "Reading the journal…",
-  chat: "Reading the journal…",
+  inbox: READING_RUNS,
+  board: READING_RUNS,
+  digest: READING_RUNS,
+  decision: READING_RUNS,
+  chat: READING_RUNS,
 };
 
 // todaySectionWords is one Today section's absence line (CDT-904 AC2/AC22):
@@ -2057,6 +2087,9 @@ async function refreshBoard() {
     // loading placeholder; a served read paints the real empty state.
     pageRead.runs = READ_SERVED;
     runs = runsDoc.runs || [];
+    if (Number.isSafeInteger(runsDoc.seq) && runsDoc.seq > journalCursor) {
+      journalCursor = runsDoc.seq;
+    }
     queueSlots = queueDoc.slots || [];
     const checks = checksDoc.checks || [];
     progressTS = new Map(checks.map((c) => [c.run_id, c.last_progress_ts || ""]));
@@ -2109,7 +2142,7 @@ async function refreshBoard() {
     pageRead.runs = READ_FAILED;
     pageRead.digest = READ_FAILED;
     $("conn").dataset.state = "down";
-    $("conn-text").textContent = "the Chief is unreachable: " + err.message;
+    $("conn-text").textContent = "The Chief is unreachable: " + err.message;
     renderInbox(runs);
     renderDecision(runs);
     renderRailStatus();
@@ -2165,11 +2198,6 @@ function inboxRows(rows) {
 function waitsOnOperator(r) {
   return !!r && r.needs_operator === true && !isShippedHalt(r) && !isStoppedByYou(r);
 }
-
-// NO_RETRIES_LEFT words the budget a halt has spent, in the one form every
-// surface reads: the detail header's disabled Retry tooltip and the decision
-// card's tag (SPEC-045 ### CDT-811 AC1).
-const NO_RETRIES_LEFT = "no retries left";
 
 // retryBudgetSpent is the halt's own budget verdict: the run whose halt reports
 // no retries left has none to spend, so the gate refuses Retry (CDT-811 AC1).
@@ -2248,9 +2276,16 @@ function runKey(r) {
   return ticketlessKey(r);
 }
 
+// servedRuns is the page's one guarded read of the served board (SPEC-003).
+function servedRuns() {
+  return typeof runs !== "undefined" && Array.isArray(runs) ? runs : [];
+}
+
 // phaseOrState owns the release/phase decision for every view. Null marks a
 // release watch's empty phase; labeled keeps the board's "phase …" wording.
 function phaseOrState(r, fallback, labeled = false) {
+  const served = servedRuns().find((row) => row.run_id === r.run_id) || null;
+  r = served || r;
   if (isReleaseEpisode(r)) return null;
   // Phase names are lowercase words everywhere (driver ruling FINAL-4 U5,
   // as in the mockup's board and timeline rows).
@@ -2267,11 +2302,6 @@ function phaseCell(r, labeled = true) {
 function phaseOrElse(r, fallback) {
   const phase = phaseCell(r, false);
   return phase || (typeof fallback === "function" ? fallback() : fallback);
-}
-
-function runPhaseLabel(r) {
-  const phase = phaseCell(r, false);
-  return runKey(r) + (phase ? ` in phase ${phase}` : "");
 }
 
 function humanRunId(value) {
@@ -2368,6 +2398,7 @@ function inboxTitle(r) {
 // so the host leaves this line (the runs row's chip wears it, and needs.html
 // draws none) and the retry count takes the artboard's words.
 function inboxMeta(r) {
+  if (r.halt) return shortHaltReason(r);
   return runsMeta(r);
 }
 
@@ -2390,7 +2421,7 @@ function inboxRow(r) {
   a.appendChild(el("span", "inbox-age", fmtAgeShort(r.last_heartbeat_ts)));
   tx.appendChild(a);
   tx.appendChild(el("span", "inbox-title", runSubjectLine(r)));
-  tx.appendChild(el("span", "inbox-meta", inboxMeta(r)));
+  tx.appendChild(markShortReason(el("span", "inbox-meta", inboxMeta(r))));
   pick.appendChild(tx);
   row.appendChild(pick);
   // The row's own Acknowledge verb (SPEC-045 ### CDT-888 AC4): the run the
@@ -2531,7 +2562,7 @@ function haltFactState(r) {
   return r.slot === "released" ? `${word} · slot released` : word;
 }
 
-const CORRECTION_RESTART_DETAIL = "correction not delivered after runner restart";
+const CORRECTION_RESTART_DETAIL = "Correction not delivered after runner restart";
 
 // undeliveredCorrection reads the existing served correction entry for the
 // CDT-958 restart halt. The halt detail keeps its exact CDT-958 text.
@@ -2851,10 +2882,10 @@ function choiceAllowed(r, verb) {
 }
 
 // decisionChoices is the card set one run's pane draws: the gate halt gains
-// Answer, every other run keeps the shipped three cards (SPEC-045 ### CDT-809
-// AC3).
+// Answer, and every other run keeps only the cards its gate admits
+// (SPEC-045 ### CDT-809 AC3).
 function decisionChoices(r) {
-  return isGateHalt(r) ? CHOICES : CHOICES.filter((c) => c.verb !== ANSWER);
+  return CHOICES.filter((c) => choiceAllowed(r, c.verb));
 }
 
 // gateName words the halt report's gate token as a name. The park journals the
@@ -2898,17 +2929,27 @@ function askHeading(r, ask) {
   return factLine([runHeading(r), clause]);
 }
 
+function decisionActionQuestion(r, prefix) {
+  const actions = decisionChoices(r).filter((choice) => choice.verb !== ANSWER)
+    .map((choice, index) => `${index === 0 ? choice.label : choice.label.toLowerCase()} it`);
+  if (!actions.length) return `${prefix} What would you like to do?`;
+  const list = actions.length === 1 ? actions[0]
+    : actions.length === 2 ? `${actions[0]} or ${actions[1]}`
+    : `${actions.slice(0, -1).join(", ")}, or ${actions[actions.length - 1]}`;
+  return `${prefix} ${list}?`;
+}
+
 // decisionQuestion words the headline in plain language, per state.
 function decisionQuestion(r) {
   const k = runStateKey(r);
-  if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
+  if (k === "stalled") return decisionActionQuestion(r, "The session went quiet.");
   if (isHaltKey(k)) {
     const ask = servedAsk(r);
     if (ask) return askHeading(r, ask);
     const card = r.halt && r.halt.reason === WORKFLOW_HALT
       ? workflowHaltCard(r) : null;
     if (card) return workflowHaltQuestion(r, card);
-    return "The run halted. Resume it, retry it, or stop it?";
+    return decisionActionQuestion(r, "The run halted.");
   }
   if (k === "failed") return "The run failed. Start a fresh attempt, or stop?";
   if (k === "stopped") return "You stopped this run. Start a fresh attempt, or leave it stopped?";
@@ -2970,29 +3011,20 @@ function isFillVerb(verb) {
 }
 
 // choiceTag names each card's tag: the recommended marker on the first
-// allowed choice (priority resume, retry, stop), the gate's reason on a
-// disabled one, the retry budget on a live Retry, and "Final" on Stop.
-function choiceTag(r, c, allowed, recommended) {
+// allowed choice (priority resume, retry, stop), the retry budget on a live
+// Retry, and "Final" on Stop.
+function choiceTag(r, c, recommended) {
   if (recommended) return "Recommended";
-  const k = runStateKey(r);
-  if (!allowed) {
-    if (c.verb === "resume" && r.resume_supported !== true) return "no resume route";
-    if (c.verb === "retry" && retryBudgetSpent(r)) return NO_RETRIES_LEFT;
-    return `not valid from ${k}`;
-  }
   if (c.verb === "retry" && r.halt && r.halt.retry_budget > 0) {
-    // CDT-904 recovery r3 (D3): the budget copy rides a budget. A halt that
-    // names none — the stop you chose, the budget-0 halt — prints no count, and
-    // the verb below stays allowed.
     return `${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left`;
   }
   if (c.verb === "stop") return "Final";
   return "";
 }
 
-// choiceEffect words the card's one-line effect. CDT-904 recovery r3 (D3): a run
-// whose halt names no budget spends no retry on its fresh attempt, so the card
-// says what the verb does and claims no budget the run does not carry.
+
+// choiceEffect words the card's one-line effect. A zero-budget halt's fresh
+// attempt carries no retry-count claim (CDT-904 recovery r3, D3).
 function choiceEffect(r, c) {
   if (c.verb === "retry" && r.halt && r.halt.retry_budget <= 0) {
     return "Start a fresh attempt from the ticket.";
@@ -3002,27 +3034,19 @@ function choiceEffect(r, c) {
 
 function choiceCard(r, c) {
   const allowed = choiceAllowed(r, c.verb);
-  // T5.5 (CDT-763-F2): the recommended card is the CHOICES priority's first
-  // allowed verb, not the ACTIONS array's first.
   const recommended = allowed && recommendedVerb(r) === c.verb;
   const btn = el("button", "choice-card");
   conf(btn, 'data-conf="choice-card"');
   btn.type = "button";
   btn.dataset.verb = c.verb;
-  // The artboard's .opt card (needs.html:29): the label, the one-line effect,
-  // and the tag row (Recommended, the budget left, Final). The card selects
-  // (CDT-763-F3 ruling T5) and the chosen card wears the artboard's `on` box.
   btn.appendChild(el("span", "choice-label", c.label));
   btn.appendChild(el("span", "choice-effect", choiceEffect(r, c)));
-  const tag = choiceTag(r, c, allowed, recommended);
+  const tag = choiceTag(r, c, recommended);
   if (tag) btn.appendChild(el("span", "choice-tag", tag));
   if (allowed && decisionChosenVerb(r) === c.verb) btn.classList.add("on");
-  if (!allowed) {
-    btn.disabled = true;
-    btn.title = `${c.verb} is not valid for a ${runStateKey(r)} run`;
-  }
   return btn;
 }
+
 
 // decisionChosenVerb is the acts row's verb: the operator's card pick when it
 // still names an allowed verb for this run, and the recommended verb
@@ -3043,19 +3067,19 @@ function renderDecisionActs(r) {
   const c = CHOICES.find((x) => x.verb === verb);
   act.dataset.verb = verb;
   act.textContent = c ? c.label : verb;
-  act.disabled = !verb;
+  act.disabled = false;
   // CDT-904 AC12 (the CDT-895 fold) and recovery r3 (D4): the pane ships ONE
   // control per allowed verb. Where the Answer card is live — its picker names
   // the verb and Answer posts the ruling with it — the pane's own gate verb is
   // the second, duplicated row, so it leaves the paint. Where the answer box
   // stands down (a halt that names no gate) the action cards are the controls
   // and each card posts its own verb, so the row leaves the paint as well.
-  act.hidden = decisionCardsPost || !$("decision-answer").disabled;
+  act.hidden = !verb || decisionCardsPost || !$("decision-answer").disabled;
   // The chosen verb wears its own class (ruling L2, CDT-763-F3): the pane's
   // act row is the fill for Resume and Retry and the ghost for Stop, so the
   // verb the operator chooses never repaints a destructive verb as a primary.
   act.className = verbClass(verb);
-  act.title = verb ? `${verb} ${r.run_id}` : "the gate admits no verb for this run";
+  act.title = verb ? `${verb} ${r.run_id}` : "The gate admits no verb for this run";
 }
 
 // haltWhy words the halt for the "Why it halted" block: the plain-language
@@ -3090,12 +3114,13 @@ function decisionWhy(r) {
   }
   if (k === "stalled") {
     const c = checksById.get(r.run_id) || {};
-    const since = c.last_progress_ts ? `since ${fmtAge(c.last_progress_ts)}` : "with no progress time";
-    const flag = c.stalled ? "the watchdog's stall limit passed"
-      : "the no-progress bound passed";
-    return `No session progress ${since} — ${flag}. The journal still calls the run running; the Chief lists it here because it waits on you.`;
+    const last = c.last_progress_ts ? Date.parse(c.last_progress_ts) : NaN;
+    if (Number.isNaN(last)) return "No output has been recorded, so the run was marked stalled.";
+    const seconds = Math.max(0, Math.round((Date.now() - last) / 1000));
+    const span = stallDurationWords(seconds, true);
+    return `No output for ${span}, so the run was marked stalled.`;
   }
-  if (k === "failed") return "The run failed. The journal rows carry the failure.";
+  if (k === "failed") return "The run failed. The run history carries the failure.";
   if (k === "stopped") {
     return "You stopped this run. Nothing resumes it: a fresh attempt from the ticket is the way forward.";
   }
@@ -3150,7 +3175,7 @@ function haltCause(r) {
 function shortHaltReason(r) {
   const word = stateForm(r, "triage");
   const cause = haltCause(r);
-  return cause ? `${word} · ${cause}` : word;
+  return clipWords(cause ? `${word} · ${cause}` : word, SHORT_REASON_CHARS);
 }
 
 // markInboxSelected highlights the inbox row the decision pane answers.
@@ -3314,11 +3339,13 @@ function hideDecisionRefusal() {
   $("decision-refusal").hidden = true;
 }
 
+const API_REFUSAL_FALLBACK = "The Chief gave no reason";
+
 // apiRefusal words the API's typed refusal (SPEC-045 AC7). A body the server
 // leaves out answers null from res.json(), so the message reads the field
 // only when the document carries one.
 function apiRefusal(res) {
-  const why = res.data && res.data.error ? res.data.error : "the Chief gave no reason";
+  const why = res.data && res.data.error ? res.data.error : API_REFUSAL_FALLBACK;
   return `Refused (${res.status}): ${why}`;
 }
 
@@ -3538,11 +3565,8 @@ function phoneHaltCard(r) {
   const title = el("p", "phone-halt-title", inboxTitle(r));
   title.title = inboxTitle(r);
   card.appendChild(title);
-  const why = factLine([r.halt ? r.halt.reason : "",
-    r.halt && r.halt.gate ? r.halt.gate : "",
-    r.halt && r.halt.blocking_condition ? r.halt.blocking_condition : "",
-    r.halt ? r.halt.detail : ""]);
-  if (why) card.appendChild(el("p", "phone-halt-why", why));
+  const why = shortHaltReason(r);
+  if (why) card.appendChild(markShortReason(el("p", "phone-halt-why", why)));
   card.appendChild(phoneHaltActions(r));
   return card;
 }
@@ -3649,12 +3673,12 @@ function renderTodayHalts(needs) {
   for (const r of shown) {
     // D6: the row names the halt in words ("Stopped by you · ship"), never the
     // journal's token (`operator_halt`).
-    const why = factLine([r.halt ? haltReasonWords(r.halt.reason) : "",
-      r.halt && r.halt.gate ? r.halt.gate : "",
-      r.halt && r.halt.blocking_condition ? r.halt.blocking_condition : ""]);
+    const why = r.halt ? shortHaltReason(r) : factLine([]);
     const line = todayLine("today-halt", "/needs", r,
       { id: runKey(r), ti: why || summaryWhy(r) },
       stateForm(r, "triage"), todayStamp(r.last_heartbeat_ts));
+    const reasonNode = line.querySelector(".line-ti");
+    if (reasonNode) markShortReason(reasonNode);
     line.dataset.halt = r.run_id;
     conf(line, 'data-conf="today-halt"');
     host.appendChild(line);
@@ -3790,6 +3814,8 @@ function renderTodayShips(shipped) {
 // renderTodayNow writes the "Working now" stanza (AC2): the live runs in the
 // Slots, each named with its phase, over the one link into the Timeline. The
 // stanza names runs; it draws no runs list.
+const OPEN_TIMELINE = "Open Timeline";
+
 function renderTodayNow(working) {
   const host = $("summary-working");
   host.replaceChildren();
@@ -3798,14 +3824,12 @@ function renderTodayNow(working) {
       todaySectionWords(SUMMARY_EMPTY.working)));
     return;
   }
-  const names = working.map(runPhaseLabel).join(", ");
   host.appendChild(el("span", "today-now-words",
-    `${working.length} ${working.length === 1 ? "run is" : "runs are"}`
-    + ` working: ${names}.`));
-  const link = el("a", "today-now-link", "See the day in Timeline");
+    `${working.length} ${working.length === 1 ? "run" : "runs"} working`));
+  host.appendChild(document.createTextNode(" · "));
+  const link = el("a", "today-now-link", OPEN_TIMELINE);
   link.href = "/runs?view=timeline";
   conf(link, 'data-conf="today-timeline-link"');
-  host.appendChild(document.createTextNode(" "));
   host.appendChild(link);
 }
 
@@ -3871,7 +3895,7 @@ const STATE_WORDS = {
   completed: "Completed", failed: "Failed", waiting: "Waiting",
   suspended: "Suspended",
 };
-const BOARD_STATE_FALLBACK = "the journal names no state for this run";
+const BOARD_STATE_FALLBACK = "No state recorded.";
 // The absence glyph for a host, a workflow, and a time is the em-dash — the
 // artboards' own (CDT-763-C4 ruling D3).
 const BOARD_EMPTY = "Nothing has run yet. Route work to start one.";
@@ -4432,9 +4456,9 @@ function shippedVersionFor(r) {
   if (r.shipped_version) return r.shipped_version;
   if (isReleaseEpisode(r)) return r.release.version;
   const at = runEventStamp(r);
-  if (!at || !r.ticket || typeof runs === "undefined" || !Array.isArray(runs)) return "";
+  if (!at || !r.ticket) return "";
   let best = null;
-  for (const watch of runs) {
+  for (const watch of servedRuns()) {
     if (!isReleaseEpisode(watch) || !(watch.release.tickets || []).includes(r.ticket)) continue;
     const first = releaseWatchSteps(watch).find((step) => step && step.ts);
     const stamp = first ? Date.parse(first.ts) : 0;
@@ -4458,9 +4482,7 @@ function runRowReason(r) {
   if (state === "stopped") return runsReason(r);
   if (r.halt && (runGroupKey(r) === "needs-you" || isHaltKey(state)
     || state === "stalled" || state === "stopped")) {
-    const parts = [haltReasonWords(r.halt.reason), r.halt.gate, r.halt.blocking_condition];
-    if (r.halt.detail) parts.push(r.halt.detail);
-    return factLine(parts);
+    return shortHaltReason(r);
   }
   return runsReason(r) || decisionWhy(r);
 }
@@ -4491,7 +4513,7 @@ function cardActionVerbs(r) {
 }
 
 // boardRow is the runs list's row (runs.html:7-8, re-cut by SPEC-064 ### CDT-904
-// R5 against docs/mockups/chief-journey/runs-list.html): the state icon, the
+// R5 against the approved Runs list design: the state icon, the
 // run id, the title, the one-line reason (right-aligned before the phase), the
 // labelled phase, the host pill, and the real age in the last column. The row
 // invents no word — every cell reads the served row. The whole row is the pick,
@@ -4941,8 +4963,8 @@ const RELEASE_FACT_QUESTION = "Open question";
 // and its two honest fallbacks. The page names the pass it read and the reason
 // the record carried; it invents no release and no reason.
 const RELEASE_WATCH_WORD = "Release watch";
-const RELEASE_WATCH_NO_PASS = "no watch pass has run yet";
-const RELEASE_WATCH_NO_REASON = "the pass named no reason";
+const RELEASE_WATCH_NO_PASS = "No watch pass has run yet";
+const RELEASE_WATCH_NO_REASON = "The pass named no reason";
 
 // isReleaseEpisode is the episode row: a run row the record serves with a
 // release episode (chief/boardcache.go's fold of the `postrelease:` rows).
@@ -5094,8 +5116,7 @@ function timelineMarkWord(ev) {
 
 // The quiet notes a lane carries while it has no bar: rows still on their way,
 // rows the API could not serve, and a run the journal has not started.
-const TIMELINE_READING = "reading the journal…";
-const TIMELINE_UNREADABLE = "The journal rows are unreadable.";
+const TIMELINE_UNREADABLE = "The run history is unreadable.";
 const TIMELINE_NOT_STARTED = "The run has not started yet.";
 
 // TIMELINE_LADDER_WORDS spells the phase ladder chiefd serves in `phase`
@@ -5324,6 +5345,7 @@ let timelineLoading = false;
 function timelineStartEnd(r, evs, now) {
   const stamps = [];
   for (const ev of evs) stamps.push(ev.ts);
+  for (const step of Array.isArray(r.lifecycle) ? r.lifecycle : []) stamps.push(step && step.ts);
   for (const ts of [r.last_heartbeat_ts, r.last_output_ts, r.shipped_ts,
     r.created_at, r.started_at, r.ended_at, r.halt && r.halt.ts]) stamps.push(ts);
   for (const step of releaseWatchSteps(r)) stamps.push(step && step.ts);
@@ -5908,9 +5930,9 @@ function journalClock(ts) {
 // run_halted reason in words, beside the retry count. The reason code
 // prints nowhere in a journal pane.
 const HALT_REASON_WORDS = {
-  stalled: "stalled",
-  operator_halt: "operator stop",
-  workflow_halt: "the workflow asks for a decision",
+  stalled: "Stalled",
+  operator_halt: "Operator stop",
+  workflow_halt: "The workflow asks for a decision",
 };
 
 // JOURNAL_EVENT_WORDS is the closed word list the journal panes print
@@ -5948,7 +5970,7 @@ const JOURNAL_EVENT_WORDS = {
   "slot.wait": "Spawn slot asked",
   "slot.release": "Spawn slot released",
 };
-const JOURNAL_EVENT_FALLBACK = "Journal row";
+const JOURNAL_EVENT_FALLBACK = "Activity row";
 
 // journalEventWord is a row's plain word: the effect's word for a side effect,
 // the kind's word for every other row.
@@ -5986,22 +6008,22 @@ function heartbeatNo(events, ev) {
 // bytes stay on the row's title tooltip. No journal pane prints raw JSON.
 function journalNote(ev, hb) {
   const p = ev.payload || {};
-  if (ev.kind === "run_claimed") return `token ${p.token}`;
-  if (ev.kind === "run_started") return "session caps set";
-  if (ev.kind === "stint_started") return `stint ${p.stint}`;
+  if (ev.kind === "run_claimed") return `Token ${p.token}`;
+  if (ev.kind === "run_started") return "Session caps set";
+  if (ev.kind === "stint_started") return `Stint ${p.stint}`;
   if (ev.kind === "heartbeat") return `× ${hb}`;
-  if (ev.kind === "run_progress") return "last session event";
+  if (ev.kind === "run_progress") return "Last session event";
   if (ev.kind === "run_halted") {
     const word = HALT_REASON_WORDS[p.reason] || HALT_FALLBACK_READING;
     return p.retry_budget
-      ? `${word} · retry ${p.retry_remaining}/${p.retry_budget}` : word;
+      ? `${word} · Retry ${p.retry_remaining}/${p.retry_budget}` : word;
   }
-  if (ev.kind === "run_completed") return "completed";
-  if (ev.kind === "run_failed") return "failed";
-  if (ev.kind === "run_resumed") return "resumed";
-  if (ev.kind === "run_suspended") return "suspended";
-  if (ev.kind === "lease_acquired") return "lease acquired";
-  if (ev.kind === "lease_expired") return "lease expired";
+  if (ev.kind === "run_completed") return "Completed";
+  if (ev.kind === "run_failed") return "Failed";
+  if (ev.kind === "run_resumed") return "Resumed";
+  if (ev.kind === "run_suspended") return "Suspended";
+  if (ev.kind === "lease_acquired") return "Lease acquired";
+  if (ev.kind === "lease_expired") return "Lease expired";
   if (ev.kind === "side_effect") {
     const intent = p.intent || {};
     const outcome = p.outcome || {};
@@ -6009,19 +6031,19 @@ function journalNote(ev, hb) {
       case "agent.start":
         return p.intent
           ? [intent.command, ...(intent.args || [])].join(" ").trim()
-          : `pid ${outcome.pid}`;
+          : `PID ${outcome.pid}`;
       case "agent.premise":
         // The row's word is the delivery (ruling T6); the note names only the
         // absence the word cannot carry.
-        return (p.outcome || p.intent).delivered ? "" : "not delivered";
+        return (p.outcome || p.intent).delivered ? "" : "Not delivered";
       case "ticket.title":
-        return "title recorded";
+        return "Title recorded";
       case "slot.grant":
-        return p.outcome ? "spawn slot granted" : "spawn slot asked";
+        return p.outcome ? "Spawn slot granted" : "Spawn slot asked";
       case "slot.wait":
-        return p.outcome ? "spawn slot granted" : "waiting for a spawn slot";
+        return p.outcome ? "Spawn slot granted" : "Waiting for a spawn slot";
       case "slot.release":
-        return "spawn slot released";
+        return "Spawn slot released";
       default:
         return p.effect || "";
     }
@@ -6040,7 +6062,7 @@ let servedPluginVersion = "";
 // has no value for leaves the line (factLine).
 function nodeLineText() {
   const up = chiefdStartedMs
-    ? "chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))
+    ? "Chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))
     : "";
   return factLine([chiefdHostname, up]);
 }
@@ -6117,7 +6139,7 @@ async function openDetail(runID, focus = "") {
   // CDT-904 AC9: the in-flight premise is a plain muted line. The code-box
   // surface is a served premise's own, so the reading never wears it.
   $("detail-premise").className = "premise premise-plain";
-  $("detail-premise").textContent = "reading…";
+  $("detail-premise").textContent = READING_RUNS;
   $("detail-fields").replaceChildren();
   $("detail-facts").replaceChildren();
   $("detail-events").replaceChildren();
@@ -6171,7 +6193,7 @@ function showRunNotFound() {
   $("verb-reason").textContent = "";
   $("detail-notfound-crumb").textContent = id;
   $("detail-notfound-copy").textContent =
-    `No run in the journal has the id ${id}.`;
+    `No run found with the id ${id}.`;
   $("detail-body").hidden = true;
   $("detail-foot").hidden = true;
 }
@@ -6283,14 +6305,14 @@ function renderDetail(d) {
   // time; every other session carries no clock.
   const lastOut = lastOutputSourceTS(d);
   const silent = stateKey(d.state) === "running" && lastOut
-    ? `silent ${fmtAgeShort(lastOut)}` : "";
+    ? `Silent ${fmtAgeShort(lastOut)}` : "";
   $("output-silent").hidden = silent === "";
   $("output-silent").textContent = silent;
   // CDT-904 AC9: the code-box surface rides a served premise alone. The
   // absence line is a plain sentence, so it leaves the box.
   const premise = $("detail-premise");
   premise.className = d.premise ? "premise" : "premise premise-plain";
-  premise.textContent = d.premise || "the journal names no premise for this run.";
+  premise.textContent = d.premise || "No premise recorded.";
 
   const fields = $("detail-fields");
   fields.replaceChildren();
@@ -6303,7 +6325,6 @@ function renderDetail(d) {
   pair(fields, "Ticket", d.ticket, "mono");
   pair(fields, "Host", hostWord(d.host, "full"));
   pair(fields, "Model", d.model);
-  pair(fields, "Resume route", d.resume_supported ? "the host has a resume route" : "no resume route");
   pair(fields, "Workflow", d.workflow);
   // CDT-904 recovery r3 (D3): the budget clause rides a budget — a halt that
   // names none (the stop you chose) prints its reading alone, never "0/0".
@@ -6577,7 +6598,7 @@ async function loadSubagents(runID) {
   } catch (err) {
     helperSet = {
       run_id: runID, subagents: [],
-      reason: `the helper-agent read is unreadable: ${err.message}`,
+      reason: `The helper-agent read is unreadable: ${err.message}`,
     };
   }
   if (runID === selectedRun) renderHelpers(detailRun);
@@ -6793,7 +6814,7 @@ function renderEvents(events) {
   list.replaceChildren();
   const shown = detailMilestones(events);
   const roads = detailRoads(events);
-  if (!shown.length) item(list, "— the journal holds no rows —");
+  if (!shown.length) item(list, "No rows recorded.");
   for (const ev of shown) {
     const li = el("li");
     conf(li, 'data-conf="journal-row"');
@@ -6836,7 +6857,7 @@ async function loadEvents(runID) {
   } catch (err) {
     detailEvents = [];
     renderEvents([]);
-    item($("detail-events"), `the journal rows are unreadable: ${err.message}`);
+    item($("detail-events"), `The run history is unreadable: ${err.message}`);
   }
   // The transcript's restart markers read these rows, so a tail that painted
   // before the journal landed repaints with them (CDT-836 AC3). The repaint is
@@ -6863,7 +6884,7 @@ async function pollOutput(runID) {
     renderOutput(tail);
   } catch (err) {
     lastTail = null;
-    $("detail-output").textContent = `the output tail is unreadable: ${err.message}`;
+    $("detail-output").textContent = `The output tail is unreadable: ${err.message}`;
     $("output-meta").textContent = "";
   }
 }
@@ -6913,7 +6934,7 @@ function renderOutput(tail) {
     if (logical) {
       for (const part of logical) out.appendChild(outputRow(part));
       $("output-meta").textContent = tail.source
-        ? `${hostWord(tail.host, "mono")}: ${logical.length} rows${tail.truncated ? " (bounded)" : ""}`
+        ? `${hostWord(tail.host, "mono")}: ${logical.length} rows${tail.truncated ? " (truncated)" : ""}`
         : tail.reason || "";
     } else {
       // Records without their own clock keep the legacy decoder rather than
@@ -6930,7 +6951,7 @@ function renderOutput(tail) {
       }
       for (const ev of marks.get(lines.length) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
       $("output-meta").textContent = tail.source
-        ? `${hostWord(tail.host, "mono")}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
+        ? `${hostWord(tail.host, "mono")}: ${lines.length} lines${tail.truncated ? " (truncated)" : ""}`
         : tail.reason || "";
     }
   }
@@ -7333,6 +7354,13 @@ function stopOutputPoll() {
 // cannot take renders DISABLED and names its reason, as its title and as visible
 // text beside the row. The detail header's buttons and the decision pane's cards
 // ride this one table; a stalled run is gated as halted (CDT-697 AC5).
+const RESUME_AVAILABLE = "Resume: Available";
+const RESUME_NOT_AVAILABLE = "Resume: Not available";
+
+function resumeAvailability(r) {
+  return allowedActionsFor(r).some((a) => a.verb === "resume") ? RESUME_AVAILABLE : RESUME_NOT_AVAILABLE;
+}
+
 const ACTIONS = [
   // Stop admits every non-terminal state, including new (the release-watch
   // episode shape), suspended and every named halt; repeating an operator halt
@@ -7357,13 +7385,6 @@ const ACTIONS = [
   // spent its retries never offers a live Retry on any surface.
   { id: "action-retry", verb: "retry", from: ["failed", "halted", "stopped"], refusesSpentBudget: true, body: {} },
 ];
-
-// NOT_SETTLED words the row's verbs before the detail read lands: the verdict
-// is the run's, and the run is not read yet (CDT-870 AC7). NO_RESUME_ROUTE is
-// the row's word for the host the capability matrix carries no resume route
-// for — the same reading the decision card's tag and the props grid word it.
-const NOT_SETTLED = "the run's state is not settled yet";
-const NO_RESUME_ROUTE = "no resume route";
 
 // verbReasons is the action row's visible reason line (CDT-870 AC7): the gate's
 // fold writes the gate verbs, the pane's Answer fold writes its own verb, and
@@ -7544,7 +7565,7 @@ async function runAction(action) {
   const res = await postAction(runID, action);
   // The refusal is the API's verbatim typed message (SPEC-045 AC7).
   if (!res.ok) {
-    showRefusal(`Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    showRefusal(`Refused (${res.status}): ${res.data.error || API_REFUSAL_FALLBACK}`);
     return;
   }
   if (action.verb === "retry") {
@@ -7663,13 +7684,13 @@ const RT_NO_TICKET = "Name a ticket to run it.";
 const RT_NO_STORE = "The ticket store answers nothing — type the id to run it.";
 const RT_CHILDREN = "Child tickets written; route each child when it is ready.";
 // RT_FROM words the page the dialog opened over, in the mockup's own shape
-// ("from Chat — the thread stays behind").
+// ("From Chat — the thread stays behind").
 const RT_FROM = {
-  triage: "from Needs you — the list stays behind",
-  runs: "from Runs — the list stays behind",
-  chat: "from Chat — the thread stays behind",
-  summary: "from Today — the digest stays behind",
-  detail: "from the run — it stays behind",
+  triage: "From Needs you — the list stays behind",
+  runs: "From Runs — the list stays behind",
+  chat: "From Chat — the thread stays behind",
+  summary: "From Today — the digest stays behind",
+  detail: "From the run — it stays behind",
 };
 // RT_SUGGEST_CAP bounds the list the query answers: the dialog is a picker, and
 // a hundred rows is a page, not a suggestion list.
@@ -7896,7 +7917,7 @@ function rtOpen() {
   rtOpener = document.activeElement;
   rtFromQuery = runTicketWanted(splitURL(currentURL()).params);
   $("rt-from").textContent = RT_FROM[document.body.dataset.view]
-    || "from this page — it stays behind";
+    || "From this page — it stays behind";
   rtSay("", "");
   rtSuggest();
   backdrop.hidden = false;
@@ -7951,10 +7972,11 @@ function rtToggleTheme() {
 }
 
 function rtThemeLabel() {
-  const button = $("rt-theme");
-  if (!button) return;
-  button.textContent = document.body.classList.contains("dark")
+  const label = document.body.classList.contains("dark")
     ? "Switch to the light theme" : "Switch to the dark theme";
+  for (const button of document.querySelectorAll("#rt-theme, [data-mockup-action='ticket-theme']")) {
+    button.textContent = label;
+  }
 }
 
 // --- The toast (AC5) --------------------------------------------------
@@ -8305,7 +8327,11 @@ async function seedChatView() {
   const ordered = boardRows(runs);
   const head = ordered[0];
   const sayNotice = () => noticeCard(head);
-  const doc = await getJSON("/v1/chat").catch(() => null);
+  let doc = null;
+  try {
+    doc = window.__live && typeof window.__live.lookup === "function"
+      ? window.__live.lookup("/v1/chat") : window.__conf?.live?.docs?.["/v1/chat"] || null;
+  } catch (_) { /* a local fixture read is optional */ }
   const rows = (doc && doc.messages) || [];
   if (!rows.length) {
     sayNotice();
@@ -8536,7 +8562,7 @@ async function loadVersion() {
   try {
     const v = await getJSON("/v1/version");
     const commit = v.commit ? ` (${v.commit})` : "";
-    $("build-version").textContent = `chiefd ${v.version}${commit}`;
+    $("build-version").textContent = `Chiefd ${v.version}${commit}`;
     $("release-watch").textContent = releaseWatchWords(v.release_watch);
     // CDT-763-C8 (ruling H2): the served start time feeds the bar's uptime
     // word. A chief that serves none leaves the bar on its honest fallback.
@@ -8550,9 +8576,10 @@ async function loadVersion() {
     // footer reading: the ruling names the chiefd version and the node, and the
     // pair the AC6 foot carried retires with it. An unserved version paints
     // nothing: the rail shows no version the API did not serve.
-    const stamp = v.version ? `chiefd v${v.version}` : "";
+    const stamp = v.version ? `Chiefd v${v.version}` : "";
     $("brand-version").textContent = stamp;
     $("brand-version").title = nodeLineText();
+    scheduleMockupRender();
   } catch (err) {
     $("build-version").textContent = "";
     $("brand-version").textContent = "";
@@ -9084,6 +9111,7 @@ $("output-raw").addEventListener("click", () => {
 // frame carries no field the /v1 reads did not send.
 
 let journalES = null;
+let journalCursor = 0;
 let journalStreamUp = false;
 let refreshQueued = false;
 let refreshInFlight = false;
@@ -9132,9 +9160,25 @@ function pollsDisarm() {
   stopOutputPoll();
 }
 
+let journalOpenTimer = null;
+
+function clearJournalOpenPoll() {
+  if (journalOpenTimer) clearTimeout(journalOpenTimer);
+  journalOpenTimer = null;
+}
+
+function armJournalOpenPoll() {
+  clearJournalOpenPoll();
+  journalOpenTimer = setTimeout(() => {
+    journalOpenTimer = null;
+    if (!journalStreamUp) armBoardPoll();
+  }, 2000);
+}
+
 function openJournalStream() {
-  journalES = new EventSource("/v1/stream");
+  journalES = new EventSource(`/v1/stream?after=${journalCursor}`);
   journalES.onopen = () => {
+    clearJournalOpenPoll();
     journalStreamUp = true;
     pollsDisarm();
   };
@@ -9142,6 +9186,7 @@ function openJournalStream() {
     // The browser retries on its own backoff — a full stream registry answers
     // 503 and lands here — so the polls carry the page until onopen fires
     // again.
+    clearJournalOpenPoll();
     journalStreamUp = false;
     pollsArm();
   };
@@ -9154,6 +9199,7 @@ function openJournalStream() {
     }
     scheduleRefresh(row && row.run_id ? row.run_id : "");
   };
+  armJournalOpenPoll();
 }
 
 // Light-first (CDT-698-C1): the page opens light on every first load, even
@@ -9173,11 +9219,10 @@ $("sidebar-toggle").addEventListener("click", () => {
 });
 // The boot's board read is the URL open's precondition (SPEC-050 AC2): the
 // page opens on the rows it serves, so a deep link's crumb, name, and row pick
-// read the run the path names. Poll first, then the stream takes over.
+// read the run the path names. The snapshot paints first; only then does the
+// stream open at the sequence that snapshot folded.
 const bootRead = refreshBoard();
 loadVersion();
-armBoardPoll();
-openJournalStream();
 // The URL paints on its own, synchronously: a slow board read must not leave
 // the operator on the markup's default view (CDT-819).
 paintBootPath();
@@ -9189,8 +9234,8 @@ renderDecision(runs);
 renderRailStatus();
 renderSummary(runs);
 paintRunsModes(runs);
-bootRead.then(() => openFromURL());
-const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.now{display:flex;align-items:center;gap:8px;height:34px;padding:0 20px;background:var(--sunk);border-bottom:1px solid var(--line);color:var(--t2);font-size:12px}\n.now a{color:var(--t1);text-decoration:none;border-bottom:1px solid var(--line2)}\n.kv{display:grid;grid-template-columns:104px 1fr;row-gap:9px;margin:0 0 18px;font-size:12.5px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"needs\" data-k=\"needs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>2</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><h1>Needs you</h1><span class=\"t3\">2 open halts</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"needs you\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"now\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> Now: 2 running · 1 suspended · 4 done today<a href=\"/runs?view=list\">Open Runs</a></div>\n<div class=\"body\"><div class=\"inbox\">\n<div class=\"it sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-854</span><span>2h 12m</span></div><div class=\"b1\">A halted run writes its own operator ruling and ships</div><div class=\"c\">Halted at plan-approve · BC1</div></div></div>\n<div class=\"it\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-855</span><span>2h 01m</span></div><div class=\"b1\">A queued driver correction never reaches the run</div><div class=\"c\">Stopped by you · superseded by CDT-855-r2</div></div></div>\n</div><div style=\"flex:1;padding:24px 32px;overflow:hidden\"><div class=\"t2\" style=\"font-size:12px\">CDT-854 · grok · tier-default · orchestrate · stint 2 · phase plan</div>\n<div style=\"font-size:18px;font-weight:600;margin:6px 0 16px\">The plan gate has no consensus. Answer it, resume it, or stop it?</div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt reason</div><div><span class=\"mono\">workflow_halt</span> · gate plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div></div>\n<div style=\"display:flex;gap:10px;margin-bottom:20px\"><div class=\"opt on\"><b>Answer the gate</b><p>Record your ruling as a decision-card, then resume the same session from its last step.</p><i>Recommended</i></div><div class=\"opt\"><b>Resume</b><p>Take over the same session with no ruling recorded.</p><i>The host has a resume route</i></div><div class=\"opt\"><b>Stop</b><p>Stop the run. Nothing resumes later.</p><i>Final</i></div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:12px;line-height:1.5\">The last autopilot card of ticket CDT-854 is a halt: <span class=\"mono\">bc=BC1 gate=plan-approve</span>. Rationale: TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<div class=\"log\" style=\"margin-bottom:16px\"><span class=\"t3\">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class=\"t3\">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class=\"t3\">21:48</span> run_suspended · suspended by the operator · seq 53597<br><span class=\"t3\">21:48</span> side_effect · slot.release · runner CDT-854</div>\n<textarea rows=\"2\" placeholder=\"Write the ruling the run records on its next stint\"></textarea><div class=\"acts\" data-actions=\"halt card\"><span class=\"b p\">Answer</span><span class=\"b\">Resume</span><span class=\"b\">Suspend</span><span class=\"b g\">Stop run</span><a class=\"b g\" href=\"/runs/CDT-854\">Open run</a></div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-list":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — list mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.row{cursor:default}\n.row .ph{width:96px;color:var(--t3);font-size:12px;white-space:nowrap}\n</style></head><body data-mockup=\"runs-list\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<a class=\"row sel\" href=\"/runs/CDT-854\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1 · suspended, slot released · suspended, slot released</span><span class=\"ph\">phase plan</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<a class=\"row\" href=\"/runs/CDT-855\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<a class=\"row\" href=\"/runs/CDT-865\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"ph\">phase implement</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></a>\n<a class=\"row\" href=\"/runs/CDT-855-r2\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<a class=\"row\" href=\"/runs/CDT-850\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job and macOS lane</span><span class=\"m\">Shipped v2.9.54</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></a>\n<a class=\"row\" href=\"/runs/CDT-846\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></a>\n<a class=\"row\" href=\"/runs/CDT-834\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-834</span><span class=\"ti\">Suspend a run: unload the runner and free the slot, then resume later</span><span class=\"m\">Shipped v2.9.56</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">10h</span></a>\n<a class=\"row\" href=\"/runs/devteam-setup-probe\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">probe</span><span class=\"ti\">Setup probe (native runner)</span><span class=\"m\">Completed</span><span class=\"ph\">phase wrap</span><span class=\"chip\">native</span><span class=\"age\">1d</span></a>\n<div style=\"padding:12px 20px;color:var(--t3);font-size:12px\">8 runs · click a row to open the run detail in place · <kbd>↵</kbd> opens the selected row · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-board":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — board mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.card a{color:inherit;text-decoration:none}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px;margin-top:2px}\n.selcard{box-shadow:0 0 0 1px var(--t1) inset}\n</style></head><body data-mockup=\"runs-board\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><span class=\"tab on\">Board</span><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok · urgency order</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"board\" data-region=\"runs-list\" data-view=\"board\">\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></h4>\n<div class=\"card selcard\"><a href=\"/runs/CDT-854\"><div class=\"top\"><span>CDT-854</span><span>grok</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> plan-approve · BC1 · suspended · 2h</div>\n<div class=\"why\">Why it stopped: the plan gate's last card is a halt — TL-IC consensus not reached after the light-tier single rework (2 review rounds), AC2 unproven at 50e6250d. <span class=\"t3\">Answer · Resume · Suspend · Stop</span></div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855\"><div class=\"top\"><span>CDT-855</span><span>grok</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> stopped by you · 2h</div>\n<div class=\"why\">Why it stopped: <span class=\"mono\">operator_halt</span> — stopped by the operator (pid 2022310). Superseded by CDT-855-r2. <span class=\"t3\">Answer · Stop</span></div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-865\"><div class=\"top\"><span>CDT-865</span><span>grok</span></div><div class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> implement · stint 1 · 28m</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855-r2\"><div class=\"top\"><span>CDT-855-r2</span><span>grok</span></div><div class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> ship · stint 1 · 4m</div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-850\"><div class=\"top\"><span>CDT-850</span><span>grok</span></div><div class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in the control-plane job</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.54</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-846\"><div class=\"top\"><span>CDT-846</span><span>grok</span></div><div class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.55</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-834\"><div class=\"top\"><span>CDT-834</span><span>grok</span></div><div class=\"ti\">Suspend a run: unload the runner and free the slot</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.56</div></a></div>\n<div class=\"card\"><a href=\"/runs/devteam-setup-probe\"><div class=\"top\"><span>probe</span><span>native</span></div><div class=\"ti\">Setup probe</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Completed</div></a></div>\n</div>\n<div style=\"position:fixed;left:224px;right:0;bottom:0;padding:10px 20px;background:var(--app);border-top:1px solid var(--line);color:var(--t3);font-size:12px\">8 runs · a card per run · click a card to open the run detail in place · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-timeline":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — timeline mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.axis{display:flex;height:26px;border-bottom:1px solid var(--line);background:var(--sunk);color:var(--t3);font-size:11.5px;position:relative}\n.axis i{position:absolute;top:6px;font-style:normal;transform:translateX(-50%)}\n.lane{display:flex;height:46px;border-bottom:1px solid var(--line);align-items:center;position:relative}\n.lane .who{width:300px;flex:none;display:flex;gap:10px;align-items:center;padding:0 20px}\n.lane .tr{flex:1;position:relative;height:100%}\n.lane .tr u{position:absolute;top:14px;height:20px;display:flex;align-items:center;padding:0 7px;border-radius:5px;background:var(--hover);border:1px solid var(--line2);color:var(--t2);font-size:11.5px;text-decoration:none;white-space:nowrap;overflow:hidden}\n.lane .tr u.cur{background:var(--t1);border-color:var(--t1);color:var(--app)}\n.lane .tr u.susp{background:transparent;border-style:dashed;border-color:var(--line2)}\n.lane.sel{background:var(--hover)}\n</style></head><body data-mockup=\"runs-timeline\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><a class=\"tab\" href=\"/runs?view=board\">Board</a><span class=\"tab on\">Timeline</span></div><span class=\"t3\">All · 12:00 → 00:30 · phases</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\" style=\"flex-direction:column\"><div class=\"axis\" data-region=\"runs-list\" data-view=\"timeline\" style=\"flex:1;display:block;overflow:hidden\"><i style=\"left:300px;margin-left:-300px\"></i><i style=\"left:calc(300px + (100% - 300px) * 0)\">12:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.24)\">15:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.48)\">18:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.72)\">21:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.96)\">00:00</i>\n<div class=\"lane sel\" style=\"margin-top:26px\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-850</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">CI is red since v2.9.53</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:0%;width:2.6%\">plan</u><u style=\"left:2.6%;width:1.4%\">build</u><u style=\"left:4%;width:1.6%\">review</u><u style=\"left:5.6%;width:0%;border-style:dashed\">halt BC7</u><u style=\"left:5.6%;width:0%\">ship</u><u class=\"cur\" style=\"left:5.6%;width:0%\">wrap · v2.9.54</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-834</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Suspend a run: unload the runner and free the slot</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:7.1%;width:3.4%\">plan</u><u style=\"left:10.5%;width:4.2%\">build</u><u style=\"left:14.7%;width:2.6%\">review</u><u style=\"left:17.3%;width:1.4%\">QA</u><u class=\"cur\" style=\"left:18.7%;width:1.2%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-846</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">GET /v1/runs takes 10-21 s, chiefd burns 1.5 cores</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:25.3%;width:3%\">plan</u><u style=\"left:28.3%;width:4%\">build</u><u style=\"left:32.3%;width:2.2%\">review</u><u class=\"cur\" style=\"left:34.5%;width:1.6%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-855</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A queued driver correction never reaches the run</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:52.3%;width:6%\">plan · 4 stints</u><u style=\"left:58.3%;width:11%\">implement</u><u style=\"left:69.3%;width:12%\">review</u><u style=\"left:81.3%;width:9%\">ship · halt BC7</u><u style=\"left:90.3%;width:4.8%;border-style:dashed\">stopped by you 23:53</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-854</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A halted run writes its own operator ruling</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:75.5%;width:2.9%\">plan · halt BC1 21:42</u><u class=\"susp\" style=\"left:78.4%;width:6%\">suspended 21:48 · slot released</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-865</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Chief journey: journeys, navigation model, mockups</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:91.5%;width:2%\">scope</u><u class=\"cur\" style=\"left:93.5%;width:6.5%\">implement · stint 1</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-855-r2</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Corrections reach the run (recovery of CDT-855)</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u class=\"cur\" style=\"left:95.1%;width:4.9%\">ship · gate open</u></div></div>\n<div style=\"position:absolute;left:0;right:0;bottom:0;padding:10px 20px;color:var(--t3);font-size:12px\">7 lanes · one lane per run, one segment per lifecycle phase (CDT-847) · click a lane to open the run detail in place</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-detail-overlay":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run detail overlay (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 9px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.card2{position:fixed;left:50%;top:72px;width:900px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;max-height:760px;overflow:hidden}\n.dark .card2{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.cols{display:grid;grid-template-columns:1fr 320px;gap:22px}\n.grid2{display:grid;grid-template-columns:92px 1fr;row-gap:8px}\n.grid2 div:nth-child(odd){color:var(--t2)}\n.grid2 div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"run-detail-overlay\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket</span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job</span><span class=\"m\">Shipped v2.9.54</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></div>\n</div>\n<div class=\"ov\"></div>\n<div class=\"card2\"><div style=\"display:flex;align-items:center;gap:8px;margin-bottom:8px\"><span class=\"t2\">Runs</span><span class=\"t3\">›</span><span style=\"font-size:15px;font-weight:600\">CDT-854</span><span class=\"t2\">— A halted run writes its own operator ruling and ships</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the overlay and return to the same list, filter, and scroll (Esc)\">✕ Close</span></div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">overview</span><span data-tab=\"output\">output</span><span data-tab=\"stages\">stages</span><span data-tab=\"journal\">journal</span><span data-tab=\"decisions\">decisions</span></div>\n<div class=\"cols\"><div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:14px;line-height:1.5\">TL-IC consensus not reached after the light-tier single rework (2 review rounds). AC2 unproven: the recorded stop fixture shows the boundary <span class=\"mono\">tool_call_update</span> in progress before the cancelled turn end.</p>\n<div class=\"h3\">Session output (last 6 rows)</div>\n<div class=\"log\" style=\"min-height:120px;margin-bottom:14px\"><span class=\"t3\">21:31</span> tool_execution_end edit<br><span class=\"t3\">21:34</span> message: AC2 needs a bounded cancel assertion<br><span class=\"t3\">21:41</span> turn_end<br><span class=\"t3\">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class=\"t3\">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class=\"t3\">21:48</span> run_suspended · suspended by the operator</div>\n<div class=\"h3\">Answer the gate</div><textarea rows=\"2\" placeholder=\"Record the ruling, then resume the same session\"></textarea>\n<div class=\"acts\" data-actions=\"run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span></div>\n<div class=\"t3\" style=\"margin-top:10px;font-size:11.5px\">Close · <kbd>Esc</kbd> · Back → the same list, view mode, filter, and scroll position</div>\n</div><div class=\"grid2\">\n<div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · <span class=\"mono\">slot: released</span></div>\n<div>Halt</div><div><span class=\"mono\">workflow_halt</span> · plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · resume route available</div>\n<div>Model</div><div>tier-default</div>\n<div>Workflow</div><div>orchestrate · stint 2</div>\n<div>Phase</div><div>plan</div>\n<div>Owner</div><div class=\"mono\">node-agent-1315636</div>\n<div>Heartbeat</div><div class=\"mono\">21:48:38Z</div>\n<div>Cap</div><div>86400 s wall-clock</div></div></div></div>\n</div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-ticket-dialog":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run a ticket — dialog (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.dlg{position:fixed;left:50%;top:96px;width:620px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;z-index:2}\n.dark .dlg{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.form{display:grid;grid-template-columns:104px 1fr;gap:10px 12px;align-items:center;margin:14px 0 4px}\n.form label{color:var(--t2);font-size:12px}\n.ch{display:flex;gap:6px;flex-wrap:wrap}\n.pv{background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:Mono,monospace;font-size:12px;color:var(--t1)}\n.msg{display:flex;gap:10px;margin-bottom:14px}\n.bub{max-width:70%;border:1px solid var(--line2);border-radius:10px;padding:8px 12px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n</style></head><body data-mockup=\"run-ticket-dialog\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b p\">Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;padding:22px 32px;overflow:hidden\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">CDT-854 is halted at its plan gate and CDT-855 was stopped by you. Two open halts, <span class=\"mono\">bc=BC1</span> and <span class=\"mono\">operator_halt</span>. <a href=\"/needs\" style=\"color:inherit\">Answer them</a>.</div></div>\n<div class=\"msg\" style=\"justify-content:flex-end\"><div class=\"bub me\">Also start the Timeline stages work.</div></div>\n<div class=\"ov\"></div>\n<div class=\"dlg\"><div style=\"display:flex;align-items:center;gap:8px\"><span style=\"font-size:15px;font-weight:600\">Run a ticket</span><span class=\"t3\">from Chat — the thread stays behind</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Cancel and return to Chat, scroll kept (Esc)\">✕ Cancel</span></div>\n<div class=\"form\"><label>Ticket</label><input class=\"in mono\" value=\"CDT-847\">\n<label>Workflow</label><div class=\"ch\"><span class=\"b\">orchestrate</span><span class=\"b\">kickoff</span><span class=\"b\">epic</span><span class=\"b\">debug</span></div>\n<label>Tier</label><div class=\"ch\"><span class=\"b\">light</span><span class=\"b p\">standard</span><span class=\"b\">full</span></div>\n<label>Host</label><div class=\"ch\"><span class=\"b p\">grok</span><span class=\"b\">claude</span><span class=\"b\">omp</span></div>\n<label>Model</label><div class=\"ch\"><span class=\"b p\">tier-default</span><span class=\"b\">opus</span><span class=\"b\">sonnet</span></div>\n<label>Autopilot</label><div class=\"ch\"><span class=\"b p\">patch</span><span class=\"b\">minor</span><span class=\"b\">off</span></div>\n<label>Premise</label><div class=\"pv\">/orchestrate CDT-847 --tier=standard --autopilot=patch</div></div>\n<div class=\"t3\" style=\"font-size:11.5px;margin:10px 0 2px\">The run starts when capacity is free; otherwise it waits in the queue.</div>\n<div class=\"acts\" data-actions=\"run a ticket\"><span class=\"b p\" data-action=\"run\">Run</span><span class=\"b\" data-action=\"cancel\">Cancel</span></div>\n</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","chat":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Chat — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.thread{flex:1;padding:22px 32px 0;overflow:hidden;display:flex;flex-direction:column}\n.msg{display:flex;gap:10px;margin-bottom:16px}\n.msg.me{justify-content:flex-end}\n.bub{max-width:66%;border:1px solid var(--line2);border-radius:10px;padding:9px 13px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n.bub .meta{color:var(--t3);font-size:11.5px;margin-top:6px}\n.bub.me .meta{color:var(--btn-t);opacity:.7}\n.run{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:1px 8px;font-size:12px;color:var(--t2);text-decoration:none}\n.bub.me .run{border-color:var(--btn-t);color:var(--btn-t)}\n.composer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;align-items:center}\n.ctx{width:300px;flex:none;border-left:1px solid var(--line);padding:16px 18px;overflow:hidden}\n.kv{display:grid;grid-template-columns:88px 1fr;row-gap:8px;font-size:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n</style></head><body data-mockup=\"chat\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">one thread with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b\">Steer a run</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"thread\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854</a> halted at 21:42 — <span class=\"mono\">workflow_halt</span>, gate plan-approve, <span class=\"mono\">bc=BC1</span>. The gate has no consensus after 2 review rounds. It is suspended, so the Slot is free.<div class=\"meta\">21:48 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Leave 854 to me. Why did CDT-855 stop?<div class=\"meta\">21:51</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855</a> — <span class=\"mono\">operator_halt</span> at 23:53: stopped by the operator (pid 2022310), <span class=\"mono\">seq 60206</span>. Its recovery run <a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2</a> is running in phase <span class=\"mono\">ship</span> with the ship gate open (awaiting your answer).<div class=\"meta\">23:54 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Start CDT-847 — the Timeline stages work. Light tier, autopilot patch.<div class=\"meta\">23:56</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">Say <kbd>⌘K</kbd> and I will open the route form with those fields filled in.<div class=\"meta\">23:56</div></div></div>\n<div class=\"composer\"><input class=\"in\" placeholder=\"Tell Chief what to do — Steer lands at a run's next step boundary\"><span class=\"b p\" data-action=\"send\">Send</span></div>\n</div><div class=\"ctx\"><div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">This thread mentions</div>\n<div style=\"display:flex;flex-direction:column;gap:8px;align-items:flex-start\">\n<a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854 · plan-approve</a>\n<a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855 · stopped</a>\n<a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2 · ship</a></div>\n<div class=\"t2\" style=\"font-size:12px;margin:20px 0 10px\">Node</div>\n<div class=\"kv\"><div>Node</div><div>wsl-node</div><div>Hosts</div><div>grok · native</div><div>Slots</div><div>0 in use</div><div>Model</div><div>tier-default</div></div>\n<div class=\"t3\" style=\"margin-top:18px;font-size:11.5px\">Runs has the full list; this panel names only runs in the thread.</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","today":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Today — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.wrap{max-width:820px}\n.counts{display:flex;gap:10px;margin-bottom:6px}\n.count{flex:1;border:1px solid var(--line);border-radius:8px;padding:10px 12px}\n.count b{display:block;font-size:18px;font-weight:600}\n.count span{color:var(--t2);font-size:12px}\n.line{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}\n.line:last-child{border-bottom:0}\n.line .id{width:78px;color:var(--t2);font-variant-numeric:tabular-nums}\n.line .ti{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.tag{border:1px solid var(--line2);border-radius:10px;padding:0 7px;color:var(--t2);font-size:12px}\n</style></head><body data-mockup=\"today\" data-k=\"today\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you<em>2</em></a>\n<a href=\"/runs\" data-k=\"runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs<em>8</em></a>\n<a href=\"/chat\" data-k=\"chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" class=\"on\" aria-current=\"page\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></nav>\n<div class=\"foot\"><span class=\"d\"></span>wsl-node<svg viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Today</h1><span class=\"t3\">2026-12-17 · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"today\"><a class=\"b\" href=\"/needs\">Open the halts<em style=\"font-style:normal;margin-left:4px\">2</em></a><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;overflow:hidden\"><div class=\"wrap\" style=\"padding:26px 24px\">\n<div class=\"counts\">\n<div class=\"count\"><b>8</b><span>all runs</span></div>\n<div class=\"count\"><b>2</b><span>open halts</span></div>\n<div class=\"count\"><b>3</b><span>answered today</span></div>\n<div class=\"count\"><b>3</b><span>ships landed</span></div>\n<div class=\"count\"><b>2</b><span>running now</span></div></div>\n<div class=\"sh\">Needs an answer</div><div class=\"box\">\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · BC1 — TL-IC consensus not reached after the light-tier single rework</span><span class=\"tag\">suspended</span><span class=\"t3\">21:42</span></a>\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">operator_halt — stopped by the operator (pid 2022310) · superseded by CDT-855-r2</span><span class=\"tag\">halted</span><span class=\"t3\">23:53</span></a></div>\n<div class=\"sh\">Decisions answered today</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><span class=\"id\">CDT-850</span><span class=\"ti\">ship-choice · approve after <span class=\"mono\">bc=BC7</span> (AC7 CONTRADICTED) — resumed, then shipped</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-855/events\"><span class=\"id\">CDT-855</span><span class=\"ti\">plan-approve · override of the BC5 reroute — iteration cap 25, cap 86400 s</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">18:32</span></a>\n<a class=\"line\" href=\"/runs/CDT-854/events\"><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · halt recorded by the run itself, <span class=\"mono\">bc=BC1</span></span><span class=\"tag\">decided_by auto</span><span class=\"t3\">21:42</span></a></div>\n<div class=\"sh\">Ships that landed</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.54</span><span class=\"ti\">CDT-850 — CI is red since v2.9.53: CDT-840 tests fail in the control-plane job and macOS lane</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-846/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.55</span><span class=\"ti\">CDT-846 — GET /v1/runs took 10-21 s, chiefd burned 1.5 cores</span><span class=\"t3\">16:31</span></a>\n<a class=\"line\" href=\"/runs/CDT-834/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.56</span><span class=\"ti\">CDT-834 — Suspend a run: unload the runner and free the Slot, then resume the same session</span><span class=\"t3\">14:29</span></a></div>\n<div class=\"sh\">Working now</div><div class=\"box\" style=\"padding:12px 14px;color:var(--t2)\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> 2 runs working now: CDT-865 in phase <span class=\"mono\">implement</span>, CDT-855-r2 in phase <span class=\"mono\">ship</span> · <a href=\"/runs?view=timeline\" style=\"color:var(--t1)\">see the day in Timeline</a></div>\n<div class=\"t3\" style=\"margin-top:16px;font-size:11.5px\">Today names ships, decisions, and open halts. The full runs list is on the Runs page.</div>\n</div></div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:18px 16px 12px}\n.ph-h h1{font-size:20px;font-weight:600}\n.card{background:var(--chip);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin:0 16px 10px}\n.card .top{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12px;margin-bottom:6px}\n.card .ti{line-height:1.4;margin-bottom:8px}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px}\n\n\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 calc(6px + env(safe-area-inset-bottom, 0))}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.gap{height:120px}\n</style></head><body data-mockup=\"phone-needs\" data-k=\"needs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Needs you</h1><span class=\"t3\">2</span><span class=\"sp\"></span><span class=\"chip\">wsl-node</span><span class=\"b p\" data-mockup-action=\"ticket\" role=\"button\" aria-label=\"Run a ticket\" title=\"Run a ticket\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg></span></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span>CDT-854</span><span>·</span><span>2h 12m</span><span class=\"sp\"></span><span>suspended</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\">plan-approve · <span class=\"mono\">bc=BC1</span> · no TL-IC consensus after 2 review rounds</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span>CDT-855</span><span>·</span><span>2h 01m</span><span class=\"sp\"></span><span>halted</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\"><span class=\"mono\">operator_halt</span> · stopped by you · superseded by CDT-855-r2</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\" style=\"display:flex;align-items:center;gap:8px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><div style=\"flex:1;font-size:12.5px\">2 running · 1 suspended · 3 ships landed</div><span class=\"t2\" style=\"font-size:12px\">Runs ›</span></div>\n<div class=\"gap\"></div>\n\n<div class=\"rail\"><a class=\"on\" aria-current=\"page\" href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-run-detail":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — run detail — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}\n.ph-h h1{font-size:17px;font-weight:600}\n.sheet{position:fixed;left:0;right:0;top:104px;bottom:74px;background:var(--app);border-top:1px solid var(--line2);box-shadow:0 -12px 40px rgba(10,10,12,.28);padding:12px 16px;overflow:hidden;z-index:2}\n.dark .sheet{box-shadow:0 -12px 40px rgba(0,0,0,.55)}\n.sh-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}\n.tabs{display:flex;gap:2px;overflow:hidden;border-bottom:1px solid var(--line);margin-bottom:12px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 8px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px;white-space:nowrap}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.kv{display:grid;grid-template-columns:84px 1fr;row-gap:8px;font-size:12px;margin-bottom:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:6px}\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 10px;z-index:3}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.dim{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(10,10,12,.28)}\n.dark .dim{background:rgba(0,0,0,.55)}\n</style></head><body data-mockup=\"phone-run-detail\" data-k=\"runs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Runs</h1><span class=\"t3\">list</span><span class=\"sp\"></span><span class=\"chip\">2 need you</span></div>\n<div class=\"grp\" style=\"padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\" data-region=\"runs-list\" data-view=\"list\" style=\"height:48px;padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div style=\"flex:1;min-width:0\"><div style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\"><span class=\"t2\">CDT-854</span>&nbsp; A halted run writes its own operator ruling</div><div class=\"t2\" style=\"font-size:12px\">plan-approve · BC1 · 2h</div></div></div>\n<div class=\"dim\"></div>\n<div class=\"sheet\"><div class=\"sh-h\"><a class=\"b g\" data-back href=\"/runs\">‹ Runs</a><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the panel and return to the same list, filter, and scroll\">✕ Close</span></div>\n<div style=\"font-size:15px;font-weight:600;margin-bottom:2px\">CDT-854</div>\n<div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">A halted run writes its own operator ruling and ships</div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">overview</span><span data-tab=\"output\">output</span><span data-tab=\"stages\">stages</span><span data-tab=\"journal\">journal</span><span data-tab=\"decisions\">decisions</span></div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt</div><div><span class=\"mono\">workflow_halt</span> · plan-approve · seq 53292</div>\n<div>Blocking</div><div><span class=\"mono\">bc=BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · resume route available</div>\n<div>Workflow</div><div>orchestrate · tier-default · stint 2</div>\n<div>Phase</div><div>plan · node-agent-1315636</div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"font-size:12px;line-height:1.5;margin-bottom:10px\">TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<textarea rows=\"2\" placeholder=\"Record the ruling\"></textarea>\n<div class=\"acts\" data-actions=\"phone run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span><span class=\"b g\" data-action=\"stop\">Stop</span></div>\n<div class=\"t3\" style=\"margin-top:10px;font-size:11px\">Close · Back → the same list, filter, and scroll</div></div>\n<div class=\"rail\"><a href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a class=\"on\" aria-current=\"page\" href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n"};
+bootRead.then(() => openFromURL()).then(openJournalStream);
+const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.now{display:flex;align-items:center;gap:8px;height:34px;padding:0 20px;background:var(--sunk);border-bottom:1px solid var(--line);color:var(--t2);font-size:12px}\n.now a{color:var(--t1);text-decoration:none;border-bottom:1px solid var(--line2)}\n.kv{display:grid;grid-template-columns:104px 1fr;row-gap:9px;margin:0 0 18px;font-size:12.5px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"needs\" data-k=\"needs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" class=\"on\" aria-current=\"page\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">2</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><h1>Needs you</h1><span class=\"t3\">2 open halts</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"needs you\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"now\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> Now: 2 running · 1 suspended · 4 done today<a href=\"/runs?view=list\">Open Runs</a></div>\n<div class=\"body\"><div class=\"inbox\">\n<div class=\"it sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-854</span><span>2h 12m</span></div><div class=\"b1\">A halted run writes its own operator ruling and ships</div><div class=\"c\">Halted at plan-approve · BC1</div></div></div>\n<div class=\"it\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><div class=\"tx\"><div class=\"a\"><span>CDT-855</span><span>2h 01m</span></div><div class=\"b1\">A queued driver correction never reaches the run</div><div class=\"c\">Stopped by you · superseded by CDT-855-r2</div></div></div>\n</div><div style=\"flex:1;padding:24px 32px;overflow:hidden\"><div class=\"t2\" style=\"font-size:12px\">CDT-854 · grok · tier-default · orchestrate · stint 2 · phase plan</div>\n<div style=\"font-size:18px;font-weight:600;margin:6px 0 16px\">The plan gate has no consensus. Answer it, resume it, or stop it?</div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt reason</div><div><span class=\"mono\">Workflow decision</span> · gate plan-approve</div>\n<div>Blocking</div><div><span class=\"mono\">BC1</span> · retry 0 of 0</div></div>\n<div style=\"display:flex;gap:10px;margin-bottom:20px\"><div class=\"opt on\"><b>Answer the gate</b><p>Record your ruling as a decision-card, then resume the same session from its last step.</p><i>Recommended</i></div><div class=\"opt\"><b>Resume</b><p>Take over the same session with no ruling recorded.</p><i>Resume: Available</i></div><div class=\"opt\"><b>Stop</b><p>Stop the run. Nothing resumes later.</p><i>Final</i></div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:12px;line-height:1.5\">The last autopilot card of ticket CDT-854 is a halt: <span class=\"mono\">Plan approval</span>. Rationale: TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<div class=\"log\" style=\"margin-bottom:16px\"><span class=\"t3\">21:42</span> Run halted · workflow decision · plan approval<br><span class=\"t3\">21:42</span> Decision recorded · plan approval · halt · decided by auto<br><span class=\"t3\">21:48</span> Run suspended · suspended by the operator<br><span class=\"t3\">21:48</span> Slot released · runner CDT-854</div>\n<textarea rows=\"2\" placeholder=\"Write the ruling the run records on its next stint\"></textarea><div class=\"acts\" data-actions=\"halt card\"><span class=\"b p\">Answer</span><span class=\"b\">Resume</span><span class=\"b\">Suspend</span><span class=\"b g\">Stop run</span><a class=\"b g\" href=\"/runs/CDT-854\">Open run</a></div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-list":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — list mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.row{cursor:default}\n.row .ph{width:96px;color:var(--t3);font-size:12px;white-space:nowrap}\n</style></head><body data-mockup=\"runs-list\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<a class=\"row sel\" href=\"/runs/CDT-854\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1 · suspended, slot released · suspended, slot released</span><span class=\"ph\">phase plan</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<a class=\"row\" href=\"/runs/CDT-855\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<a class=\"row\" href=\"/runs/CDT-865\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"ph\">phase implement</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></a>\n<a class=\"row\" href=\"/runs/CDT-855-r2\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"ph\">phase ship</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></a>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<a class=\"row\" href=\"/runs/CDT-850\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job and macOS lane</span><span class=\"m\">Shipped v2.9.54</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></a>\n<a class=\"row\" href=\"/runs/CDT-846\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></a>\n<a class=\"row\" href=\"/runs/CDT-834\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-834</span><span class=\"ti\">Suspend a run: unload the runner and free the slot, then resume later</span><span class=\"m\">Shipped v2.9.56</span><span class=\"ph\">phase wrap</span><span class=\"chip\">grok</span><span class=\"age\">10h</span></a>\n<a class=\"row\" href=\"/runs/devteam-setup-probe\" style=\"text-decoration:none;color:inherit\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">probe</span><span class=\"ti\">Setup probe (native runner)</span><span class=\"m\">Completed</span><span class=\"ph\">phase wrap</span><span class=\"chip\">native</span><span class=\"age\">1d</span></a>\n<div style=\"padding:12px 20px;color:var(--t3);font-size:12px\">8 runs · click a row to open the run detail in place · <kbd>↵</kbd> opens the selected row · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-board":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — board mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.card a{color:inherit;text-decoration:none}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px;margin-top:2px}\n.selcard{box-shadow:0 0 0 1px var(--t1) inset}\n</style></head><body data-mockup=\"runs-board\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><span class=\"tab on\">Board</span><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok · urgency order</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"board\" data-region=\"runs-list\" data-view=\"board\">\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></h4>\n<div class=\"card selcard\"><a href=\"/runs/CDT-854\"><div class=\"top\"><span>CDT-854</span><span>grok</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> plan-approve · BC1 · suspended · 2h</div>\n<div class=\"why\">Why it stopped: the plan gate's last card is a halt — TL-IC consensus not reached after the light-tier single rework (2 review rounds), AC2 unproven at 50e6250d. <span class=\"t3\">Answer · Resume · Suspend · Stop</span></div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855\"><div class=\"top\"><span>CDT-855</span><span>grok</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> stopped by you · 2h</div>\n<div class=\"why\">Why it stopped: <span class=\"mono\">Stopped by you</span> — stopped by the operator (pid 2022310). Superseded by CDT-855-r2. <span class=\"t3\">Answer · Stop</span></div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-865\"><div class=\"top\"><span>CDT-865</span><span>grok</span></div><div class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> implement · stint 1 · 28m</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-855-r2\"><div class=\"top\"><span>CDT-855-r2</span><span>grok</span></div><div class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> ship · stint 1 · 4m</div></a></div>\n</div>\n<div class=\"col\"><h4><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></h4>\n<div class=\"card\"><a href=\"/runs/CDT-850\"><div class=\"top\"><span>CDT-850</span><span>grok</span></div><div class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in the control-plane job</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.54</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-846\"><div class=\"top\"><span>CDT-846</span><span>grok</span></div><div class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.55</div></a></div>\n<div class=\"card\"><a href=\"/runs/CDT-834\"><div class=\"top\"><span>CDT-834</span><span>grok</span></div><div class=\"ti\">Suspend a run: unload the runner and free the slot</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Shipped v2.9.56</div></a></div>\n<div class=\"card\"><a href=\"/runs/devteam-setup-probe\"><div class=\"top\"><span>probe</span><span>native</span></div><div class=\"ti\">Setup probe</div><div class=\"bot\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> Completed</div></a></div>\n</div>\n<div style=\"position:fixed;left:224px;right:0;bottom:0;padding:10px 20px;background:var(--app);border-top:1px solid var(--line);color:var(--t3);font-size:12px\">8 runs · a card per run · click a card to open the run detail in place · <kbd>⌘K</kbd> runs a ticket</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","runs-timeline":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Runs — timeline mode — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.axis{display:flex;height:26px;border-bottom:1px solid var(--line);background:var(--sunk);color:var(--t3);font-size:11.5px;position:relative}\n.axis i{position:absolute;top:6px;font-style:normal;transform:translateX(-50%)}\n.lane{display:flex;height:46px;border-bottom:1px solid var(--line);align-items:center;position:relative}\n.lane .who{width:300px;flex:none;display:flex;gap:10px;align-items:center;padding:0 20px}\n.lane .tr{flex:1;position:relative;height:100%}\n.lane .tr u{position:absolute;top:14px;height:20px;display:flex;align-items:center;padding:0 7px;border-radius:5px;background:var(--hover);border:1px solid var(--line2);color:var(--t2);font-size:11.5px;text-decoration:none;white-space:nowrap;overflow:hidden}\n.lane .tr u.cur{background:var(--t1);border-color:var(--t1);color:var(--app)}\n.lane .tr u.susp{background:transparent;border-style:dashed;border-color:var(--line2)}\n.lane.sel{background:var(--hover)}\n</style></head><body data-mockup=\"runs-timeline\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><a class=\"tab\" href=\"/runs?view=list\">List</a><a class=\"tab\" href=\"/runs?view=board\">Board</a><span class=\"tab on\">Timeline</span></div><span class=\"t3\">All · 12:00 → 00:30 · phases</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\" style=\"flex-direction:column\"><div class=\"axis\" data-region=\"runs-list\" data-view=\"timeline\" style=\"flex:1;display:block;overflow:hidden\"><i style=\"left:300px;margin-left:-300px\"></i><i style=\"left:calc(300px + (100% - 300px) * 0)\">12:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.24)\">15:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.48)\">18:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.72)\">21:00</i><i style=\"left:calc(300px + (100% - 300px) * 0.96)\">00:00</i>\n<div class=\"lane sel\" style=\"margin-top:26px\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-850</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">CI is red since v2.9.53</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:0%;width:2.6%\">plan</u><u style=\"left:2.6%;width:1.4%\">build</u><u style=\"left:4%;width:1.6%\">review</u><u style=\"left:5.6%;width:0%;border-style:dashed\">halt BC7</u><u style=\"left:5.6%;width:0%\">ship</u><u class=\"cur\" style=\"left:5.6%;width:0%\">wrap · v2.9.54</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-834</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Suspend a run: unload the runner and free the slot</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:7.1%;width:3.4%\">plan</u><u style=\"left:10.5%;width:4.2%\">build</u><u style=\"left:14.7%;width:2.6%\">review</u><u style=\"left:17.3%;width:1.4%\">QA</u><u class=\"cur\" style=\"left:18.7%;width:1.2%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-846</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">GET /v1/runs takes 10-21 s, chiefd burns 1.5 cores</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:25.3%;width:3%\">plan</u><u style=\"left:28.3%;width:4%\">build</u><u style=\"left:32.3%;width:2.2%\">review</u><u class=\"cur\" style=\"left:34.5%;width:1.6%\">ship</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-855</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A queued driver correction never reaches the run</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:52.3%;width:6%\">plan · 4 stints</u><u style=\"left:58.3%;width:11%\">implement</u><u style=\"left:69.3%;width:12%\">review</u><u style=\"left:81.3%;width:9%\">ship · halt BC7</u><u style=\"left:90.3%;width:4.8%;border-style:dashed\">stopped by you 23:53</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg><span class=\"t2\" style=\"width:64px;white-space:nowrap\">CDT-854</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">A halted run writes its own operator ruling</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:75.5%;width:2.9%\">plan · halt BC1 21:42</u><u class=\"susp\" style=\"left:78.4%;width:6%\">suspended 21:48 · slot released</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-865</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Chief journey: journeys, navigation model, mockups</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u style=\"left:91.5%;width:2%\">scope</u><u class=\"cur\" style=\"left:93.5%;width:6.5%\">implement · stint 1</u></div></div>\n<div class=\"lane\"><div class=\"who\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"t2\" style=\"width:68px;white-space:nowrap\">CDT-855-r2</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">Corrections reach the run (recovery of CDT-855)</span></div><div class=\"tr\" style=\"position:absolute;left:300px;right:0\"><u class=\"cur\" style=\"left:95.1%;width:4.9%\">ship · gate open</u></div></div>\n<div style=\"position:absolute;left:0;right:0;bottom:0;padding:10px 20px;color:var(--t3);font-size:12px\">7 lanes · one lane per run, one segment per lifecycle phase (CDT-847) · click a lane to open the run detail in place</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-detail-overlay":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run detail overlay (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.modes{display:flex;gap:2px}\n.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 9px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.card2{position:fixed;left:50%;top:72px;width:900px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;max-height:760px;overflow:hidden}\n.dark .card2{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.cols{display:grid;grid-template-columns:1fr 320px;gap:22px}\n.grid2{display:grid;grid-template-columns:92px 1fr;row-gap:9px;align-content:start;align-self:start;font-size:12.5px}\n.grid2 div:nth-child(odd){color:var(--t2)}\n.grid2 div{display:flex;align-items:center;gap:7px}\n</style></head><body data-mockup=\"run-detail-overlay\" data-k=\"runs\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" class=\"on\" aria-current=\"page\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Runs</h1><div class=\"modes\"><span class=\"tab on\">List</span><a class=\"tab\" href=\"/runs?view=board\">Board</a><a class=\"tab\" href=\"/runs?view=timeline\">Timeline</a></div><span class=\"t3\">All · host grok</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"runs\"><span class=\"b g\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4h11M4.5 8h7M6.5 12h3\"/></svg> Filter</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket</span></div></header>\n<div class=\"body\"><div class=\"list\" data-region=\"runs-list\" data-view=\"list\">\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">A halted run writes its own operator ruling and ships</span><span class=\"m\">Halted at plan-approve, BC1</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">A queued driver correction never reaches the run</span><span class=\"m\">Stopped by you · superseded by CDT-855-r2</span><span class=\"chip\">grok</span><span class=\"age\">2h</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg>Running<span class=\"n\">2</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-865</span><span class=\"ti\">Chief journey: operator journeys, navigation model, and mockups</span><span class=\"m\">Stint 1 · last output 3 s ago</span><span class=\"chip\">grok</span><span class=\"age\">28m</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><span class=\"id\">CDT-855-r2</span><span class=\"ti\">Corrections reach the run (recovery: resume at the ship gate)</span><span class=\"m\">Stint 1 · ship gate open</span><span class=\"chip\">grok</span><span class=\"age\">4m</span></div>\n<div class=\"grp\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Done<span class=\"n\">4</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-850</span><span class=\"ti\">CI is red since v2.9.53: CDT-840 tests fail in control-plane job</span><span class=\"m\">Shipped v2.9.54</span><span class=\"chip\">grok</span><span class=\"age\">12h</span></div>\n<div class=\"row\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">CDT-846</span><span class=\"ti\">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class=\"m\">Shipped v2.9.55</span><span class=\"chip\">grok</span><span class=\"age\">8h</span></div>\n</div>\n<div class=\"ov\"></div>\n<div class=\"card2\"><div style=\"display:flex;align-items:center;gap:8px;margin-bottom:8px\"><span class=\"t2\">Runs</span><span class=\"t3\">›</span><span style=\"font-size:15px;font-weight:600\">CDT-854</span><span class=\"t2\">— A halted run writes its own operator ruling and ships</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the overlay (Esc)\">✕ Close</span></div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">Overview</span><span data-tab=\"output\">Output</span><span data-tab=\"stages\">Stages</span><span data-tab=\"journal\">Activity</span><span data-tab=\"decisions\">Decisions</span></div>\n<div class=\"cols\"><div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"margin-bottom:14px;line-height:1.5\">TL-IC consensus not reached after the light-tier single rework (2 review rounds). AC2 unproven: the recorded stop fixture shows the boundary <span class=\"mono\">tool_call_update</span> in progress before the cancelled turn end.</p>\n<div class=\"h3\">Session output</div>\n<div class=\"log\" style=\"min-height:120px;margin-bottom:14px\"><span class=\"t3\">21:31</span> tool_execution_end edit<br><span class=\"t3\">21:34</span> message: AC2 needs a cancel assertion<br><span class=\"t3\">21:41</span> turn_end<br><span class=\"t3\">21:42</span> Run halted · workflow decision · plan approval<br><span class=\"t3\">21:42</span> Decision recorded · plan approval · halt · decided by auto<br><span class=\"t3\">21:48</span> Run suspended · suspended by the operator</div>\n<div class=\"h3\">Answer the gate</div><textarea rows=\"2\" placeholder=\"Record the ruling, then resume the same session\"></textarea>\n<div class=\"acts\" data-actions=\"run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span></div>\n\n</div><div class=\"grid2\">\n<div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · <span class=\"mono\">slot: released</span></div>\n<div>Halt</div><div><span class=\"mono\">Workflow decision</span> · plan-approve</div>\n<div>Blocking</div><div><span class=\"mono\">BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · Resume: Available</div>\n<div>Model</div><div>tier-default</div>\n<div>Workflow</div><div>orchestrate · stint 2</div>\n<div>Phase</div><div>plan</div>\n<div>Owner</div><div class=\"mono\">node-agent-1315636</div>\n<div>Heartbeat</div><div class=\"mono\">21:48:38Z</div>\n<div>Cap</div><div>86400 s wall-clock</div></div></div></div>\n</div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","run-ticket-dialog":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Run a ticket — dialog (option B) — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.dlg{position:fixed;left:50%;top:96px;width:620px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;z-index:2}\n.dark .dlg{box-shadow:0 24px 60px rgba(0,0,0,.55)}\n.form{display:grid;grid-template-columns:104px 1fr;gap:10px 12px;align-items:center;margin:14px 0 4px}\n.form label{color:var(--t2);font-size:12px}\n.ch{display:flex;gap:6px;flex-wrap:wrap}\n.pv{background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:Mono,monospace;font-size:12px;color:var(--t1)}\n.msg{display:flex;gap:10px;margin-bottom:14px}\n.bub{max-width:70%;border:1px solid var(--line2);border-radius:10px;padding:8px 12px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n</style></head><body data-mockup=\"run-ticket-dialog\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b p\">Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;padding:22px 32px;overflow:hidden\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">CDT-854 is halted at its plan gate and CDT-855 was stopped by you. Two open halts, <span class=\"mono\">BC1</span> and <span class=\"mono\">Stopped by you</span>. <a href=\"/needs\" style=\"color:inherit\">Answer them</a>.</div></div>\n<div class=\"msg\" style=\"justify-content:flex-end\"><div class=\"bub me\">Also start the Timeline stages work.</div></div>\n<div class=\"ov\"></div>\n<div class=\"dlg\"><div style=\"display:flex;align-items:center;gap:8px\"><span style=\"font-size:15px;font-weight:600\">Run a ticket</span><span class=\"t3\">from Chat — the thread stays behind</span><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Cancel and return to Chat, scroll kept (Esc)\">✕ Cancel</span></div>\n<div class=\"form\"><label>Ticket</label><input class=\"in mono\" value=\"CDT-847\">\n<label>Workflow</label><div class=\"ch\"><span class=\"b\">orchestrate</span><span class=\"b\">kickoff</span><span class=\"b\">epic</span><span class=\"b\">debug</span></div>\n<label>Tier</label><div class=\"ch\"><span class=\"b\">light</span><span class=\"b p\">standard</span><span class=\"b\">full</span></div>\n<label>Host</label><div class=\"ch\"><span class=\"b p\">grok</span><span class=\"b\">claude</span><span class=\"b\">omp</span></div>\n<label>Model</label><div class=\"ch\"><span class=\"b p\">tier-default</span><span class=\"b\">opus</span><span class=\"b\">sonnet</span></div>\n<label>Autopilot</label><div class=\"ch\"><span class=\"b p\">patch</span><span class=\"b\">minor</span><span class=\"b\">off</span></div>\n<label>Premise</label><div class=\"pv\">/orchestrate CDT-847 --tier=standard --autopilot=patch</div></div>\n<div class=\"t3\" style=\"font-size:11.5px;margin:10px 0 2px\">The run starts when capacity is free; otherwise it waits in the queue.</div>\n<div class=\"acts\" data-actions=\"run a ticket\"><span class=\"b p\" data-action=\"run\">Run</span><span class=\"b\" data-action=\"cancel\">Cancel</span></div>\n</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","chat":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Chat — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.thread{flex:1;padding:22px 32px 0;overflow:hidden;display:flex;flex-direction:column}\n.msg{display:flex;gap:10px;margin-bottom:16px}\n.msg.me{justify-content:flex-end}\n.bub{max-width:66%;border:1px solid var(--line2);border-radius:10px;padding:9px 13px;line-height:1.5}\n.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}\n.bub .meta{color:var(--t3);font-size:11.5px;margin-top:6px}\n.bub.me .meta{color:var(--btn-t);opacity:.7}\n.run{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:1px 8px;font-size:12px;color:var(--t2);text-decoration:none}\n.bub.me .run{border-color:var(--btn-t);color:var(--btn-t)}\n.composer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;align-items:center}\n.ctx{width:300px;flex:none;border-left:1px solid var(--line);padding:16px 18px;overflow:hidden}\n.kv{display:grid;grid-template-columns:88px 1fr;row-gap:8px;font-size:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n</style></head><body data-mockup=\"chat\" data-k=\"chat\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" class=\"on\" aria-current=\"page\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Chat</h1><span class=\"t3\">one thread with Chief · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"chat\"><span class=\"b\">Steer a run</span><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div class=\"thread\">\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854</a> halted at 21:42 — <span class=\"mono\">Workflow decision</span>, gate plan-approve, <span class=\"mono\">BC1</span>. The gate has no consensus after 2 review rounds. It is suspended, so the Slot is free.<div class=\"meta\">21:48 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Leave 854 to me. Why did CDT-855 stop?<div class=\"meta\">21:51</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\"><a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855</a> — <span class=\"mono\">Stopped by you</span> at 23:53: stopped by the operator (pid 2022310), <span class=\"mono\"></span>. Its recovery run <a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2</a> is running in phase <span class=\"mono\">ship</span> with the ship gate open (awaiting your answer).<div class=\"meta\">23:54 · current run</div></div></div>\n<div class=\"msg me\"><div class=\"bub\">Start CDT-847 — the Timeline stages work. Light tier, autopilot patch.<div class=\"meta\">23:56</div></div></div>\n<div class=\"msg\"><span class=\"av\">C</span><div class=\"bub\">Say <kbd>⌘K</kbd> and I will open the route form with those fields filled in.<div class=\"meta\">23:56</div></div></div>\n<div class=\"composer\"><input class=\"in\" placeholder=\"Tell Chief what to do — Steer lands at a run's next step boundary\"><span class=\"b p\" data-action=\"send\">Send</span></div>\n</div><div class=\"ctx\"><div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">This thread mentions</div>\n<div style=\"display:flex;flex-direction:column;gap:8px;align-items:flex-start\">\n<a class=\"run\" href=\"/runs/CDT-854\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg> CDT-854 · plan-approve</a>\n<a class=\"run\" href=\"/runs/CDT-855\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg> CDT-855 · stopped</a>\n<a class=\"run\" href=\"/runs/CDT-855-r2\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> CDT-855-r2 · ship</a></div>\n<div class=\"t2\" style=\"font-size:12px;margin:20px 0 10px\">Node</div>\n<div class=\"kv\"><div>Node</div><div>wsl-node</div><div>Hosts</div><div>grok · native</div><div>Slots</div><div>0 in use</div><div>Model</div><div>tier-default</div></div>\n<div class=\"t3\" style=\"margin-top:18px;font-size:11.5px\">Runs has the full list; this panel names only runs in the thread.</div>\n</div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","today":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Today — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nheader .acts{margin-top:0}\n.wrap{max-width:820px}\n.counts{display:flex;gap:10px;margin-bottom:6px}\n.count{flex:1;border:1px solid var(--line);border-radius:8px;padding:10px 12px}\n.count b{display:block;font-size:18px;font-weight:600}\n.count span{color:var(--t2);font-size:12px}\n.line{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}\n.line:last-child{border-bottom:0}\n.line .id{width:78px;color:var(--t2);font-variant-numeric:tabular-nums}\n.line .ti{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.tag{border:1px solid var(--line2);border-radius:10px;padding:0 7px;color:var(--t2);font-size:12px}\n</style></head><body data-mockup=\"today\" data-k=\"today\"><aside><div class=\"ws\"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>\n<a href=\"/needs\" data-k=\"needs\" title=\"Needs you\" aria-label=\"Needs you\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg><span class=\"nav-label\">Needs you</span><em class=\"nav-count\">2</em></a>\n<a href=\"/runs\" data-k=\"runs\" title=\"Runs\" aria-label=\"Runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg><span class=\"nav-label\">Runs</span><em class=\"nav-count\">8</em></a>\n<a href=\"/chat\" data-k=\"chat\" title=\"Chat\" aria-label=\"Chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg><span class=\"nav-label\">Chat</span></a>\n<div class=\"sec\">Summary</div>\n<a href=\"/today\" data-k=\"today\" class=\"on\" aria-current=\"page\" title=\"Today\" aria-label=\"Today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg><span class=\"nav-label\">Today</span></a></nav>\n<div class=\"foot\"><span class=\"d\"></span><span class=\"foot-host\">wsl-node</span><svg data-mockup-action=\"rail-toggle\" aria-expanded=\"true\" title=\"Collapse the sidebar\" aria-label=\"Collapse the sidebar\" viewBox=\"0 0 16 16\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M6.5 2.5v11\"/></svg></div></aside>\n<main><header><a class=\"b g\" data-back href=\"/needs\">‹ Needs you</a><h1>Today</h1><span class=\"t3\">2026-12-17 · wsl-node</span><span class=\"sp\"></span><div class=\"acts\" data-actions=\"today\"><a class=\"b\" href=\"/needs\">Open the halts<em style=\"font-style:normal;margin-left:4px\">2</em></a><span class=\"b p\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg> Run a ticket<kbd style=\"margin-left:4px\">⌘K</kbd></span></div></header>\n<div class=\"body\"><div style=\"flex:1;overflow:hidden\"><div class=\"wrap\" style=\"padding:26px 24px\">\n<div class=\"counts\">\n<div class=\"count\"><b>8</b><span>all runs</span></div>\n<div class=\"count\"><b>2</b><span>open halts</span></div>\n<div class=\"count\"><b>3</b><span>answered today</span></div>\n<div class=\"count\"><b>3</b><span>ships landed</span></div>\n<div class=\"count\"><b>2</b><span>running now</span></div></div>\n<div class=\"sh\">Needs an answer</div><div class=\"box\">\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · BC1 — TL-IC consensus not reached after the light-tier single rework</span><span class=\"tag\">suspended</span><span class=\"t3\">21:42</span></a>\n<a class=\"line\" href=\"/needs\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span class=\"id\">CDT-855</span><span class=\"ti\">Stopped by you — stopped by the operator (pid 2022310) · superseded by CDT-855-r2</span><span class=\"tag\">halted</span><span class=\"t3\">23:53</span></a></div>\n<div class=\"sh\">Decisions answered today</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><span class=\"id\">CDT-850</span><span class=\"ti\">ship-choice · approve after <span class=\"mono\">BC7</span> (AC7 CONTRADICTED) — resumed, then shipped</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-855/events\"><span class=\"id\">CDT-855</span><span class=\"ti\">plan-approve · override of the BC5 reroute — iteration cap 25, cap 86400 s</span><span class=\"tag\">decided_by operator</span><span class=\"t3\">18:32</span></a>\n<a class=\"line\" href=\"/runs/CDT-854/events\"><span class=\"id\">CDT-854</span><span class=\"ti\">plan-approve · halt recorded by the run itself, <span class=\"mono\">BC1</span></span><span class=\"tag\">decided_by auto</span><span class=\"t3\">21:42</span></a></div>\n<div class=\"sh\">Ships that landed</div><div class=\"box\">\n<a class=\"line\" href=\"/runs/CDT-850/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.54</span><span class=\"ti\">CDT-850 — CI is red since v2.9.53: CDT-840 tests fail in the control-plane job and macOS lane</span><span class=\"t3\">12:42</span></a>\n<a class=\"line\" href=\"/runs/CDT-846/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.55</span><span class=\"ti\">CDT-846 — GET /v1/runs took 10-21 s, chiefd burned 1.5 cores</span><span class=\"t3\">16:31</span></a>\n<a class=\"line\" href=\"/runs/CDT-834/events\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--done)\"/><path d=\"M4.4 7.2l1.8 1.8 3.5-3.7\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"id\">v2.9.56</span><span class=\"ti\">CDT-834 — Suspend a run: unload the runner and free the Slot, then resume the same session</span><span class=\"t3\">14:29</span></a></div>\n<div class=\"sh\">Working now</div><div class=\"box\" style=\"padding:12px 14px;color:var(--t2)\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg> 2 runs working · <a href=\"/runs?view=timeline\" style=\"color:var(--t1);text-decoration:none\">Open Timeline</a></div>\n<div class=\"t3\" style=\"margin-top:16px;font-size:11.5px\">Today names ships, decisions, and open halts. The full runs list is on the Runs page.</div>\n</div></div></div></main><script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-needs":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — Needs you — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:18px 16px 12px}\n.ph-h h1{font-size:20px;font-weight:600}\n.card{background:var(--chip);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin:0 16px 10px}\n.card .top{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12px;margin-bottom:6px}\n.card .ti{line-height:1.4;margin-bottom:8px}\n.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px}\n\n\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 calc(6px + env(safe-area-inset-bottom, 0))}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.gap{height:120px}\n</style></head><body data-mockup=\"phone-needs\" data-k=\"needs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Needs you</h1><span class=\"t3\">2</span><span class=\"sp\"></span><span class=\"chip\">wsl-node</span><span class=\"b p\" data-mockup-action=\"ticket\" role=\"button\" aria-label=\"Run a ticket\" title=\"Run a ticket\"><svg viewBox=\"0 0 16 16\"><path d=\"M8 3v10M3 8h10\"/></svg></span></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><span>CDT-854</span><span>·</span><span>2h 12m</span><span class=\"sp\"></span><span>suspended</span></div><div class=\"ti\">A halted run writes its own operator ruling and ships</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\">plan-approve · <span class=\"mono\">BC1</span> · no TL-IC consensus after 2 review rounds</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\"><div class=\"top\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stop)\"/><path d=\"M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></svg><span>CDT-855</span><span>·</span><span>2h 01m</span><span class=\"sp\"></span><span>halted</span></div><div class=\"ti\">A queued driver correction never reaches the run</div><div class=\"t2\" style=\"font-size:12px;margin-bottom:8px\"><span class=\"mono\">Stopped by you</span> · stopped by you · superseded by CDT-855-r2</div>\n<div style=\"display:flex;gap:6px\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"stop\">Stop</span></div></div>\n<div class=\"card\" style=\"display:flex;align-items:center;gap:8px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"5.5\" fill=\"none\" stroke=\"var(--run)\" stroke-width=\"1.5\"/><path d=\"M7 3.5a3.5 3.5 0 010 7z\" fill=\"var(--run)\"/></svg><div style=\"flex:1;font-size:12.5px\">2 running · 1 suspended · 3 ships landed</div><span class=\"t2\" style=\"font-size:12px\">Runs ›</span></div>\n<div class=\"gap\"></div>\n\n<div class=\"rail\"><a class=\"on\" aria-current=\"page\" href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n","phone-run-detail":"<!doctype html><html><head><meta charset=\"utf-8\"><title>Phone — run detail — Chief journey mockup</title><link rel=\"stylesheet\" href=\"../chief-linear/ui.css\"><style>\nhtml,body{height:844px;width:390px;overflow:hidden}\nbody{display:block;position:relative}\n.ph-h{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}\n.ph-h h1{font-size:17px;font-weight:600}\n.sheet{position:fixed;left:0;right:0;top:104px;bottom:74px;background:var(--app);border-top:1px solid var(--line2);box-shadow:0 -12px 40px rgba(10,10,12,.28);padding:12px 16px;overflow:hidden;z-index:2}\n.dark .sheet{box-shadow:0 -12px 40px rgba(0,0,0,.55)}\n.sh-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}\n.tabs{display:flex;gap:2px;overflow:hidden;border-bottom:1px solid var(--line);margin-bottom:12px}\n.tabs span{height:26px;display:flex;align-items:center;padding:0 8px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px;white-space:nowrap}\n.tabs span.on{color:var(--t1);background:var(--hover)}\n.kv{display:grid;grid-template-columns:84px 1fr;row-gap:8px;font-size:12px;margin-bottom:12px}\n.kv div:nth-child(odd){color:var(--t2)}\n.kv div{display:flex;align-items:center;gap:6px}\n.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 10px;z-index:3}\n.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}\n.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}\n.rail a.on{color:var(--t1)}\n.dim{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(10,10,12,.28)}\n.dark .dim{background:rgba(0,0,0,.55)}\n</style></head><body data-mockup=\"phone-run-detail\" data-k=\"runs\">\n<div class=\"ph-h\"><b style=\"width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px\">C</b><h1>Runs</h1><span class=\"sp\"></span><span class=\"chip\">2 need you</span></div>\n<div class=\"grp\" style=\"padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg>Needs you<span class=\"n\">2</span></div>\n<div class=\"row sel\" data-region=\"runs-list\" data-view=\"list\" style=\"height:48px;padding:0 16px\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"var(--stall)\"/><path d=\"M7 3.8v3.7\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><circle cx=\"7\" cy=\"9.9\" r=\".95\" fill=\"#fff\"/></svg><div style=\"flex:1;min-width:0\"><div style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\"><span class=\"t2\">CDT-854</span>&nbsp; A halted run writes its own operator ruling</div><div class=\"t2\" style=\"font-size:12px\">plan-approve · BC1 · 2h</div></div></div>\n<div class=\"dim\"></div>\n<div class=\"sheet\"><div class=\"sh-h\"><a class=\"b g\" data-back href=\"/runs\">‹ Runs</a><span class=\"sp\"></span><span class=\"b g\" data-back data-action=\"close\" title=\"Close the panel\">✕ Close</span></div>\n<div style=\"font-size:15px;font-weight:600;margin-bottom:2px\">CDT-854</div>\n<div class=\"t2\" style=\"font-size:12px;margin-bottom:10px\">A halted run writes its own operator ruling and ships</div>\n<div class=\"tabs\" data-region=\"run-detail-tabs\"><span class=\"on\" data-tab=\"overview\">Overview</span><span data-tab=\"output\">Output</span><span data-tab=\"stages\">Stages</span><span data-tab=\"journal\">Activity</span><span data-tab=\"decisions\">Decisions</span></div>\n<div class=\"kv\"><div>State</div><div><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\"><circle cx=\"7\" cy=\"7\" r=\"6\" fill=\"none\" stroke=\"var(--q)\" stroke-width=\"1.5\" stroke-dasharray=\"2.2 2\"/><path d=\"M5.6 4.8v4.4M8.4 4.8v4.4\" stroke=\"var(--q)\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg> suspended · slot released</div>\n<div>Halt</div><div><span class=\"mono\">Workflow decision</span> · plan-approve</div>\n<div>Blocking</div><div><span class=\"mono\">BC1</span> · retry 0 of 0</div>\n<div>Host</div><div>grok · native · Resume: Available</div>\n<div>Workflow</div><div>orchestrate · tier-default · stint 2</div>\n<div>Phase</div><div>plan · node-agent-1315636</div></div>\n<div class=\"h3\">Why it stopped</div><p class=\"t2\" style=\"font-size:12px;line-height:1.5;margin-bottom:10px\">TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>\n<textarea rows=\"2\" placeholder=\"Record the ruling\"></textarea>\n<div class=\"acts\" data-actions=\"phone run detail\"><span class=\"b p\" data-action=\"answer\">Answer</span><span class=\"b\" data-action=\"resume\">Resume</span><span class=\"b\" data-action=\"suspend\">Suspend</span><span class=\"b g\" data-action=\"stop\">Stop</span></div>\n</div>\n<div class=\"rail\"><a href=\"/needs\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z\"/></svg>Needs you</a><a class=\"on\" aria-current=\"page\" href=\"/runs\"><svg viewBox=\"0 0 16 16\"><path d=\"M3 4h10M3 8h10M3 12h10\"/></svg>Runs</a><a href=\"/chat\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 3h11v8h-6l-3 2.5V11h-2z\"/></svg>Chat</a><a href=\"/today\"><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><path d=\"M8 5v3l2 1.5\"/></svg>Today</a></div>\n<script>const t=location.hash.slice(1)||\"light\";document.body.classList.add(t)</script></body></html>\n"};
 /* CDT-904: approved journey templates are the visible application. The legacy
  * DOM stays connected for its routes, API reads, and action handlers. */
 (() => {
@@ -9248,11 +9293,11 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
   const one = (selector, scope = root) => visibleNodes(selector, scope)[0] || null;
   const all = (selector, scope = root) => visibleNodes(selector, scope);
   const scrollPositions = new Map();
-  const scrollSelectors = [".inbox", ".thread", ".list", ".board", ".wrap", ".sheet", ".card2"];
+  const scrollSelectors = [".inbox", ".thread", ".list", ".board", ".axis", ".wrap", ".sheet", ".card2"];
   const captureScroll = () => {
     if (!currentMockup) return;
     for (const selector of scrollSelectors) {
-      const values = all(selector).map((node) => node.scrollTop);
+      const values = all(selector).map((node) => ({ top: node.scrollTop, left: node.scrollLeft }));
       if (values.length) scrollPositions.set(`${currentMockup}:${selector}`, values);
     }
   };
@@ -9261,7 +9306,10 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
       const values = scrollPositions.get(`${screen}:${selector}`);
       if (!values) continue;
       all(selector).forEach((node, index) => {
-        if (index < values.length) node.scrollTop = values[index];
+        if (index < values.length) {
+          node.scrollTop = values[index].top;
+          node.scrollLeft = values[index].left;
+        }
       });
     }
   };
@@ -9323,12 +9371,12 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (!r) return out;
     out.push(["State", haltFactState(r)]);
     if (r.halt) {
-      out.push(["Halt", factLine([r.halt.reason, r.halt.gate, r.halt.seq ? `seq ${r.halt.seq}` : ""])]);
+      const card = workflowHaltCard(r);
+      out.push(["Halt", card ? `Waiting for ${card.gate}` : haltReasonWords(r.halt.reason)]);
       out.push(["Blocking", factLine([r.halt.blocking_condition,
         r.halt.retry_budget > 0 ? `retry ${r.halt.retry_remaining} of ${r.halt.retry_budget}` : ""])]);
     }
-    out.push(["Host", factLine([hostWord(r.host, "title"), r.runner_type || r.host_type || "",
-      allowedActionsFor(r).some((action) => action.verb === "resume") ? "resume route available" : ""])]);
+    out.push(["Host", factLine([hostWord(r.host, "title") || "—", r.runner_type || r.host_type || ""])]);
     out.push(["Model", r.model || r.tier || ""]);
     out.push(["Workflow", factLine([r.workflow, `stint ${stintNumber(r)}`])]);
     out.push(["Phase", phaseCell(r, false)]);
@@ -9341,16 +9389,26 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     clear(list);
     for (const [label, value] of runFacts(r)) fact(list, label, value);
   };
+  const rowTitle = (r, full = false) => {
+    const subject = runSubject(r);
+    return subject ? (full ? runHeadingFull(r) : subject) : "";
+  };
+  const paintRowTitle = (node, r, full = false) => {
+    if (!node) return;
+    const value = rowTitle(r, full);
+    text(node, value);
+    node.hidden = !value;
+    node.title = value;
+  };
+  const phaseReason = (r, reason) => factLine([phaseCell(r), reason]);
+
   const fillRunRow = (row, r, selectedRow = false) => {
     runAction(row, r);
     row.classList.toggle("sel", selectedRow);
     replaceIcon(row, r);
     const id = one(".id", row);
     if (id) { text(id, runKey(r)); id.title = runKey(r); }
-    const title = one(".ti", row); if (title) {
-      text(title, runHeadingFull(r) || runKey(r));
-      title.title = runHeadingFull(r);
-    }
+    paintRowTitle(one(".ti", row), r, true);
     const meta = one(".m", row); if (meta) text(meta, runRowReason(r) || "\u00a0");
     const phase = one(".ph", row); if (phase) text(phase, phaseCell(r) || "\u00a0");
     const chip = one(".chip", row);
@@ -9363,18 +9421,32 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const age = one(".age", row); if (age) text(age, fmtAgeShort(runAgeReadTS(r)) || "\u00a0");
     return row;
   };
-  const appendCardActions = (why, r) => {
-    if (!why || runGroupKey(r) !== "needs-you") return;
+  const fillSharedActions = (acts, r) => {
+    if (!acts) return;
+    clear(acts);
     const verbs = cardActionVerbs(r);
-    if (verbs.length) why.appendChild(document.createTextNode(" "));
-    verbs.forEach((verb, index) => {
+    for (const verb of verbs) {
       const choice = CHOICES.find((item) => item.verb === verb);
-      const link = el("a", "t3", (choice && choice.label) || verb);
-      link.href = runHref(r.run_id);
-      action(link, "action", verb);
-      why.appendChild(link);
-      if (index < verbs.length - 1) why.appendChild(document.createTextNode(" · "));
-    });
+      const look = MOBILE_ACT_CLASS[verb] || "b";
+      const node = el("span", look, BOARD_ACT_LABELS[verb] || (choice && choice.label) || verb);
+      node.dataset.mockupRun = r.run_id;
+      node.dataset.run = r.run_id;
+      node.dataset.verb = verb;
+      action(node, "phone-need-action", verb);
+      acts.appendChild(node);
+    }
+    acts.hidden = !verbs.length;
+  };
+  const appendCardActions = (why, r) => {
+    if (!why || runGroupKey(r) !== "needs-you" || !cardActionVerbs(r).length) return;
+    const card = why.closest(".card");
+    if (!card) return;
+    let actions = one(".card-actions", card);
+    if (!actions) {
+      actions = el("div", "card-actions");
+      why.after(actions);
+    }
+    fillSharedActions(actions, r);
   };
   const fillCard = (card, r, selectedCard = false) => {
     runAction(card, r);
@@ -9383,15 +9455,19 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const top = all(".top span", card);
     if (top[0]) text(top[0], runKey(r));
     if (top[1]) text(top[1], hostWord(r.host, "title"));
-    const title = one(".ti", card); if (title) {
-      text(title, runSubject(r) || runKey(r)); title.title = runHeadingFull(r);
-    }
+    paintRowTitle(one(".ti", card), r);
     const bot = one(".bot", card);
     if (bot) {
       replaceIcon(bot, r);
       const old = Array.from(bot.childNodes).filter((n) => n.nodeType === 3);
       for (const n of old) n.remove();
       bot.appendChild(document.createTextNode(` ${boardCardStatus(r)}`));
+    }
+    const phaseText = phaseCell(r);
+    if (phaseText && bot) {
+      const phaseNode = el("span", "ph", phaseText);
+      phaseNode.style.cssText = "display:block;margin-top:4px;color:var(--t3);font-size:12px";
+      bot.after(phaseNode);
     }
     const why = one(".why", card);
     if (why) {
@@ -9403,12 +9479,73 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     }
     return card;
   };
+  const normalizeModes = (name) => {
+    if (name.startsWith("phone-") || (name !== "run-detail-overlay" && !name.startsWith("runs-"))) return;
+    const header = one("main > header");
+    const group = header && one(".modes", header);
+    if (!group) return;
+    for (const legacy of document.querySelectorAll("[data-runs-modes]")) {
+      if (!isLegacy(legacy)) continue;
+      legacy.removeAttribute("data-runs-modes");
+      for (const tab of legacy.querySelectorAll("[data-runs-mode]")) tab.removeAttribute("data-runs-mode");
+    }
+    group.classList.add("page-modes", "page-seg");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Runs view mode");
+    group.setAttribute("data-runs-modes", "");
+    const current = body.dataset.runsMode || runsMode || "list";
+    for (const node of group.querySelectorAll(".tab")) {
+      const mode = node.dataset.runsMode
+        || new URL(node.getAttribute("href") || "", location.origin).searchParams.get("view")
+        || node.textContent.trim().toLowerCase();
+      node.dataset.runsMode = mode;
+      const on = mode === current;
+      node.classList.toggle("on", on);
+      node.setAttribute("aria-pressed", String(on));
+      action(node, "mode", mode);
+    }
+  };
+  const normalizeRail = () => {
+    for (const link of all("aside nav a[data-k]")) {
+      let label = link.getAttribute("aria-label") || link.title || "";
+      if (!label) {
+        const copy = link.cloneNode(true);
+        for (const node of Array.from(copy.querySelectorAll("svg, em, .nav-label"))) remove(node);
+        label = copy.textContent.trim();
+      }
+      let labelNode = one(".nav-label", link);
+      if (!labelNode) {
+        labelNode = el("span", "nav-label", label);
+        const glyph = one("svg", link);
+        if (glyph) glyph.after(labelNode); else link.prepend(labelNode);
+      }
+      for (const node of Array.from(link.childNodes)) {
+        if (node.nodeType === 3 && node.textContent.trim()) node.remove();
+      }
+      link.title = label;
+      link.setAttribute("aria-label", label);
+      const count = one("em", link);
+      if (count) count.classList.add("nav-count");
+    }
+    const toggle = one("aside .foot svg");
+    if (toggle) {
+      toggle.setAttribute("data-mockup-action", "rail-toggle");
+      setRailToggle(toggle, body.dataset.rail === "collapsed");
+    }
+  };
+
   const fillShell = (name) => {
     const isPhone = name.startsWith("phone-");
+    normalizeRail();
     const currentView = body.dataset.view || viewForPath(location.pathname);
+    if (!isPhone && (name === "today" || name.startsWith("runs-"))) {
+      for (const node of all("main > header [data-back]")) remove(node);
+    }
     const source = snapshotRows();
-    const needs = source.filter((r) => runGroupKey(r) === "needs-you").length;
-    const active = ticketRows(source).filter((r) => isActiveRow(r)).length;
+    const countSource = currentView === "summary" && Array.isArray(todayDigestRows)
+      ? todayDigestRows : source;
+    const needs = countSource.filter((r) => runGroupKey(r) === "needs-you").length;
+    const active = ticketRows(countSource).filter((r) => isActiveRow(r)).length;
     for (const link of all("aside nav a[data-k]")) {
       const count = one("em", link);
       if (count) text(count, link.dataset.k === "needs" ? needs
@@ -9443,7 +9580,9 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const foot = one("aside .foot");
     if (foot) {
       foot.title = host();
-      for (const node of Array.from(foot.childNodes)) {
+      const footHost = one(".foot-host", foot);
+      if (footHost) text(footHost, host());
+      else for (const node of Array.from(foot.childNodes)) {
         if (node.nodeType === 3 && node.textContent.trim()) node.textContent = host();
       }
     }
@@ -9457,7 +9596,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
       const title = one(".ph-h h1");
       const titles = { triage: "Needs you", runs: "Runs", chat: "Chat", summary: "Today" };
       text(title, titles[currentView] || "Chief");
-      const count = one(".ph-h .t3"); if (count) text(count, currentView === "triage" ? String(needs) : currentView === "runs" ? "list" : "");
+      const count = one(".ph-h .t3"); if (count) { const label = currentView === "triage" ? String(needs) : ""; text(count, label); count.hidden = !label; }
       const chip = one(".ph-h .chip");
       if (chip) {
         text(chip, host());
@@ -9478,22 +9617,31 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     for (const node of all("main > header .acts .b.p")) {
       if (/Run a ticket/.test(node.textContent)) action(node, "ticket");
     }
+    normalizeModes(name);
     for (const node of all("[data-action]")) action(node, node.dataset.action, node.dataset.action);
     for (const link of all("a[href^='/runs/']")) {
       const match = link.getAttribute("href").match(/^\/runs\/([^/]+)/);
       if (match) link.setAttribute("data-mockup-run", match[1]);
     }
   };
+  let detailBackground = "runs-list";
   const mount = (name, preserve = false) => {
     if (name === "run-detail-overlay" && !preserve) {
-      mount("runs-list", preserve);
+      const fromRuns = detailReturn && detailReturn.view === "runs";
+      const mode = fromRuns ? detailReturn.mode : "";
+      const base = currentMockup === "runs-board" || currentMockup === "runs-timeline"
+        ? currentMockup
+        : mode === "board" || mode === "timeline" ? `runs-${mode}` : "runs-list";
+      detailBackground = base;
+      fillRuns(base);
       const doc = new DOMParser().parseFromString(templates[name], "text/html");
       const nodes = Array.from(doc.body.querySelectorAll(".body > .ov, .body > .card2"));
       const host = one("main > .body");
       for (const node of nodes) host.appendChild(document.importNode(node, true));
       currentMockup = name;
       all("[id]").forEach((n) => n.removeAttribute("id"));
-      if (!preserve) fillShell(name);
+      fillShell(name);
+      restoreScroll(base);
       return;
     }
     for (const child of Array.from(body.children)) {
@@ -9527,8 +9675,12 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
         const a = all(".a span", row);
         if (a[0]) text(a[0], runKey(r));
         if (a[1]) text(a[1], fmtAgeShort(r.last_heartbeat_ts));
-        const title = one(".b1", row); if (title) { text(title, runHeadingFull(r)); title.title = runHeadingFull(r); }
-        const meta = one(".c", row); if (meta) text(meta, runRowReason(r) || canonicalStateWord(r));
+        paintRowTitle(one(".b1", row), r, true);
+        const meta = one(".c", row);
+        if (meta) {
+          markShortReason(meta);
+          text(meta, phaseReason(r, runRowReason(r) || canonicalStateWord(r)));
+        }
         inbox.appendChild(row);
       }
     }
@@ -9560,8 +9712,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     text(refusal, $("decision-refusal") ? $("decision-refusal").textContent : "");
     refusal.hidden = !refusal.textContent;
     text(one(":scope > div.t2", pane) || one(".t2", pane), factLine([
-      runKey(r), hostWord(r.host, "title"), r.tier || "tier-default", r.workflow || "",
-      `stint ${stintNumber(r)}`, phaseCell(r),
+      hostWord(r.host, "title") || "—", r.model || "—", phaseCell(r, false) || "—",
     ]));
     text(one("div[style*='font-size:18px']", pane), decisionQuestion(r));
     const facts = one(".kv", pane);
@@ -9573,23 +9724,20 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     }
     const choices = one("div[style*='display:flex;gap:10px']", pane);
     const choiceTemplates = all(".opt", choices);
-    const choiceData = decisionChoices(r).slice(0, 3);
+    const choiceData = decisionChoices(r);
     choiceTemplates.forEach(remove);
     for (const c of choiceData) {
       const card = clone(choiceTemplates[choiceData.indexOf(c)] || choiceTemplates[0]);
       if (!card) continue;
       card.dataset.verb = c.verb;
       action(card, "decision-choice", c.verb);
-      const allowed = choiceAllowed(r, c.verb);
-      card.disabled = !allowed;
-      if (!allowed) {
-        card.setAttribute("aria-disabled", "true");
-        card.title = `${c.verb} is not valid for a ${runStateKey(r)} run`;
-      }
+      card.disabled = false;
+      card.removeAttribute("aria-disabled");
+      card.title = "";
       card.classList.toggle("on", decisionChosenVerb(r) === c.verb);
       text(one("b", card), c.label);
       text(one("p", card), choiceEffect(r, c));
-      text(one("i", card), choiceTag(r, c, choiceAllowed(r, c.verb), recommendedVerb(r) === c.verb));
+      text(one("i", card), choiceTag(r, c, recommendedVerb(r) === c.verb));
       choices.appendChild(card);
     }
     text(one(".h3", pane), "Why it stopped");
@@ -9612,12 +9760,24 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const acts = one(".acts", pane);
     if (acts) {
       acts.hidden = standDown;
-      const labels = ["Answer", "Resume", "Suspend", "Stop run", "Open run"];
-      const verbs = ["answer", "resume", "suspend", "stop", "open"];
-      all(".b", acts).forEach((node, i) => {
-        text(node, labels[i] || node.textContent);
-        action(node, verbs[i] || "action", verbs[i] || "");
-      });
+      clear(acts);
+      const verbs = surfaceVerbs(r).map((a) => a.verb);
+      verbs.push("open");
+      for (const verb of verbs) {
+        const choice = CHOICES.find((item) => item.verb === verb);
+        const label = verb === "open" ? "Open run" : verb === "stop" ? "Stop run"
+          : choice ? choice.label : verb;
+        const node = el(verb === "open" ? "a" : "span",
+          verb === "open" ? "b g" : isFillVerb(verb) ? "b p" : verb === "stop" ? "b g" : "b", label);
+        if (verb === "open") {
+          node.href = runHref(r.run_id);
+          action(node, "open-run");
+        } else {
+          node.dataset.action = verb;
+          action(node, "action", verb);
+        }
+        acts.appendChild(node);
+      }
     }
   };
 
@@ -9698,7 +9858,8 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     columns.forEach((col, i) => {
       all(".card", col).forEach(remove);
       text(one(".n", col), String(sets[i].length));
-      if (!sets[i].length) col.appendChild(el("p", "t3", i === 3 ? "No run has finished." : "No run in this band."));
+      if (!sets[i].length) col.appendChild(el("p", "t3", i === 2 ? "No suspended runs."
+        : i === 3 ? "No run has finished." : "No run in this band."));
       for (const r of sets[i]) {
         const card = clone(templatesByColumn[i] || templatesByColumn[0]);
         if (card) { fillCard(card, r, r.run_id === boardPick || r.run_id === selectedRun); col.appendChild(card); }
@@ -9727,6 +9888,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (pageRead.runs === READ_FAILED) { quiet(axis, "Could not load."); return; }
     if (!visible.length) { quiet(axis, "Nothing has run yet."); return; }
     axis.style.overflowY = "auto";
+    axis.style.overflowX = "auto";
     const now = Date.now();
     const allReading = visible.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
     const win = timelineWindow(allReading.map((x) => timelineStartEnd(x.r, x.evs, now)), now, timelineWindowChoice);
@@ -9822,9 +9984,14 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     }
     if (timelineOutcomeMode()) timelinePlaceOutcomeLabels(axis);
     else timelinePlaceWords(axis);
-    if (foot) text(foot, timelineOutcomeMode()
-      ? `${reading.length} lanes · one outcome bar per run · click a lane to open the run detail in place`
-      : `${visible.length} lanes · one lane per run, one segment per lifecycle phase · click a lane to open the run detail in place`);
+    if (foot && timelineOutcomeMode()) remove(foot);
+    else if (foot) text(foot, `${visible.length} lanes · one lane per run, one segment per lifecycle phase · click a lane to open the run detail in place`);
+  };
+
+  const fillRuns = (screen) => {
+    if (screen === "runs-board") fillBoard();
+    else if (screen === "runs-timeline") fillTimeline();
+    else { mount("runs-list"); fillList(); }
   };
 
   const makeChatMessage = (messageTemplates, templateIndex, r, mine, words, meta, opts = {}) => {
@@ -9877,7 +10044,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const liveRunning = running.length ? running : visible.filter((r) => runGroupKey(r) === "running");
     const count = liveRunning.length;
     const haltWords = openHalt
-      ? `${openHalt.halt ? openHalt.halt.reason : "halted"} · ${openHalt.halt && openHalt.halt.gate ? openHalt.halt.gate : "operator halt"}. ${runSubject(openHalt)}`
+      ? `${chatStateWord(openHalt)}. ${runSubject(openHalt)}`
       : (count
         ? `No open halt. ${count} ${count === 1 ? "run is" : "runs are"} running.`
         : "No open halt. No run is running.");
@@ -9939,10 +10106,10 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (mentionHost) {
       const mentionTemplate = one("a.run", mentionHost);
       mentionHost.replaceChildren();
-      const mentioned = (chatMentionOrder.length ? chatMentionOrder : [])
-        .map(runByID).filter(Boolean);
-      const fallback = visible.slice(0, 3);
-      const chosen = mentioned.length ? mentioned : fallback;
+      const threadWords = thread.innerText;
+      const chosen = rows().filter((r) => [r.run_id, runKey(r)]
+        .some((needle) => needle && mentionAt(threadWords, needle) >= 0));
+      if (!chosen.length) mentionHost.appendChild(el("p", "t3", CHAT_MENTIONS_EMPTY));
       for (const r of chosen) {
         const chip = clone(mentionTemplate);
         if (!chip) continue;
@@ -9972,7 +10139,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const todayRows = todayDigestRows || snapshotRows();
     if (!todayRows.length) { quiet(wrap, "Nothing to show."); return; }
     const needs = summaryNeedsRows(todayRows);
-    const working = summaryTodayWorkingRows(rows());
+    const working = summaryTodayWorkingRows(todayRows);
     const ships = todayShipRows(todayRows, day());
     const decisions = todayDecisionRows(todayRows, day());
     const counts = all(".count", wrap);
@@ -9986,7 +10153,8 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
       if (!box) return;
       all(".line", box).forEach(remove);
       if (!items.length) {
-        box.appendChild(el("p", "t3", kind === "needs" ? "Nothing needs you." : "No rows today."));
+        box.appendChild(el("p", "t3", kind === "needs" ? "Nothing needs you."
+          : kind === "decisions" ? "No decisions answered today." : "No rows today."));
         return;
       }
       for (const item of items) {
@@ -10005,11 +10173,16 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
           const value = kind === "decisions" ? factLine([item[1].gate, item[1].decision])
             : kind === "needs" ? runRowReason(r)
               : kind === "ships" ? todayShipTitle(r) : runSubject(r);
+          if (kind === "needs") markShortReason(title);
           text(title, value); title.title = runHeadingFull(r);
         }
         const tag = one(".tag", line);
         if (tag) text(tag, kind === "decisions" ? decidedByWords(item[1].decided_by) : canonicalStateWord(r));
-        const at = one(".t3", line); if (at) text(at, item[1] && item[1].ts ? item[1].ts.slice(11, 16) : (r.shipped_ts || runAgeSourceTS(r) || "").slice(11, 16));
+        const at = one(".t3", line);
+        if (at) {
+          text(at, item[1] && item[1].ts ? item[1].ts.slice(11, 16) : (r.shipped_ts || runAgeSourceTS(r) || "").slice(11, 16));
+          if (kind === "ships") at.style.marginLeft = "auto";
+        }
         box.appendChild(line);
       }
     };
@@ -10035,11 +10208,15 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (workingBox) {
       clear(workingBox);
       if (working.length) {
+        workingBox.style.display = "flex";
+        workingBox.style.alignItems = "center";
+        workingBox.style.gap = "6px";
+        workingBox.style.whiteSpace = "nowrap";
+        workingBox.style.overflow = "hidden";
         const glyph = icon(working[0]); if (glyph) workingBox.appendChild(glyph);
-        workingBox.appendChild(document.createTextNode(` ${working.length} ${working.length === 1 ? "run" : "runs"} working now: `));
-        workingBox.appendChild(document.createTextNode(working.map(runPhaseLabel).join(", ")));
+        workingBox.appendChild(document.createTextNode(` ${working.length} ${working.length === 1 ? "run" : "runs"} working`));
         workingBox.appendChild(document.createTextNode(" · "));
-        const link = el("a", "", "see the day in Timeline"); link.href = "/runs?view=timeline"; link.style.color = "var(--t1)"; link.setAttribute("data-mockup-mode", "timeline"); workingBox.appendChild(link);
+        const link = el("a", "", OPEN_TIMELINE); link.href = "/runs?view=timeline"; link.style.color = "var(--t1)"; link.style.textDecoration = "none"; link.setAttribute("data-mockup-mode", "timeline"); workingBox.appendChild(link);
       } else workingBox.appendChild(el("p", "t3", "No run is working now."));
     }
   };
@@ -10057,9 +10234,12 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     clear(acts);
     const row = $("detail-foot") && $("detail-foot").querySelector(".actions");
     const buttons = row ? Array.from(row.querySelectorAll("button")) : [];
+    const detail = detailRun || selected();
     for (const button of buttons) {
       if (button.hidden || button.disabled) continue;
       const verb = button.id.replace(/^action-/, "");
+      const allowed = detail ? new Set(surfaceVerbs(detail).map((a) => a.verb)) : new Set();
+      if (["answer", "stop", "resume", "suspend", "retry"].includes(verb) && !allowed.has(verb)) continue;
       const node = el("span", button.classList.contains("p") ? "b p" : "b", button.textContent.trim());
       if (verb && verb !== button.id) {
         node.dataset.action = verb;
@@ -10067,11 +10247,13 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
       } else action(node, "detail-legacy", button.id);
       acts.appendChild(node);
     }
+    if (detail) {
+      acts.appendChild(el("span", "t3 mockup-resume-state", resumeAvailability(detail)));
+    }
   };
 
   const fillDetail = () => {
     mount("run-detail-overlay");
-    fillList();
     const card = one(".card2");
     if (!card) return;
     const reading = !!selectedRun;
@@ -10080,7 +10262,8 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (head) {
       const spans = all("span", head);
       if (spans[2]) text(spans[2], r ? runKey(r) : selectedRun);
-      if (spans[3]) text(spans[3], r ? `— ${runHeadingFull(r)}` : "Loading…");
+      const heading = r ? runHeadingFull(r) : "";
+      if (spans[3]) text(spans[3], r && heading !== runKey(r) ? `— ${heading}` : r ? "" : "Loading…");
       const close = one("[data-action='close']", head); if (close) action(close, "close-detail");
     }
     const tab = detailTab || "overview";
@@ -10095,31 +10278,64 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     if (reading && !r) {
       if (left) {
         clear(left);
-        left.appendChild(el("p", "t2 premise premise-plain", "reading…"));
+        left.appendChild(el("p", "t2 premise premise-plain", READING_RUNS));
       }
       if (right) clear(right);
     } else if (r && left && right) {
+      card.dataset.runTab = tab;
+      const outputOnly = tab === "output";
+      const overview = tab === "overview";
+      const tabRow = RUN_TABS.find((row) => row[0] === tab) || RUN_TABS[0];
+      right.hidden = outputOnly;
+      cols.style.gridTemplateColumns = outputOnly ? "minmax(0, 1fr)" : "";
+      const headings = all(".h3", left);
+      const premiseHeading = headings[0];
+      const outputHeading = headings[1];
+      if (premiseHeading) {
+        premiseHeading.textContent = tabRow[3];
+        premiseHeading.hidden = !overview;
+      }
       const why = one("p.t2", left);
       if (why) {
-        text(why, decisionWhy(r)); why.title = decisionWhy(r);
+        const premise = $("detail-premise");
+        const premiseText = r.premise || (premise && premise.textContent !== READING_RUNS
+          ? premise.textContent : "");
+        text(why, premiseText); why.title = premiseText;
         why.className = r.premise ? "t2 premise" : "t2 premise premise-plain";
+        why.hidden = !overview;
+        // AC12 keeps the full halt rationale beside the AC7 premise without
+        // changing the overview tab's existing headings.
+        if (isGateHalt(r)) {
+          let detailWhy = one(".cdt959-detail-why", left);
+          if (!detailWhy) {
+            detailWhy = el("div", "cdt959-detail-why");
+            detailWhy.appendChild(el("div", "t3", "Why it stopped"));
+            const copy = el("p", "t2", decisionWhy(r));
+            copy.style.cssText = "margin-bottom:14px;line-height:1.5";
+            detailWhy.appendChild(copy);
+            why.after(detailWhy);
+          }
+          text(one("p.t2", detailWhy), decisionWhy(r));
+          detailWhy.hidden = !overview;
+        }
       }
       const log = one(".log", left);
-      const outputHeading = left ? Array.from(left.querySelectorAll(".h3"))
-        .find((node) => /Session output/.test(node.textContent)) : null;
+      if (outputHeading) {
+        const outputRow = RUN_TABS.find((row) => row[0] === "output") || RUN_TABS[1];
+        outputHeading.textContent = overview ? outputRow[3] : tabRow[3];
+        outputHeading.hidden = true;
+      }
       if (log) {
-        let source = null;
+        let source = $("detail-output");
         if (tab === "journal") source = $("detail-events");
-        else if (tab === "stages") source = $("run-pane-stages");
-        else if (tab === "decisions") source = $("run-pane-decisions");
-        else if (tab === "output" || tab === "overview") source = $("detail-output");
-        const hasRows = source && source.children.length > 0;
+        else if (tab === "stages") source = $("detail-stages");
+        else if (tab === "decisions") source = $("detail-decisions");
+        const hasRows = source && (source.children.length > 0 || source.textContent.trim().length > 0);
         if (hasRows) {
           copyChildren(source, log);
           if (tab === "output" || tab === "overview") plainOutputRows(log);
           boundOutputRows(log);
           log.hidden = false;
-          if (outputHeading) outputHeading.hidden = false;
           if (tab === "journal") {
             for (const clock of all(".ts", log)) {
               clock.style.cssText = "display:inline-block;width:64px;white-space:nowrap;flex:none";
@@ -10127,49 +10343,41 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
           }
         } else {
           clear(log); log.hidden = true;
-          if (outputHeading) outputHeading.hidden = true;
         }
       }
+      if (outputHeading) outputHeading.hidden = !log || log.hidden;
       const ta = one("textarea", left);
       const gateAnswer = isGateHalt(r);
       const answerHeading = left ? Array.from(left.querySelectorAll(".h3"))
         .find((node) => /Answer the gate/.test(node.textContent)) : null;
-      if (answerHeading) answerHeading.hidden = !gateAnswer;
-      if (ta) ta.hidden = !gateAnswer;
+      if (answerHeading) answerHeading.hidden = outputOnly || !gateAnswer;
+      if (ta) ta.hidden = outputOnly || !gateAnswer;
       if (ta && $("steer-text")) { ta.placeholder = $("steer-text").placeholder; ta.value = $("steer-text").value; }
       const acts = one(".acts", left);
       if (acts) {
-        fillDetailActions(acts);
-        let reason = one(".mockup-verb-reason", left);
-        if (!reason) {
-          reason = el("p", "t3 mockup-verb-reason");
-          reason.setAttribute("role", "status");
-          acts.parentNode.insertBefore(reason, acts.nextSibling);
+        acts.hidden = outputOnly;
+        if (!outputOnly) {
+          fillDetailActions(acts);
+          let reason = one(".mockup-verb-reason", left);
+          if (!reason) {
+            reason = el("p", "t3 mockup-verb-reason");
+            reason.setAttribute("role", "status");
+            acts.parentNode.insertBefore(reason, acts.nextSibling);
+          }
+          const legacyReason = $("verb-reason");
+          text(reason, legacyReason ? legacyReason.textContent : "");
+          reason.hidden = !reason.textContent;
         }
-        const legacyReason = $("verb-reason");
-        text(reason, legacyReason ? legacyReason.textContent : "");
-        reason.hidden = !reason.textContent;
       }
       fillFacts(right, r);
     }
+    restoreScroll(detailBackground);
     card.tabIndex = -1;
     const active = document.activeElement;
     if (active === document.body || active === $("detail")) card.focus({ preventScroll: true });
   };
 
-  const fillPhoneActions = (acts, r) => {
-    if (!acts) return;
-    clear(acts);
-    const verbs = cardActionVerbs(r);
-    for (const verb of verbs) {
-      const choice = CHOICES.find((item) => item.verb === verb);
-      const look = verb === "stop" ? "b g" : verb === "answer" || verb === "resume" ? "b p" : "b";
-      const node = el("span", look, (choice && choice.label) || verb);
-      action(node, "phone-need-action", verb);
-      acts.appendChild(node);
-    }
-    acts.hidden = !verbs.length;
-  };
+  const fillPhoneActions = (acts, r) => fillSharedActions(acts, r);
   const phoneSummaryText = (source, digestSource = source) => {
     const liveSource = rows();
     const working = summaryTodayWorkingRows(liveSource);
@@ -10224,9 +10432,14 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
         if (top[2]) text(top[2], age);
         if (top[1]) top[1].style.display = age ? "" : "none";
         const state = all(".top span", card).pop(); if (state) text(state, canonicalStateWord(r));
-        text(one(".ti", card), runHeadingFull(r));
+        paintRowTitle(one(".ti", card), r, true);
         const meta = all("div", card).find((n) => n.style && n.style.fontSize === "12px" && n !== one(".top", card));
-        if (meta) { text(meta, runRowReason(r)); meta.hidden = !runRowReason(r); }
+        if (meta) {
+          markShortReason(meta);
+          const metaText = phaseReason(r, runRowReason(r));
+          text(meta, metaText);
+          meta.hidden = !metaText;
+        }
         const acts = all("div", card).find((n) => n.style && n.style.display === "flex" && n.style.gap === "6px");
         fillPhoneActions(acts, r);
         if (running) root.insertBefore(card, running); else root.appendChild(card);
@@ -10260,10 +10473,15 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const state = all(".top span", card).pop();
     if (state) text(state, canonicalStateWord(r));
     const title = one(".ti", card);
-    if (title) { text(title, runHeadingFull(r)); title.title = runHeadingFull(r); }
+    paintRowTitle(title, r, true);
     const meta = all("div", card).find((n) => n.style && n.style.fontSize === "12px" && n !== one(".top", card));
     const reason = runRowReason(r);
-    if (meta) { text(meta, reason); meta.hidden = !reason; }
+    if (meta) {
+      markShortReason(meta);
+      const metaText = phaseReason(r, reason);
+      text(meta, metaText);
+      meta.hidden = !metaText;
+    }
     if (top[1]) top[1].style.display = top[2] && top[2].textContent ? "" : "none";
     const acts = all("div", card).find((n) => n.style && n.style.display === "flex" && n.style.gap === "6px");
     fillPhoneActions(acts, r);
@@ -10339,7 +10557,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const title = one(".ph-h h1"); text(title, view === "runs" ? "Runs" : view === "chat" ? "Chat" : "Today");
     const count = one(".ph-h .t3");
     if (count) {
-      const label = view === "runs" ? "list" : view === "chat" ? "thread" : "";
+      const label = view === "chat" ? "thread" : "";
       text(count, label);
       count.hidden = !label;
     }
@@ -10387,7 +10605,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     const title = all("div", sheet).find((n) => n.style && n.style.fontSize === "15px");
     if (title) text(title, runKey(r));
     const subject = all("div", sheet).find((n) => n.style && n.style.fontSize === "12px" && n.classList.contains("t2"));
-    if (subject) text(subject, runSubject(r));
+    paintRowTitle(subject, r);
     const tab = detailTab || "overview";
     for (const node of all(".tabs [data-tab]", sheet)) {
       const on = node.dataset.tab === tab; node.classList.toggle("on", on); action(node, "detail-tab", node.dataset.tab);
@@ -10527,6 +10745,17 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
       }
     }
     const close = one("[data-action='close']", dlg); if (close) action(close, "ticket-cancel");
+    let theme = one(".rt-theme", dlg);
+    if (!theme) {
+      theme = clone($("rt-theme"));
+      if (theme) (acts || dlg).appendChild(theme);
+    }
+    if (theme) {
+      theme.type = "button";
+      theme.id = "mockup-rt-theme";
+      action(theme, "ticket-theme");
+    }
+    rtThemeLabel();
     if (isNew && input) input.focus({ preventScroll: true });
   };
 
@@ -10558,6 +10787,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
     pick: boardPick, filter: boardFilter, values: runsValues, todayExpanded: todayDecisionsExpanded, read: pageRead.runs,
     digest: pageRead.digest, chat: pageRead.chat,
     rows: rows(), detailRow: detailRun, tail: lastTail, events: detailEvents,
+    decisions: $("detail-decisions") ? $("detail-decisions").childNodes.length + ":" + $("detail-decisions").textContent : "",
     chatMentions: chatMentionOrder, theme: body.className, path: location.pathname + location.search,
     timelineWindowChoice,
     timeline: Array.from(timelineEvts.entries()).map(([id, events]) => [id, events === null ? null : events.length]),
@@ -10596,9 +10826,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
           body.dataset.runsMode = "list";
         }
         if (screen === "needs") fillNeeds();
-        else if (screen === "runs-list") { mount("runs-list"); fillList(); }
-        else if (screen === "runs-board") fillBoard();
-        else if (screen === "runs-timeline") fillTimeline();
+        else if (screen === "runs-list" || screen === "runs-board" || screen === "runs-timeline") fillRuns(screen);
         else if (screen === "chat") fillChat();
         else if (screen === "today") fillToday();
         else if (screen === "run-detail-overlay") fillDetail();
@@ -10608,15 +10836,7 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
         addTicket();
       }
       restoreScroll(screen);
-      for (const sheet of document.styleSheets) {
-        let rules; try { rules = sheet.cssRules; } catch (err) { continue; }
-        for (const rule of rules || []) {
-          if (rule.type === CSSRule.FONT_FACE_RULE && rule.style.src) {
-            const fontBase = location.protocol === "file:" ? "fonts/" : "/static/fonts/";
-            rule.style.src = rule.style.src.replaceAll("../chief-ui-canvas/reference/fonts/", fontBase);
-          }
-        }
-      }
+      applyRail(body.dataset.rail === "collapsed");
     } finally { rendering = false; }
   };
   const schedule = () => {
@@ -10736,6 +10956,15 @@ const MOCKUP_TEMPLATES = {"needs":"<!doctype html><html><head><meta charset=\"ut
   };
 
   root.addEventListener("click", (ev) => {
+    const backdrop = ev.target.closest ? ev.target.closest(".ov") : null;
+    if (backdrop && !isLegacy(backdrop) && plainClick(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (body.dataset.runTicket === "open") closeRunTicket();
+      else if (body.dataset.runDetail === "open") closeDetail();
+      schedule();
+      return;
+    }
     const target = ev.target.closest("[data-mockup-action], [data-mockup-run], [data-mockup-mode], aside nav a[data-k], .rail a[href]");
     if (!target || !root.contains(target)) return;
     if (target.dataset.mockupAction) {

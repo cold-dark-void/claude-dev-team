@@ -234,7 +234,8 @@
       fields: facts,
       facts: facts,
       factsText: text(grid) || "",
-      fieldsText: "",
+      fieldsText: text(gridForExtras) || "",
+      actionsText: text(one(".acts", card)) || "",
       events: log ? log.children.length : 0,
       logStyle: log ? {
         background: getComputedStyle(log).backgroundColor,
@@ -826,7 +827,7 @@
     const value = n && text(n);
     if (!n || !value) return false;
     const scenario = window.__live && window.__live.scenario;
-    return scenario === "flight" || !/^(Loading…|reading…)/.test(value);
+    return scenario === "flight" || !/^(Loading…|Reading runs…)/.test(value);
   }
   let showallClicked = false;
   function poll() {

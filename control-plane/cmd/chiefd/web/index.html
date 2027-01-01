@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chief — control plane</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-view="triage">
@@ -26,22 +27,22 @@
     <h1>Chief</h1>
   </div>
   <nav class="viewnav" aria-label="Views" data-conf="sidebar">
-    <button id="nav-triage" type="button" aria-current="page" aria-controls="board" data-conf="sidebar-link" title="Needs you">
+    <button id="nav-triage" type="button" aria-current="page" aria-controls="board" data-conf="sidebar-link" title="Needs you" aria-label="Needs you">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg></span>
       <span class="nav-label">Needs you</span>
-      <span id="nav-needs-dot" class="nav-needs-dot" aria-label="Runs that need your decision" hidden></span>
+      <em id="nav-needs-dot" class="nav-needs-dot nav-count" aria-label="Runs that need your decision" hidden></em>
     </button>
-    <button id="nav-runs" type="button" aria-controls="view-runs" data-conf="sidebar-link" title="Runs">
+    <button id="nav-runs" type="button" aria-controls="view-runs" data-conf="sidebar-link" title="Runs" aria-label="Runs">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg></span>
       <span class="nav-label">Runs</span>
-      <span id="nav-runs-dot" class="nav-needs-dot" aria-label="Runs in flight" hidden></span>
+      <em id="nav-runs-dot" class="nav-needs-dot nav-count" aria-label="Runs in flight" hidden></em>
     </button>
-    <button id="nav-chat" type="button" aria-controls="view-chat" data-conf="sidebar-link" title="Chat">
+    <button id="nav-chat" type="button" aria-controls="view-chat" data-conf="sidebar-link" title="Chat" aria-label="Chat">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg></span>
       <span class="nav-label">Chat</span>
     </button>
     <div class="nav-sec" aria-hidden="true">Summary</div>
-    <button id="nav-summary" type="button" aria-controls="view-summary" data-conf="sidebar-link" title="Today">
+    <button id="nav-summary" type="button" aria-controls="view-summary" data-conf="sidebar-link" title="Today" aria-label="Today">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg></span>
       <span class="nav-label">Today</span>
     </button>
@@ -98,7 +99,7 @@
       <span id="inbox-count" class="inbox-count page-count"
         aria-label="Runs that need your decision">0</span>
       <span id="mobile-badge" class="mobile-only mobile-badge" aria-label="Runs that need your decision">Nothing needs you</span>
-      <!-- CDT-872 AC5 (docs/mockups/chief-journey/phone-needs.html): the phone's
+      <!-- CDT-872 AC5 (the approved phone Needs-you design): the phone's
            head ends in the node chip — the served hostname the rail's foot words.
            The desktop head draws it away (style.css). -->
       <span id="inbox-node-chip" class="node-chip" aria-label="The node this page reads"
@@ -179,7 +180,7 @@
        any page by the header verb, the phone verb, ⌘K / Ctrl+K, and
        /runs?run=1. It replaces the Console command line and the /route page
        (AC1, AC9): the page's one start-work form, built to
-       docs/mockups/chief-journey/run-ticket-dialog.html. The markup is static
+       the approved Run-a-ticket dialog design. The markup is static
        and lives in the page once; the open state is app.js's seam, so opening
        never builds a node and never navigates. -->
   <div id="run-ticket-backdrop" class="rt-backdrop" hidden data-conf="view-root">
@@ -187,7 +188,7 @@
       aria-label="Run a ticket" data-conf="run-ticket-dialog">
       <div class="rt-head">
         <h2 class="rt-title">Run a ticket</h2>
-        <span id="rt-from" class="rt-from">from this page — it stays behind</span>
+        <span id="rt-from" class="rt-from">From this page — it stays behind</span>
         <span class="rt-sp"></span>
         <button id="rt-close" type="button" class="b g rt-cancel-top"
           title="Cancel and return to the page, scroll kept (Esc)"
@@ -229,6 +230,7 @@
         <p class="rt-note">The run starts when capacity is free; otherwise it waits in the queue.</p>
         <div class="rt-acts">
           <span class="rt-sp"></span>
+          <button id="rt-theme" type="button" class="b g rt-theme"></button>
           <button id="rt-cancel" type="button" class="b"
             data-conf="run-ticket-cancel-verb">Cancel</button>
           <button id="rt-run" type="submit" class="b p"
@@ -259,7 +261,7 @@
 
 
   <!-- CDT-872 AC2 (SPEC-056 § "### CDT-872"): the Today view is the day's
-       digest, built to docs/mockups/chief-journey/today.html — the day's four
+       digest, built to the approved Today design — the day's four
        counts, the halts that still need an answer, the decisions answered today
        with the verb each carried, the ships that landed with their version, and
        one `Working now` stanza. The page carries NO runs list: the runs list
@@ -288,7 +290,7 @@
       <i data-head="verb"></i>
     </header>
     <div class="summary-wrap">
-      <h2 id="summary-headline" class="lead" aria-live="polite">Reading the journal…</h2>
+      <h2 id="summary-headline" class="lead" aria-live="polite">Reading runs…</h2>
       <!-- AC2: the day's four counts, folded from the served journal rows —
            halted, resumed, shipped, suspended. renderSummary paints them; no
            figure is authored in the page. -->
@@ -331,7 +333,7 @@
     <!-- CDT-868 AC1: the page's ONE header in every mode — the breadcrumb back
          to Needs you, the page title, the List · Board · Timeline switch, the
          page's one shared filter, and the Run a ticket verb. -->
-    <!-- SPEC-064 ### CDT-904 R5 (docs/mockups/chief-journey/runs-list.html):
+    <!-- SPEC-064 ### CDT-904 R5 (the approved Runs list design):
          the page header row carries the List · Board · Timeline switch, the
          All · Active · Done scope compact beside it, and the Filter menu at
          the right — one row, no second toolbar. -->
@@ -449,7 +451,7 @@
     </div>
     <aside id="chat-ctx" class="chat-ctx" aria-label="The thread's context"
       data-conf="chat-context">
-      <!-- CDT-872 AC1 (docs/mockups/chief-journey/chat.html): the column beside
+      <!-- CDT-872 AC1 (the approved Chat design): the column beside
            the thread is the thread's own context — the runs it mentions and the
            node's facts — and never a second runs list. Each mention is a run
            chip: a real link to the run's path that the page opens as the shipped
@@ -480,14 +482,14 @@
   <aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"
     tabindex="-1" hidden data-conf="view-root" data-run-tab="overview">
     <header class="detail-head">
-      <!-- CDT-872 AC4 (docs/mockups/chief-journey/phone-run-detail.html): at
+      <!-- CDT-872 AC4 (the approved phone run-detail design): at
            phone width the overlay is a bottom sheet over the dimmed Runs list and
            this anchor is its head's visible way back — the phone twin of Close.
            It is an anchor to /runs, so the nav's own path closes the sheet and
            hands back the same list, view mode, filter, scroll, and selected row.
            The desktop sheet draws it away (style.css). -->
       <a id="detail-phone-back" class="b g detail-phone-back" href="/runs"
-        title="Back to the Runs list — the same list, view mode, filter, and scroll"
+        title="Back to the Runs list"
         data-conf="detail-phone-back">‹ Runs</a>
       <nav class="crumbs" aria-label="Breadcrumb">
         <span id="detail-back" class="crumb-page">Runs</span>
@@ -496,21 +498,21 @@
       </nav>
       <span class="board-sp" aria-hidden="true"></span>
       <button id="detail-close" type="button" class="b g"
-        title="Close the overlay and return to the same list, view mode, filter, and scroll (Esc)">✕ Close</button>
+        title="Close the overlay (Esc)">✕ Close</button>
     </header>
     <!-- AC4: the overlay's one five-tab strip. A tab switches its panel in
          place — no navigation, no URL write, no history entry. -->
     <div class="run-tabs" data-region="run-detail-tabs" role="tablist" aria-label="Run detail sections">
       <button id="run-tab-overview" type="button" role="tab" class="run-tab"
-        data-run-tab="overview" aria-selected="true" aria-controls="run-pane-overview">overview</button>
+        data-run-tab="overview" aria-selected="true" aria-controls="run-pane-overview">Overview</button>
       <button id="run-tab-output" type="button" role="tab" class="run-tab"
-        data-run-tab="output" aria-selected="false" aria-controls="run-pane-output" tabindex="-1">output</button>
+        data-run-tab="output" aria-selected="false" aria-controls="run-pane-output" tabindex="-1">Output</button>
       <button id="run-tab-stages" type="button" role="tab" class="run-tab"
-        data-run-tab="stages" aria-selected="false" aria-controls="run-pane-stages" tabindex="-1">stages</button>
+        data-run-tab="stages" aria-selected="false" aria-controls="run-pane-stages" tabindex="-1">Stages</button>
       <button id="run-tab-journal" type="button" role="tab" class="run-tab"
-        data-run-tab="journal" aria-selected="false" aria-controls="run-pane-journal" tabindex="-1">journal</button>
+        data-run-tab="journal" aria-selected="false" aria-controls="run-pane-journal" tabindex="-1">Activity</button>
       <button id="run-tab-decisions" type="button" role="tab" class="run-tab"
-        data-run-tab="decisions" aria-selected="false" aria-controls="run-pane-decisions" tabindex="-1">decisions</button>
+        data-run-tab="decisions" aria-selected="false" aria-controls="run-pane-decisions" tabindex="-1">Decisions</button>
     </div>
     <p id="detail-refusal" class="refusal" role="status" hidden></p>
     <!-- SPEC-050 AC5: a /runs/{run_id} route whose run the journal does not
@@ -638,8 +640,6 @@
         <button id="action-retry" type="button" class="b">Retry</button>
       </div>
       <p id="verb-reason" class="verb-reason" role="status"></p>
-      <p class="detail-return">Close · <kbd>Esc</kbd> · Back → the same list, view mode,
-        filter, and scroll position</p>
     </footer>
   </aside>
 
@@ -651,7 +651,6 @@
        AC2): the release the Chief's watch found, or why it found none. -->
   <span id="release-watch" class="muted"></span>
 </footer>
-<button id="rt-theme" type="button" class="rt-theme-hook" hidden aria-hidden="true" tabindex="-1">Switch to the dark theme</button>
 <!-- The halt card's question sentence has one JavaScript reader, and it loads
      first so every script that reads the sentence reads it through this file
      (CDT-871 AC2, Copy-extract under SPEC-003). -->

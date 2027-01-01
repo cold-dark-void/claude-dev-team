@@ -123,6 +123,10 @@ type streamHub struct {
 	// test counts one query per tick for the whole hub.
 	query func(ctx context.Context, after int64) ([]journal.Event, error)
 
+	// seed is the O(1) high-water read used only when the fan starts. The tail
+	// keeps using query; a fan start never decodes the journal backlog.
+	seed func(ctx context.Context) (int64, error)
+
 	// base resolves the Chief's service context, which the fan-out lives
 	// under and every handler selects on (M8).
 	base func() context.Context
@@ -145,6 +149,9 @@ func (c *Chief) streamHub() *streamHub {
 			cap:     DefaultStreamClientsCap,
 			poll:    DefaultStreamPoll,
 			query:   c.eng.EventsAfter,
+			seed: func(ctx context.Context) (int64, error) {
+				return journal.MaxSeq(ctx, c.eng)
+			},
 		}
 		h.base = c.baseContext
 		c.streams = h
@@ -269,29 +276,28 @@ func (h *streamHub) startFanLocked() error {
 		return nil
 	}
 	base := h.base
-	ctx := context.Background()
+	fanCtx := context.Background()
 	if base != nil {
-		ctx = base()
+		fanCtx = base()
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	h.cancel = cancel
-	h.gen++
-	// Seed the cursor at the journal tail (CDT-732 P2, C4): a fresh process's
-	// hub cursor is 0, so the first tick would queue the whole backlog —
-	// duplicates for a client resuming from its own Last-Event-ID, and an
-	// overflow past the frame buffer on a deep journal. One read at fan start;
-	// the client's replay covers (its Last-Event-ID, tail] exactly once.
-	events, err := h.query(context.Background(), 0)
+	// Seed only the journal's high-water mark. EventsAfter(0) would decode the
+	// entire backlog on every new fan and block the engine's one connection;
+	// the first tail tick reads only rows above this cursor. The seed uses a
+	// fresh context so a post-shutdown replay can still establish its bound.
+	seed := h.seed
+	if seed == nil {
+		return fmt.Errorf("%w: %w", ErrStreamJournal, errors.New("stream seed is not configured"))
+	}
+	cursor, err := seed(context.Background())
 	if err != nil {
-		// CDT-808 AC7: the swallow is the defect. A cursor that stays 0 bounds
-		// every client's replay below the journal's rows, and the live tail
-		// queues nothing for a stream whose base context is already done —
-		// the client read a 200 and an EOF. Name it and start no fan.
+		// A cursor that stays 0 bounds every client's replay below the
+		// journal's rows. Name the failure and start no fan.
 		return fmt.Errorf("%w: %w", ErrStreamJournal, err)
 	}
-	if len(events) > 0 {
-		h.cursor = events[len(events)-1].Seq
-	}
+	h.cursor = cursor
+	ctx, cancel := context.WithCancel(fanCtx)
+	h.cancel = cancel
+	h.gen++
 	go h.fan(ctx, h.gen)
 	return nil
 }
@@ -432,13 +438,21 @@ func emitStream(w io.Writer, f http.Flusher, ev journal.Event) error {
 	return writeSSEFrame(w, f, ev.Seq, data)
 }
 
-// parseLastEventID reads the resume cursor of GET /v1/stream. A missing header
-// is the seq-0 cursor: the whole journal replays. A header that is present and
-// is not a non-negative journal seq is a typed 400 on the ErrInvalid chain,
-// refused before any stream byte. A value at or above the journal is legal:
-// apiStream clamps the guard to the journal's last seq, so a stale seq from a
-// replaced journal streams from its tail.
+// parseLastEventID reads the resume cursor of GET /v1/stream. The after query
+// parameter is the first-connect form a browser EventSource can carry; once a
+// stream has emitted a frame, its Last-Event-ID header takes precedence. With
+// neither, the cursor is seq 0 and the whole journal replays. A supplied cursor
+// that is not a non-negative journal seq is a typed 400 on the ErrInvalid
+// chain, refused before any stream byte. A value at or above the journal is
+// legal: apiStream clamps the guard to the journal's last seq, so a stale seq
+// from a replaced journal streams from its tail.
 func parseLastEventID(r *http.Request) (int64, error) {
+	if len(r.Header.Values("Last-Event-ID")) == 0 {
+		if raw, ok := r.URL.Query()["after"]; ok {
+			r = r.Clone(r.Context())
+			r.Header.Set("Last-Event-ID", raw[0])
+		}
+	}
 	return parseLastEventIDIn(r, "journal seq")
 }
 

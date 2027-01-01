@@ -312,7 +312,7 @@ in_body AC4 "the post names the endpoint" postAnswer \
 in_body AC4 "a refusal renders the API's words verbatim" postAnswer \
   'showDecisionRefusal(apiRefusal(res));'
 has AC4 "the refusal words are the API's own" "$APP" \
-  'const why = res.data && res.data.error ? res.data.error : "the Chief gave no reason";'
+  'const why = res.data && res.data.error ? res.data.error : API_REFUSAL_FALLBACK;'
 # The endpoint: one new write, the closed verb set, and the typed refusals.
 has AC4 "the route is served" "$GO_API" \
   'mux.HandleFunc("POST /v1/runs/{runID}/answer", c.apiAnswer)'
@@ -546,7 +546,7 @@ in_body AC6 "the card paints the correction text" renderDecisionFacts \
 in_body AC6 "Resume keeps the existing host-route gate" allowedActionsFor \
   'a.needsResumeRoute && r.resume_supported !== true'
 has AC6 "the exact restart detail is unchanged" "$APP" \
-  'const CORRECTION_RESTART_DETAIL = "correction not delivered after runner restart";'
+  'const CORRECTION_RESTART_DETAIL = "Correction not delivered after runner restart";'
 
 # ---------------------------------------------------------------------------
 section "AC7 — the route and deep-link contract holds"
@@ -597,7 +597,7 @@ in_body AC11 "the empty list words its absence in one line" renderInbox \
   'host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));'
 in_body AC11 "a row replaces the empty line" renderInbox 'host.replaceChildren();'
 in_body AC12 "the pane ships one set of action buttons" renderDecisionActs \
-  'act.hidden = decisionCardsPost || !$("decision-answer").disabled;'
+  'act.hidden = !verb || decisionCardsPost || !$("decision-answer").disabled;'
 has AC12 "the gate-less pane routes a card click to its verb" "$APP" \
   'if (decisionCardsPost) {'
 has AC12 "the card's click posts the verb it names" "$APP" \
@@ -1216,7 +1216,7 @@ else
     fi
     ECN=$(grep -o 'id="inbox-count"[^>]*>[^<]*' "$DUMPE" | sed 's/.*>//' | head -1)
     EPN=$(grep -o 'id="mobile-badge"[^>]*>[^<]*' "$DUMPE" | sed 's/.*>//' | head -1)
-    ERD=$(grep -o '<span id="nav-needs-dot"[^>]*' "$DUMPE" | head -1)
+    ERD=$(grep -o '<em id="nav-needs-dot"[^>]*' "$DUMPE" | head -1)
     if [ "$ECN" = "0" ] && [ "$EPN" = "Nothing needs you" ] \
       && printf '%s' "$ERD" | grep -qF 'hidden'; then
       row AC5 "the empty inbox counts zero and hides the badges" \

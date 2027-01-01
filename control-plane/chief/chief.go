@@ -399,6 +399,8 @@ type Chief struct {
 	// board folds, refreshed through the journal engine's read-side cursor on
 	// every serve. Guarded by board.mu; boardcache.go owns the rules.
 	board boardCache
+	// boardMaxSeqFn is the test seam for a failed board refresh.
+	boardMaxSeqFn func(context.Context) (int64, error)
 
 	// rm is the read model (SPEC-062 AC4): the derived answers a serve folds —
 	// the ledger cards with their provenance verdicts, the acknowledgment set,

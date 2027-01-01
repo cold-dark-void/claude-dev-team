@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -41,9 +42,14 @@ func streamChief(t *testing.T, eng *journal.Engine, opts ...Option) (*Chief, con
 // streamResponse sends one GET /v1/stream and hands the raw response back —
 // the shape the 400 and 503 proofs read. A nil lastEventID sends no
 // Last-Event-ID header; a pointer to "" sends the header with an empty value.
-func streamResponse(t *testing.T, srv *httptest.Server, lastEventID *string) *http.Response {
+// The optional after value carries the first-connect query cursor.
+func streamResponse(t *testing.T, srv *httptest.Server, lastEventID *string, after ...string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/stream", nil)
+	target := srv.URL + "/v1/stream"
+	if len(after) > 0 {
+		target += "?after=" + url.QueryEscape(after[0])
+	}
+	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +66,13 @@ func streamResponse(t *testing.T, srv *httptest.Server, lastEventID *string) *ht
 // openStream opens GET /v1/stream and returns a reader of its frames. The SSE
 // headers are asserted here, so every stream test proves the M1 response
 // contract.
-func openStream(t *testing.T, srv *httptest.Server, lastEventID string) *streamReader {
+func openStream(t *testing.T, srv *httptest.Server, lastEventID string, after ...string) *streamReader {
 	t.Helper()
 	var raw *string
 	if lastEventID != "" {
 		raw = &lastEventID
 	}
-	resp := streamResponse(t, srv, raw)
+	resp := streamResponse(t, srv, raw, after...)
 	// A refusal is named here, with the server's own cause: a test that reads
 	// a refused stream must not report a bare EOF (SPEC-044 CDT-808 AC7).
 	if resp.StatusCode != http.StatusOK {
@@ -373,34 +379,58 @@ func TestStreamEventCarriesSeqKindPayload(t *testing.T) {
 	}
 }
 
-// AC2: Last-Event-ID resumes from that seq — every in-scope row after it, in
-// order, then the live tail.
+// MUST AC2: Last-Event-ID and the first-connect after query resume from that
+// seq — every in-scope row after it, in order, then the live tail. A reconnect
+// header takes precedence over the original query.
 func TestStreamLastEventIDResumesFromSeq(t *testing.T) {
-	eng := newEngine(t)
-	c, _ := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
-	srv := httptest.NewServer(c.Handler())
-	t.Cleanup(srv.Close)
+	for _, tc := range []struct {
+		name   string
+		header bool
+		after  string
+	}{
+		{name: "Last-Event-ID", header: true},
+		{name: "after query", after: "cursor"},
+		{name: "reconnect precedence", header: true, after: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c, _ := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
+			srv := httptest.NewServer(c.Handler())
+			t.Cleanup(srv.Close)
 
-	var seqs []int64
-	for i := 0; i < 5; i++ {
-		seqs = append(seqs, appendRow(t, eng, fmt.Sprintf("run-%d", i),
-			journal.KindRunClaimed, map[string]any{"i": i}))
-	}
+			var seqs []int64
+			for i := 0; i < 5; i++ {
+				seqs = append(seqs, appendRow(t, eng, fmt.Sprintf("run-%d", i),
+					journal.KindRunClaimed, map[string]any{"i": i}))
+			}
 
-	r := openStream(t, srv, strconv.FormatInt(seqs[2], 10))
-	for _, want := range seqs[3:] {
-		if got := r.nextSeq(t); got != want {
-			t.Fatalf("replayed frame id = %d, want %d (every row above the cursor)", got, want)
-		}
-	}
-	live := appendRow(t, eng, "run-live", journal.KindRunStarted, map[string]any{"i": 9})
-	if got := r.nextSeq(t); got != live {
-		t.Fatalf("live frame id = %d, want %d", got, live)
+			cursor := strconv.FormatInt(seqs[2], 10)
+			header := ""
+			if tc.header {
+				header = cursor
+			}
+			var after []string
+			if tc.after == "cursor" {
+				after = []string{cursor}
+			} else if tc.after != "" {
+				after = []string{tc.after}
+			}
+			r := openStream(t, srv, header, after...)
+			for _, want := range seqs[3:] {
+				if got := r.nextSeq(t); got != want {
+					t.Fatalf("replayed frame id = %d, want %d (every row above the cursor)", got, want)
+				}
+			}
+			live := appendRow(t, eng, "run-live", journal.KindRunStarted, map[string]any{"i": 9})
+			if got := r.nextSeq(t); got != live {
+				t.Fatalf("live frame id = %d, want %d", got, live)
+			}
+		})
 	}
 }
 
-// A malformed Last-Event-ID is a typed 400 on the existing ErrInvalid chain,
-// answered before any stream byte. A missing header replays from seq 0.
+// A malformed cursor is a typed 400 on the existing ErrInvalid chain, answered
+// before any stream byte. A missing header replays from seq 0.
 func TestStreamRefusesAMalformedLastEventID(t *testing.T) {
 	eng := newEngine(t)
 	c, _ := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
@@ -408,27 +438,36 @@ func TestStreamRefusesAMalformedLastEventID(t *testing.T) {
 	t.Cleanup(srv.Close)
 	appendRow(t, eng, "run-a", journal.KindRunStarted, map[string]any{"i": 1})
 
-	for _, raw := range []string{"", "abc", "-1", "1.5", "7 8", "9223372036854775808"} {
-		t.Run(fmt.Sprintf("Last-Event-ID:%q", raw), func(t *testing.T) {
-			resp := streamResponse(t, srv, &raw)
-			defer resp.Body.Close()
-			body, err := io.ReadAll(resp.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d (%s), want 400", resp.StatusCode, body)
-			}
-			if ct := resp.Header.Get("Content-Type"); ct == "text/event-stream" {
-				t.Errorf("the refusal opened a stream: Content-Type = %q", ct)
-			}
-			if strings.Contains(string(body), "data:") {
-				t.Errorf("the refusal carried stream bytes: %s", body)
-			}
-			if !strings.Contains(string(body), "chief: invalid input") {
-				t.Errorf("the refusal is not the typed error: %s", body)
-			}
-		})
+	for _, mode := range []string{"Last-Event-ID", "after query"} {
+		for _, raw := range []string{"", "abc", "-1", "1.5", "7 8", "9223372036854775808"} {
+			t.Run(fmt.Sprintf("%s:%q", mode, raw), func(t *testing.T) {
+				var header *string
+				var after []string
+				if mode == "Last-Event-ID" {
+					header = &raw
+				} else {
+					after = []string{raw}
+				}
+				resp := streamResponse(t, srv, header, after...)
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != http.StatusBadRequest {
+					t.Fatalf("status = %d (%s), want 400", resp.StatusCode, body)
+				}
+				if ct := resp.Header.Get("Content-Type"); ct == "text/event-stream" {
+					t.Errorf("the refusal opened a stream: Content-Type = %q", ct)
+				}
+				if strings.Contains(string(body), "data:") {
+					t.Errorf("the refusal carried stream bytes: %s", body)
+				}
+				if !strings.Contains(string(body), "chief: invalid input") {
+					t.Errorf("the refusal is not the typed error: %s", body)
+				}
+			})
+		}
 	}
 
 	// The missing header is the seq-0 cursor: the whole journal replays.
@@ -704,11 +743,11 @@ func TestStreamPreFrameJournalFailureRefusesBeforeAnyStreamByte(t *testing.T) {
 		t.Cleanup(srv.Close)
 		seq := appendRow(t, eng, "run-a", journal.KindRunStarted, map[string]any{"i": 0})
 
-		// The hub's tail read fails, so the fan start seeds no cursor: the hub
-		// cursor stays 0 while the journal holds row seq.
+		// The hub's O(1) seed read fails, so the fan start seeds no cursor:
+		// the hub cursor stays 0 while the journal holds row seq.
 		hub := c.streamHub()
-		hub.query = func(context.Context, int64) ([]journal.Event, error) {
-			return nil, errors.New("injected: database is locked")
+		hub.seed = func(context.Context) (int64, error) {
+			return 0, errors.New("injected: database is locked")
 		}
 		cancel()
 
@@ -757,6 +796,36 @@ func TestStreamPreFrameJournalFailureRefusesBeforeAnyStreamByte(t *testing.T) {
 			t.Errorf("the failed replay read answered %d, want a refusal", resp.StatusCode)
 		}
 	})
+}
+
+func TestStreamFanStartUsesHighWaterSeed(t *testing.T) {
+	eng := newEngine(t)
+	c, _ := streamChief(t, eng, WithStreamPoll(time.Hour))
+	hub := c.streamHub()
+	var seedCalls, queryCalls atomic.Int64
+	hub.seed = func(context.Context) (int64, error) {
+		seedCalls.Add(1)
+		return 41, nil
+	}
+	hub.query = func(context.Context, int64) ([]journal.Event, error) {
+		queryCalls.Add(1)
+		return nil, errors.New("the full journal read must not run at fan start")
+	}
+
+	cl, cursor, ok, err := hub.register()
+	if err != nil || !ok {
+		t.Fatalf("register() = ok %v, err %v", ok, err)
+	}
+	defer hub.unregister(cl)
+	if seedCalls.Load() != 1 {
+		t.Fatalf("fan seed calls = %d, want 1", seedCalls.Load())
+	}
+	if queryCalls.Load() != 0 {
+		t.Fatalf("fan start decoded the journal with %d full reads", queryCalls.Load())
+	}
+	if cursor != 41 || hub.tailCursor() != 41 {
+		t.Fatalf("fan cursor = %d/%d, want the MaxSeq seed 41", cursor, hub.tailCursor())
+	}
 }
 
 // assertStreamRefusal proves a stream refusal is the JSON error envelope with

@@ -491,8 +491,8 @@ check_chief_e2e() { # check_chief_e2e FILE — CDT-960 AC6 job and docs shape.
     if ! printf '%s\n' "$block" | grep -qF 'test-chief-e2e.sh'; then
       echo "FAIL: B14: chief-e2e does not run the served-page suite"
     fi
-    if ! printf '%s\n' "$block" | grep -qE 'actions/upload-artifact@[0-9a-f]{40}[[:space:]]+# v[0-9]+\.[0-9]+\.[0-9]+'; then
-      echo "FAIL: B14: chief-e2e failure upload is not SHA-pinned"
+    if ! printf '%s\n' "$block" | grep -qF 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2'; then
+      echo "FAIL: B14: chief-e2e failure upload is not the exact v4.6.2 pin"
     fi
     if ! printf '%s\n' "$block" | grep -qF 'if: failure()'; then
       echo "FAIL: B14: chief-e2e failure upload is not failure-gated"
@@ -801,6 +801,9 @@ BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-no-guard" "B14" "$f"
 f="$WORK/chief-e2e-moving-artifact.yml"
 sed -E 's|actions/upload-artifact@[0-9a-f]{40} # v[0-9.]+|actions/upload-artifact@v4|' "$LIVE" > "$f"
 BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-moving-artifact" "B14" "$f"
+f="$WORK/chief-e2e-wrong-artifact-pin.yml"
+sed -E 's|actions/upload-artifact@[0-9a-f]{40} # v4\.6\.2|actions/upload-artifact@0000000000000000000000000000000000000000 # v4.6.2|' "$LIVE" > "$f"
+BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-wrong-artifact-pin" "B14" "$f"
 f="$WORK/chief-e2e-no-node.yml"
 sed -E '/actions\/setup-node@/d' "$LIVE" > "$f"
 BITE_CHECKER=check_chief_e2e bite_result "chief-e2e-no-node" "B14" "$f"
