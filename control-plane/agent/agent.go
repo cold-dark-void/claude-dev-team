@@ -1536,7 +1536,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// CDT-679 AC3). The check is after the capture read, so a session
 			// id that landed on this tick closes the handshake.
 			if hs.active() {
-				if cause := a.handshakeHaltCause(runID, hs, sessionID); cause != "" {
+				if cause := a.handshakeHaltCause(runID, hs, sessionID, proc); cause != "" {
 					return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 				}
 			}
@@ -3024,31 +3024,50 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 // CDT-807 AC1): a refused `session/load` names `session/load`, never
 // `session/new`. The capture reads that refusal by the id its own route sent,
 // so the two frames cannot be confused.
-func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string) string {
+func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string,
+	proc Process) string {
 	if sessionID != "" || a.capturedID(runID) != "" {
 		return ""
 	}
 	if src, ok := a.runRunner(runID).(HandshakeSource); ok {
 		if msg := src.HandshakeError(); msg != "" {
 			return fmt.Sprintf("the host's %s response carries a "+
-				"JSON-RPC error (%s)", a.handshakeFrameName(runID), msg)
+				"JSON-RPC error frame (%s)", a.handshakeFrameName(runID), msg)
 		}
 	}
 	if !hs.since.IsZero() {
 		anchor := a.sessionIDAnchor(runID, hs.since)
 		if wait := a.sessionIDWait(runID); nowOr(a.Now).Sub(anchor) >= wait {
+			cause := handshakeTimeoutCause(proc)
 			if hs.loadsSession() {
 				// The reload's halt names the reload bound it expired
 				// (SPEC-044 ### CDT-889 AC1) — the number the operator and the
 				// CDT-860 ladder both read.
 				return fmt.Sprintf("no captured session id within the reload bound %s: "+
-					"the host never answered the %s frame", wait, sessionLoadFrameName)
+					"%s (the host never answered the %s frame)", wait, cause, sessionLoadFrameName)
 			}
-			return fmt.Sprintf("no captured session id within %s: the host never "+
-				"answered the client handshake", wait)
+			return fmt.Sprintf("no captured session id within %s: %s "+
+				"(the host never answered the client handshake)", wait, cause)
 		}
 	}
 	return ""
+}
+
+// handshakeTimeoutCause names the observed cause of a handshake wait that ran
+// out of bound, from the closed reading set (SPEC-080 CDT-962 AC4): process
+// exited (status), no output, or output but no session id. "Output" spans both
+// child streams (stdout and stderr), so a stderr line that landed is never
+// reported as no output.
+func handshakeTimeoutCause(proc Process) string {
+	readings := readingsOf(proc)
+	switch {
+	case readings.Exited:
+		return fmt.Sprintf("process exited (%d)", readings.ExitCode)
+	case readings.StdoutBytes == 0 && readings.StderrBytes == 0:
+		return "no output from the child"
+	default:
+		return "output landed but no session id was captured"
+	}
 }
 
 // haltHandshake stops the child and lands the run in the named halt
@@ -3058,6 +3077,7 @@ func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string
 // lease moved writes nothing and leaves the run to its real owner.
 func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, cause string, ad *admission) error {
+	diagErr := a.recordHandshakeDiagnostics(ctx, m, token, runID, proc)
 	a.stopQuiet(runID, proc, DefaultGrace)
 	// The slot goes back before the halt row: the queue's rows are
 	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
@@ -3066,7 +3086,47 @@ func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrHandshakeFailed, cause, err)
 	}
 	a.removeRunFilesOwned(runID, proc)
+	if diagErr != nil {
+		return fmt.Errorf("%w: %s (diagnostics refused: %w)", ErrHandshakeFailed, cause, diagErr)
+	}
 	return fmt.Errorf("%w: %s", ErrHandshakeFailed, cause)
+}
+
+// handshakeDiagTarget is the repair row target of one failed handshake
+// attempt's bounded child reading (SPEC-080 CDT-962 AC4).
+const handshakeDiagTarget = "handshake:diagnostics"
+
+// handshakeDiagObservation is the structured reading one failed handshake
+// attempt records in its repair row: what the child's two streams carried, the
+// total stdout bytes, and its exit reading (SPEC-080 CDT-962 AC4). No model
+// output is parsed and no model-specific string is matched.
+type handshakeDiagObservation struct {
+	Attempt int `json:"attempt"`
+	ProcessReadings
+}
+
+// recordHandshakeDiagnostics journals one repair row for a failed handshake
+// attempt (SPEC-080 CDT-962 AC4), keyed to the attempt so it lands once. The
+// reading is taken before the child is stopped, so the tails and the exit
+// reading are what the host did during the handshake wait.
+func (a *Agent) recordHandshakeDiagnostics(ctx context.Context, m *run.Machine,
+	token int64, runID string, proc Process) error {
+	readings := readingsOf(proc)
+	attempt := 1
+	if st, err := m.State(ctx); err == nil && st != nil {
+		if n := countEffects(st, EffectStart); n > 0 {
+			attempt = n
+		}
+	}
+	raw, err := json.Marshal(handshakeDiagObservation{
+		Attempt: attempt, ProcessReadings: readings,
+	})
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("repair:handshake_diagnostics:%s#%d", runID, attempt)
+	return m.RepairKeyed(ctx, a.owner(), token, handshakeDiagTarget, string(raw),
+		"handshake failed: recorded the child's bounded output and exit readings", key)
 }
 
 // haltPremise stops the child and lands the run in the named halt
@@ -4251,8 +4311,15 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 		}
 	}
 	if hs.active() && a.capturedID(runID) == "" {
-		cause := fmt.Sprintf("the %s child exited (code %d) before its session/new "+
-			"response named a session id", a.runRunner(runID).Name(), code)
+		// The exit status is the child's structured reading (SPEC-080 CDT-962
+		// AC2/AC4): the process diagnostics carry it even when the wait result
+		// itself names no exit error.
+		exitStatus := code
+		if readings := readingsOf(proc); exitErr == nil && readings.Exited {
+			exitStatus = readings.ExitCode
+		}
+		cause := fmt.Sprintf("the %s child's process exited (%d) before its session/new "+
+			"response named a session id", a.runRunner(runID).Name(), exitStatus)
 		return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 	}
 	// Every open correction closes before the terminal row (SPEC-057

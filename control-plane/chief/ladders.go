@@ -160,11 +160,12 @@ func brokenChainHealthyAfter(episode, healthy string) bool {
 }
 
 // haltRun is the shared state-machine write for the two terminal halt legs.
-func (c *Chief) haltRun(ctx context.Context, st *journal.State, reason, detail string) error {
+func (c *Chief) haltRun(ctx context.Context, st *journal.State, reason, detail string,
+	options ...run.HaltOption) error {
 	m := run.New(c.eng, st.RunID)
 	m.Slots = c.Queue
 	m.Now = c.now
-	return m.Halt(ctx, st.Owner, st.Token, reason, detail)
+	return m.Halt(ctx, st.Owner, st.Token, reason, detail, options...)
 }
 
 // haltBrokenToolChain lands the existing stalled halt on a second broken turn.
@@ -282,6 +283,33 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The boot pass's own host-restart reading (SPEC-080 CDT-962 AC6): at least
+	// one recorded runner PID, and every one of them dead at once. The probes
+	// read every running run's pidfile once; a run with no recorded PID or an
+	// unknown reading does not disqualify the pass. The classification is
+	// fixed on the boot pass and kept for the rest of the boot, so a later
+	// death of a runner that was live at the boot pass is ordinary.
+	probes := make(map[string]agent.RunnerRecord, len(ids))
+	recorded, allDead := 0, true
+	var deadIDs []string
+	for _, id := range ids {
+		st := states[id]
+		if st == nil || st.Status != journal.StatusRunning {
+			continue
+		}
+		rec := agent.ProbeRunner(id)
+		probes[id] = rec
+		if rec.State == agent.ProcessAlive || rec.State == agent.ProcessDead {
+			recorded++
+			if rec.State != agent.ProcessDead {
+				allDead = false
+			} else {
+				deadIDs = append(deadIDs, id)
+			}
+		}
+	}
+	hostRestart := recorded >= 1 && allDead
+	eligible := c.hostRestartEligibleRuns(deadIDs, hostRestart)
 	out := make([]LeaseLostStep, 0, len(ids))
 	for _, id := range ids {
 		st := states[id]
@@ -290,8 +318,8 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 		}
 		switch st.Status {
 		case journal.StatusRunning:
-			rec := agent.ProbeRunner(id)
-			if rec.State != agent.ProcessDead || rec.Container != "" {
+			rec, probed := probes[id]
+			if !probed || rec.State != agent.ProcessDead || rec.Container != "" {
 				continue
 			}
 			skip, err := c.skipSupersededOrLive(ctx, states, st, LadderLeaseLost, "runner:"+id)
@@ -301,7 +329,8 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 			if skip {
 				continue
 			}
-			out = append(out, c.haltDeadRunner(ctx, st, rec))
+			mark := eligible[id] && c.claimHostRestartThisBoot(id)
+			out = append(out, c.haltDeadRunner(ctx, st, rec, mark))
 			continue
 		case journal.StatusHalted:
 			if st.Halt == nil || st.Halt.Reason != run.ReasonLeaseLost {
@@ -324,17 +353,71 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 	return out, nil
 }
 
+// hostRestartEligibleRuns fixes this boot's host-restart runs on the first
+// ScanRunners pass (SPEC-080 CDT-962 AC6): when every recorded runner PID was
+// dead at once (at least one), every dead running run of that pass is eligible
+// for its one host-restart halt. The boot pass's set stands for the rest of
+// the boot, so a runner that was live at the boot pass and dies later gets an
+// ordinary dead-runner halt.
+func (c *Chief) hostRestartEligibleRuns(deadIDs []string, hostRestart bool) map[string]bool {
+	c.hostRestartMu.Lock()
+	defer c.hostRestartMu.Unlock()
+	if c.hostRestartEligible != nil {
+		return c.hostRestartEligible
+	}
+	c.hostRestartEligible = map[string]bool{}
+	if hostRestart {
+		for _, id := range deadIDs {
+			c.hostRestartEligible[id] = true
+		}
+	}
+	return c.hostRestartEligible
+}
+
+// claimHostRestartThisBoot claims the once-per-boot host-restart mark for one
+// eligible run (SPEC-080 CDT-962 AC6): true only for the first caller, so a
+// later death in the same boot is ordinary. The caller undoes the claim if its
+// halt write fails.
+func (c *Chief) claimHostRestartThisBoot(runID string) bool {
+	c.hostRestartMu.Lock()
+	defer c.hostRestartMu.Unlock()
+	if c.hostRestartClaimed[runID] {
+		return false
+	}
+	if c.hostRestartClaimed == nil {
+		c.hostRestartClaimed = map[string]bool{}
+	}
+	c.hostRestartClaimed[runID] = true
+	return true
+}
+
+// undoHostRestartThisBoot releases a claim whose halt write failed, so a later
+// pass can still land the run's one host-restart halt this boot.
+func (c *Chief) undoHostRestartThisBoot(runID string) {
+	c.hostRestartMu.Lock()
+	defer c.hostRestartMu.Unlock()
+	delete(c.hostRestartClaimed, runID)
+}
+
 // haltDeadRunner lands AC4's halt: the machine's own lease_lost halt, which
 // closes the run's slot inside the same transaction, then the ladder's `halt`
 // step row keyed on the halt row it landed. A machine that refuses the halt
 // writes no step row: the record refused the halt, so the ladder records nothing
 // the record did not.
 func (c *Chief) haltDeadRunner(ctx context.Context, st *journal.State,
-	rec agent.RunnerRecord) LeaseLostStep {
+	rec agent.RunnerRecord, hostRestartMark bool) LeaseLostStep {
 	detail := fmt.Sprintf("the run's recorded runner pid %d is dead: chiefd reconciled it on the "+
 		"watch cadence (SPEC-044 ### CDT-860 AC4)", rec.PID)
+	var opts []run.HaltOption
+	if hostRestartMark {
+		detail += "; every recorded runner pid was dead at once (host restart)"
+		opts = append(opts, run.WithHostRestart())
+	}
 	outcome, reason := "halted", detail
-	if err := c.haltRun(ctx, st, run.ReasonLeaseLost, detail); err != nil {
+	if err := c.haltRun(ctx, st, run.ReasonLeaseLost, detail, opts...); err != nil {
+		if hostRestartMark {
+			c.undoHostRestartThisBoot(st.RunID)
+		}
 		return LeaseLostStep{RunID: st.RunID, PID: rec.PID, Step: stepHalt,
 			Outcome: "refused", Reason: err.Error()}
 	}
@@ -394,7 +477,10 @@ func (c *Chief) advanceLeaseLostLadder(ctx context.Context, st *journal.State) (
 	retry, hasRetry := recoveryStepAt(steps, LadderLeaseLost, episode, stepRetry)
 	_, hasQuestion := recoveryStepAt(steps, LadderLeaseLost, episode, stepQuestion)
 	switch {
-	case !hasRetry && !hasQuestion && st.Halt.Remaining >= 1:
+	case !hasRetry && !hasQuestion && (st.Halt.Remaining >= 1 || st.Halt.HostRestart):
+		// A host-restart halt resumes its own journaled session whatever the
+		// budget window reads (SPEC-080 CDT-962 AC6): the host came back, so
+		// the run's own session is the one recovery rides.
 		req := RecoveryStepRequest{Ladder: LadderLeaseLost, Step: stepRetry, Episode: episode}
 		outcome, detail := "resumed", ""
 		seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, func() (string, string) {
@@ -402,7 +488,11 @@ func (c *Chief) advanceLeaseLostLadder(ctx context.Context, st *journal.State) (
 				outcome, detail = "refused", rerr.Error()
 				return outcome, detail
 			}
-			detail = "the run's recorded runner was re-spawned with its premise"
+			if st.Halt.HostRestart {
+				detail = "the host restarted: the run resumed on its own journaled session"
+			} else {
+				detail = "the run's recorded runner was re-spawned with its premise"
+			}
 			return outcome, detail
 		})
 		if err != nil {
@@ -416,7 +506,7 @@ func (c *Chief) advanceLeaseLostLadder(ctx context.Context, st *journal.State) (
 	case hasRetry && !hasQuestion && !strings.HasPrefix(retry.Outcome, "resumed"):
 		// The one automatic retry was refused: the episode is the operator's.
 		return out, c.askOperator(ctx, st, LadderLeaseLost, episode, &out)
-	case !hasRetry && !hasQuestion && st.Halt.Remaining < 1:
+	case !hasRetry && !hasQuestion:
 		// The budget is spent before the ladder ever reached for it.
 		return out, c.askOperator(ctx, st, LadderLeaseLost, episode, &out)
 	}
@@ -434,41 +524,41 @@ type HandshakeStep struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// handshakeBackoffActive reports whether this halt is still inside the floor
-// that keeps the next watch tick from retrying into the same overload. An
-// unreadable halt timestamp keeps the shipped immediate behavior rather than
-// blocking the ladder forever.
-func (c *Chief) handshakeBackoffActive(st *journal.State) bool {
+// handshakeBackoffElapsed reports whether this halt has cleared the floor for
+// the next handshake step: the growing 30 s / 2 min / 5 min schedule measured
+// from the halt row, indexed by the step's 1-based position in the boot's
+// handshake ladder (SPEC-080 CDT-962 AC1). An unreadable halt timestamp keeps
+// the shipped immediate behavior rather than blocking the ladder forever.
+func (c *Chief) handshakeBackoffElapsed(st *journal.State, stepIndex int) bool {
 	if st == nil || st.Halt == nil {
-		return false
+		return true
 	}
 	at, err := journal.ParseTS(st.Halt.TS)
 	if err != nil {
-		return false
+		return true
 	}
-	wait := DefaultHandshakeRetryBackoff
-	if c.handshakeBackoff != 0 {
-		wait = c.handshakeBackoff
-	}
+	wait := c.handshakeRetryBackoff(stepIndex)
 	if wait <= 0 {
-		return false
+		return true
 	}
-	return c.now().Sub(at) < wait
+	return c.now().Sub(at) >= wait
 }
 
-// ScanHandshakes is the per-boot handshake ladder (SPEC-044 ### CDT-860 AC5). A
-// run the host handshake halted gets one automatic retry per chiefd boot,
-// through the same resume/re-spawn route. The allowance is derived from this
-// boot's start — the episode key every step rides opens with
-// `boot:<boot stamp>` — and journaled with the row that spends it, so a chiefd
-// restart grants a fresh allowance and the ladder never loops unbounded across
-// boots. A second handshake failure in the same boot asks the operator once and
-// stops.
+// ScanHandshakes is the handshake ladder (SPEC-044 ### CDT-860 AC5, amended by
+// SPEC-080 CDT-962 AC1/AC3). A run the host handshake halted gets up to three
+// automatic retries per chiefd boot, through the existing resume/re-spawn
+// route, with growing backoff measured from the halt row: 30 s, 2 min, 5 min.
+// The allowance is derived from this boot's start — the episode key every step
+// rides opens with `boot:<boot stamp>` — and journaled with the row that spends
+// it, so a chiefd restart grants a fresh allowance and the ladder never loops
+// unbounded across boots. Each retry resumes the journaled session when the
+// attempt carries an `agent.session` row (Resume) and starts a fresh `-rN`
+// attempt when it does not (Retry). After the three retries fail the ladder
+// asks the operator once and stops.
 //
-// `RetryBudgets["handshake_failed"] = 1` stays what it was: the machine's
-// lifetime budget for the operator's resume. The two readings are never
-// conflated (SCOPE-Q-4) — this pass asks the machine for the resume and the
-// machine answers with its own budget, and the per-boot count is the ladder's.
+// `RetryBudgets["handshake_failed"] = 3` admits the ladder's three resumes: the
+// machine's budget admits the retries while the per-boot count stays the
+// ladder's and the operator's question stays the ladder's last step.
 func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 	ids, err := c.runIDs(ctx)
 	if err != nil {
@@ -499,16 +589,14 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 		if hasQuestion {
 			continue
 		}
-		if c.handshakeBackoffActive(st) {
-			continue
-		}
 		session := premiseSessionFromState(st)
-		startedPID := startedPIDFromState(st)
-		freshRetry := st.Ticket != "" && st.Ticket == id &&
-			session.id == "" && startedPID > 0
-		if session.id == "" && !freshRetry {
+		sessionLess := session.id == ""
+		retry, hasRetry := recoveryStepAt(steps, LadderHandshakeFailed, episode, stepRetry)
+		if hasRetry && retry.Outcome == "refused" {
+			// The retry for this halt was refused: the episode is the
+			// operator's question.
 			step, err := c.handshakeQuestion(ctx, st, boot, episode,
-				"the run's host handshake failed before a session was captured; retry the ticket")
+				c.handshakeQuestionDetail(sessionLess))
 			if err != nil {
 				return out, err
 			}
@@ -517,28 +605,43 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 			}
 			continue
 		}
-		if c.handshakeRestartsThisBoot(steps, boot) >= c.handshakeRetriesPerBoot() {
-			detail := RecoveryQuestionText(LadderHandshakeFailed)
-			if freshRetry {
-				detail = "the run's host handshake failed before a session was captured; retry the ticket"
-			}
-			step, err := c.handshakeQuestion(ctx, st, boot, episode, detail)
+		// A session-less failure retries as a fresh -rN attempt, so the
+		// per-boot allowance and its growing backoff span the ticket's attempt
+		// chain, not one run id (SPEC-080 CDT-962 AC1). A ticket-less run
+		// keeps its own retry count.
+		restarts := 0
+		if st.Ticket != "" {
+			restarts = handshakeRestartsForTicketThisBoot(states, st.Ticket, boot)
+		} else {
+			restarts = c.handshakeRestartsThisBoot(steps, boot)
+		}
+		if !c.handshakeBackoffElapsed(st, restarts+1) {
+			continue
+		}
+		if restarts >= c.handshakeRetriesPerBoot() {
+			step, err := c.handshakeQuestion(ctx, st, boot, episode,
+				c.handshakeQuestionDetail(sessionLess))
 			if err != nil {
 				return out, err
 			}
 			if step.Seq != 0 {
 				out = append(out, step)
 			}
+			continue
+		}
+		if hasRetry {
+			// The retry for this halt already ran and landed: wait on the run's
+			// next halt or state.
 			continue
 		}
 		req := RecoveryStepRequest{Ladder: LadderHandshakeFailed, Step: stepRetry,
 			Episode: episode}
 		outcome := "resumed"
-		if freshRetry {
+		if sessionLess {
 			outcome = "retried"
 		}
 		seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, func() (string, string) {
-			if freshRetry {
+			if sessionLess {
 				res, rerr := c.Retry(ctx, st.RunID, "")
 				if rerr != nil {
 					outcome = "refused"
@@ -550,7 +653,7 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 				outcome = "refused"
 				return outcome, rerr.Error()
 			}
-			return outcome, "the boot's one automatic handshake retry re-spawned the run"
+			return outcome, "the boot's automatic handshake retry re-spawned the run"
 		})
 		if err != nil {
 			return out, err
@@ -563,24 +666,14 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 	return out, nil
 }
 
-func startedPIDFromState(st *journal.State) int {
-	if st == nil {
-		return 0
+// handshakeQuestionDetail words the operator question of one handshake episode:
+// a session-less attempt asks for a retry, a session-carrying attempt reads the
+// ladder's closed question sentence.
+func (c *Chief) handshakeQuestionDetail(sessionLess bool) string {
+	if sessionLess {
+		return "the run's host handshake failed before a session was captured; retry the ticket"
 	}
-	for i := len(st.Effects) - 1; i >= 0; i-- {
-		e := st.Effects[i]
-		if e.Effect != agent.EffectStart {
-			continue
-		}
-		var outcome struct {
-			PID int `json:"pid"`
-		}
-		if jsonUnmarshal(e.Outcome, &outcome) != nil {
-			return 0
-		}
-		return outcome.PID
-	}
-	return 0
+	return RecoveryQuestionText(LadderHandshakeFailed)
 }
 
 func (c *Chief) journalLadderQuestion(ctx context.Context, st *journal.State,
@@ -614,7 +707,32 @@ func bootEpisode(boot string, haltSeq int64) string {
 // handshakeRestartsThisBoot counts the automatic handshake retries this boot has
 // already journaled for the run.
 func (c *Chief) handshakeRestartsThisBoot(steps []RecoveryStep, boot string) int {
-	prefix := "boot:" + boot
+	return countHandshakeRetries(steps, boot)
+}
+
+// handshakeRestartsForTicketThisBoot counts this boot's automatic handshake
+// retries across every attempt of one ticket, so a session-less fresh -rN
+// chain shares the per-boot allowance and the 30 s / 2 min / 5 min schedule
+// (SPEC-080 CDT-962 AC1).
+func handshakeRestartsForTicketThisBoot(states map[string]*journal.State,
+	ticket, boot string) int {
+	if ticket == "" {
+		return 0
+	}
+	n := 0
+	for _, st := range states {
+		if st == nil || st.Ticket != ticket {
+			continue
+		}
+		n += countHandshakeRetries(recoveryStepsOf(st), boot)
+	}
+	return n
+}
+
+// countHandshakeRetries counts this boot's handshake retry rows in one run's
+// recovery steps.
+func countHandshakeRetries(steps []RecoveryStep, boot string) int {
+	prefix := "boot:" + boot + "#"
 	n := 0
 	for _, s := range steps {
 		if s.Ladder == LadderHandshakeFailed && s.Step == stepRetry &&

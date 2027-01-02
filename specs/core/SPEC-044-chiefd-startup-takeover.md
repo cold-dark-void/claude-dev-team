@@ -4097,15 +4097,26 @@ the agent writes frames, never builds them.
   fails, it raises the operator question (`repair` row plus served
   `needs_operator: true`) and stops. Reconciliation runs ahead of takeover so
   a dead-runner running run lands this ladder rather than a `stalled` halt or
-  a silent re-spawn, and a run with a live runner never halts.
+  a silent re-spawn, and a run with a live runner never halts. `SPEC-080 ###
+  CDT-962` AC6 amends the dead-runner pass: a boot whose probes find at least
+  one recorded runner PID and every one of them dead at once is a host restart
+  — that `lease_lost` halt carries the additive `host_restart: true` and spends
+  none of the reason's budget, and the ladder resumes the same run on its
+  journaled session with no new `-rN`; an operator `/resume` of a
+  `halted:lease_lost` run whose journaled session is intact is allowed whatever
+  the remaining budget (`SPEC-080 ### CDT-962` AC7), while a run with no
+  journaled session keeps the `ErrNoJournaledSession` refusal.
   Verify: bash control-plane/test.sh
-- **AC5.** `handshake_failed` off a boot gets one automatic retry per boot.
-  After a chiefd boot, a run halted `handshake_failed` receives one automatic
-  retry in that boot through the existing resume/re-spawn route (the retry
+- **AC5.** `handshake_failed` off a boot gets automatic retries per boot.
+  After a chiefd boot, a run halted `handshake_failed` receives automatic
+  retries in that boot through the existing resume/re-spawn route (the retry
   allowance is per boot, journaled or derived from the boot's start, never a
-  lifetime counter); a second `handshake_failed` in the same boot raises the
-  operator question and stops, with no second automatic retry. A new boot
-  grants a fresh allowance; the ladder never loops unbounded across boots.
+  lifetime counter). `SPEC-080 ### CDT-962` AC1 amends the per-boot allowance
+  to 3 (`DefaultHandshakeRetriesPerBoot = 3`) with growing backoff 30 s, 2 min,
+  5 min measured from the halt row and `RetryBudgets["handshake_failed"] = 3`;
+  after the third failure the ladder raises the operator question once and
+  stops, with no further automatic retry. A new boot grants a fresh allowance;
+  the ladder never loops unbounded across boots.
   Verify: bash control-plane/test.sh
 - **AC6.** Model-server outage ladder (`waiting_model`). When the model server
   is down or refusing (for example HTTP 409 `locked`, or no answer), the

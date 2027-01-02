@@ -414,13 +414,29 @@ func (n Native) Start(spec Spec) (Process, error) {
 	// the moment the child's own process exits.
 	_ = outW.Close()
 	_ = errW.Close()
-	go drain(outR, sink(n.Stdout, os.Stdout))
-	go drain(errR, sink(n.Stderr, os.Stderr))
+	diag := newProcessDiag()
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	go func() {
+		defer pumps.Done()
+		drain(outR, io.MultiWriter(&diag.stdout, sink(n.Stdout, os.Stdout)))
+	}()
+	go func() {
+		defer pumps.Done()
+		drain(errR, io.MultiWriter(&diag.stderr, sink(n.Stderr, os.Stderr)))
+	}()
+	drained := make(chan struct{})
+	go func() {
+		pumps.Wait()
+		close(drained)
+	}()
 
-	p := &nativeProcess{cmd: cmd, stdin: stdin, done: make(chan error, 1)}
+	p := &nativeProcess{cmd: cmd, stdin: stdin, done: make(chan error, 1), diag: diag,
+		drained: drained}
 	go func() {
 		p.doneOnce.Do(func() {
 			p.waitErr = cmd.Wait()
+			p.diag.setExited(exitCode(p.waitErr))
 		})
 		close(p.done)
 	}()
@@ -442,6 +458,135 @@ func sink(w, fallback io.Writer) io.Writer {
 	return w
 }
 
+// outputTailBytes bounds each per-process stream tail (SPEC-080 CDT-962 AC4).
+const outputTailBytes = 4096
+
+// ProcessReadings is the bounded, structured reading of what one child process
+// did during the handshake wait (SPEC-080 CDT-962 AC4): whether it exited, its
+// exit status, the total stdout bytes that landed, and the bounded stdout and
+// stderr tails. It carries readings only: no parsed output, no model strings.
+type ProcessReadings struct {
+	Exited      bool   `json:"exited"`
+	ExitCode    int    `json:"exit_code"`
+	StdoutBytes int64  `json:"stdout_bytes"`
+	StderrBytes int64  `json:"stderr_bytes"`
+	StdoutTail  string `json:"stdout_tail"`
+	StderrTail  string `json:"stderr_tail"`
+}
+
+// readingsSource is the bounded diagnostic reading a Process carries.
+type readingsSource interface {
+	Readings() ProcessReadings
+}
+
+// outputDrainSettle bounds the wait for a process's output pumps to empty the
+// pipes after the child's exit (SPEC-080 CDT-962 AC2/AC4): cmd.Wait reaps the
+// child, not its pumps, so a burst-then-exit child's tail can still be in the
+// pipe when the reading is taken. The bound keeps a grandchild holding a write
+// end from delaying the halt.
+const outputDrainSettle = 100 * time.Millisecond
+
+// drainSettler is the bounded-settle seam readingsOf honors before it snapshots
+// a process's pumps.
+type drainSettler interface {
+	settleReadings()
+}
+
+func settleReadings(proc Process) {
+	if s, ok := proc.(drainSettler); ok {
+		s.settleReadings()
+	}
+}
+
+func awaitDrained(drained <-chan struct{}) {
+	if drained == nil {
+		return
+	}
+	timer := time.NewTimer(outputDrainSettle)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+	}
+}
+
+// outputTap keeps a bounded tail and the total byte count of one child stream
+// (SPEC-080 CDT-962 AC4): the diagnostic record's structured reading.
+type outputTap struct {
+	mu    sync.Mutex
+	buf   []byte
+	total int64
+}
+
+func (t *outputTap) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.total += int64(len(p))
+	if len(p) >= outputTailBytes {
+		t.buf = append(t.buf[:0], p[len(p)-outputTailBytes:]...)
+		return len(p), nil
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > outputTailBytes {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-outputTailBytes:]...)
+	}
+	return len(p), nil
+}
+
+func (t *outputTap) reading() (total int64, tail string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.total, string(t.buf)
+}
+
+// processDiag is the per-process diagnostic record both runners feed from their
+// output pumps and their exit wait (SPEC-080 CDT-962 AC4).
+type processDiag struct {
+	mu       sync.Mutex
+	exited   bool
+	exitCode int
+	stdout   outputTap
+	stderr   outputTap
+}
+
+func newProcessDiag() *processDiag {
+	return &processDiag{exitCode: -1}
+}
+
+func (d *processDiag) setExited(code int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.exited = true
+	d.exitCode = code
+}
+
+func (d *processDiag) Readings() ProcessReadings {
+	d.mu.Lock()
+	exited, code := d.exited, d.exitCode
+	d.mu.Unlock()
+	total, outTail := d.stdout.reading()
+	errTotal, errTail := d.stderr.reading()
+	return ProcessReadings{
+		Exited:      exited,
+		ExitCode:    code,
+		StdoutBytes: total,
+		StderrBytes: errTotal,
+		StdoutTail:  outTail,
+		StderrTail:  errTail,
+	}
+}
+
+// readingsOf answers a process's bounded diagnostic reading, or the alive-zero
+// reading for a process that carries none. A process whose pumps can outlive
+// the child's exit wait settles them first, bounded by outputDrainSettle.
+func readingsOf(proc Process) ProcessReadings {
+	settleReadings(proc)
+	if src, ok := proc.(readingsSource); ok {
+		return src.Readings()
+	}
+	return ProcessReadings{ExitCode: -1}
+}
+
 // runMeta is the attempt metadata shared by native and shim processes.
 type runMeta struct {
 	runSeq atomic.Int64
@@ -455,10 +600,27 @@ type nativeProcess struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	runMeta
-
+	diag     *processDiag
+	drained  chan struct{}
 	doneOnce sync.Once
 	done     chan error
 	waitErr  error
+}
+
+// Readings is the bounded per-process handshake diagnostic reading (SPEC-080
+// CDT-962 AC4).
+func (p *nativeProcess) Readings() ProcessReadings {
+	if p == nil || p.diag == nil {
+		return ProcessReadings{ExitCode: -1}
+	}
+	return p.diag.Readings()
+}
+
+func (p *nativeProcess) settleReadings() {
+	if p == nil {
+		return
+	}
+	awaitDrained(p.drained)
 }
 
 // PID is the child's OS process id.

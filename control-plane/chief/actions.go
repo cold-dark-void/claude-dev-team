@@ -112,8 +112,10 @@ func (c *Chief) refuseResumeAttempt(ctx context.Context, st *journal.State) erro
 // the adapter can launch, and when the matrix denies that host's resume cell;
 // ErrResumeSpent (the replay's journal.ErrBudgetExhausted) when the reason's
 // budget is spent — halted:operator_halt is exempt, its budget is 0 by design
-// and this verb is the reason's recovery path (SPEC-044 CDT-840 AC5); and
-// ErrNoJournaledSession when the journal names no session id to resume by.
+// and this verb is the reason's recovery path (SPEC-044 CDT-840 AC5), and
+// halted:lease_lost is exempt whatever the remaining budget when the journaled
+// session is intact (SPEC-080 CDT-962 AC7); and ErrNoJournaledSession when the
+// journal names no session id to resume by.
 func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) {
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
@@ -141,9 +143,11 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	// halted:operator_halt carries budget 0 (run.RetryBudgets), so there is no
 	// budget to spend and no budget that is spent: the operator's resume
 	// continues the journaled host session and lands its run_resumed row
-	// (SPEC-044 CDT-840 AC5). Every other spent budget keeps the refusal.
-	if st.Halt.Remaining < 1 && st.Halt.Reason != run.ReasonOperatorHalt &&
-		st.Halt.Reason != run.ReasonStalled {
+	// (SPEC-044 CDT-840 AC5). halted:lease_lost is the operator's recovery path
+	// too (SPEC-080 CDT-962 AC7): when the journaled session is intact the
+	// resume is allowed whatever the remaining budget. Every other spent budget
+	// keeps the refusal.
+	if st.Halt.Remaining < 1 && !haltResumeExemptReason(st.Halt.Reason) {
 		return ResumeResult{}, fmt.Errorf(
 			"%w: run %s is halted:%s with budget %d spent; retry it",
 			ErrResumeSpent, runID, st.Halt.Reason, st.Halt.Budget)
@@ -152,8 +156,23 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	return c.spawnResume(ctx, st, host, sessionID, premise,
-		st.Halt.Reason == run.ReasonStalled && st.Halt.Remaining < 1)
+	correctionResume := st.Halt.Remaining < 1 && haltCorrectionResumeReason(st.Halt.Reason)
+	return c.spawnResume(ctx, st, host, sessionID, premise, correctionResume)
+}
+
+// haltResumeExemptReason reports the halt reasons whose spent retry budget
+// never refuses an operator resume: halted:operator_halt (SPEC-044 CDT-840
+// AC5) and the correction-resume reasons. Every other spent budget keeps the
+// refusal.
+func haltResumeExemptReason(reason string) bool {
+	return reason == run.ReasonOperatorHalt || haltCorrectionResumeReason(reason)
+}
+
+// haltCorrectionResumeReason reports the halt reasons whose spent-budget
+// operator resume rides the no-budget correction marker: halted:stalled
+// (SPEC-044 CDT-840 AC5) and halted:lease_lost (SPEC-080 CDT-962 AC7).
+func haltCorrectionResumeReason(reason string) bool {
+	return reason == run.ReasonStalled || reason == run.ReasonLeaseLost
 }
 
 // resumeWording names the three refusals the resume preamble answers, in the

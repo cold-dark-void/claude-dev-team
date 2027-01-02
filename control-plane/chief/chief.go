@@ -234,16 +234,25 @@ type Chief struct {
 	//
 	// ladderCeilings overrides one ladder's step ceiling; idleSecondNudge is
 	// AC2's gap between the two nudges; modelProbeEvery is AC6's probe cadence;
-	// modelOutageAsk is AC6's question bound; handshakeBootAllowance is AC5's
-	// per-boot retry allowance.
+	// modelOutageAsk is AC6's question bound; handshakeBootAllowance is the
+	// per-boot handshake retry allowance (SPEC-080 CDT-962 AC1).
 	ladderCeilings         map[string]int
 	idleSecondNudge        time.Duration
 	modelProbeEvery        time.Duration
 	modelOutageAsk         time.Duration
 	handshakeBootAllowance int
-	// handshakeBackoff is the injected test seam for the 60 s halt-row
-	// floor; zero selects DefaultHandshakeRetryBackoff.
+	// handshakeBackoff is the injected test seam for the halt-row floors;
+	// zero selects the DefaultHandshakeRetryBackoffs handshake schedule and
+	// DefaultCorrectionRestartBackoff (60 s) for the CDT-967 correction-restart
+	// ladder.
 	handshakeBackoff time.Duration
+
+	// hostRestartMu guards the boot pass's host-restart reading and the runs
+	// this boot already claimed for their one host-restart dead-runner halt
+	// (SPEC-080 CDT-962 AC6).
+	hostRestartMu       sync.Mutex
+	hostRestartEligible map[string]bool
+	hostRestartClaimed  map[string]bool
 
 	// ModelProbe is the read-only model-server seam the outage ladder polls
 	// (SPEC-044 ### CDT-860 AC6). nil is the built-in health/models reader. It

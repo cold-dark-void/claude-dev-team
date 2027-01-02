@@ -83,6 +83,11 @@ type Halt struct {
 	// reads the halts since the last resume and a halt–resume–halt cycle
 	// never exhausts a window the operator's correction never opened.
 	Resumed bool `json:"resumed,omitempty"`
+	// HostRestart marks the dead-runner halt a chiefd boot landed when every
+	// recorded runner PID was dead at once (SPEC-080 CDT-962 AC6). It does not
+	// count as a prior lease_lost halt, so the reason's budget stays 1 for the
+	// next boot.
+	HostRestart bool `json:"host_restart,omitempty"`
 	// OperatorCorrection is the internal budget marker for a resume that
 	// spends no automatic-retry budget. It is not a served API field.
 	OperatorCorrection bool `json:"-"`
@@ -298,17 +303,18 @@ func isParkedReason(reason string) bool {
 
 // HaltPriorCount is the halt count a reason's remaining retry budget derives
 // from (AC6): every halt of the reason, except the parked halt's, whose
-// window re-opens at every run_resumed (SPEC-044 CDT-731 AC3). The budget
-// governs the automatic resume, never the operator's correction, so a
-// halt–resume–halt cycle re-enters the same window and every landed halt row
-// carries retry_remaining 0.
+// window re-opens at every run_resumed (SPEC-044 CDT-731 AC3), and except a
+// host-restart halt, which spends none of its lease_lost budget (SPEC-080
+// CDT-962 AC6). The budget governs the automatic resume, never the operator's
+// correction, so a halt–resume–halt cycle re-enters the same window and every
+// landed halt row carries retry_remaining 0.
 func (s *State) HaltPriorCount(reason string) int {
 	n := 0
 	for _, h := range s.Halts {
 		if h.Reason != reason {
 			continue
 		}
-		if h.OperatorCorrection || isParkedReason(reason) && h.Resumed {
+		if h.OperatorCorrection || h.HostRestart || isParkedReason(reason) && h.Resumed {
 			continue
 		}
 		n++

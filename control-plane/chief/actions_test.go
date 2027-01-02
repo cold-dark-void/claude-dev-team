@@ -254,12 +254,22 @@ func newActionsChief(t *testing.T, eng *journal.Engine, ag *actionsAgent) *Chief
 	return c
 }
 
-// cdt957PastHandshakeBackoff moves the scan clock to the newest named halt's
-// 60 s boundary. Legacy ladder fixtures predate the backoff and otherwise test
-// the allowance/question logic, not the new timing floor.
+// cdt957PastHandshakeBackoff moves the scan clock past the handshake ladder's
+// next backoff for the named runs: the growing 30 s / 2 min / 5 min schedule
+// indexed by the retries this boot has already journaled for each run
+// (SPEC-080 CDT-962 AC1).
 func cdt957PastHandshakeBackoff(t *testing.T, c *Chief, runIDs ...string) {
 	t.Helper()
 	var latest time.Time
+	boot := c.bootStamp()
+	ids, err := c.runIDs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	states, err := c.attemptStatesFrom(context.Background(), ids)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, runID := range runIDs {
 		st := stateOfRun(t, c.eng, runID)
 		if st == nil || st.Halt == nil {
@@ -269,14 +279,23 @@ func cdt957PastHandshakeBackoff(t *testing.T, c *Chief, runIDs ...string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at.After(latest) {
-			latest = at
+		restarts := c.handshakeRestartsThisBoot(recoveryStepsOf(st), boot)
+		if st.Ticket != "" {
+			restarts = handshakeRestartsForTicketThisBoot(states, st.Ticket, boot)
+		}
+		wait := c.handshakeRetryBackoff(restarts + 1)
+		if wait < 0 {
+			wait = 0
+		}
+		due := at.Add(wait)
+		if due.After(latest) {
+			latest = due
 		}
 	}
 	if latest.IsZero() {
-		latest = time.Now().UTC()
+		latest = c.now().Add(c.handshakeRetryBackoff(1))
 	}
-	at := latest.Add(DefaultHandshakeRetryBackoff)
+	at := latest
 	c.Now = func() time.Time { return at }
 }
 

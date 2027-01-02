@@ -42,6 +42,9 @@ func TestReloadBoundExpiryRidesThePerBootHandshakeLadder(t *testing.T) {
 	ag := &actionsAgent{}
 	c := newActionsChief(t, eng, ag)
 	c.Queue = queue.New(eng)
+	// The seam pins the old one-retry allowance so the second reload failure in
+	// this boot still exercises the question step.
+	c.handshakeBootAllowance = 1
 	seedReloadHalt(t, eng, runID, "sess-889")
 	ctx := context.Background()
 
@@ -87,8 +90,8 @@ func TestReloadBoundExpiryRidesThePerBootHandshakeLadder(t *testing.T) {
 	if n := len(ag.recorded()); n != 1 {
 		t.Errorf("spawns = %d, want none: the boot's allowance is spent (AC2)", n)
 	}
-	if run.RetryBudgets[run.ReasonHandshakeFailed] != 1 {
-		t.Errorf("RetryBudgets[handshake_failed] = %d, want the untouched operator budget of 1",
+	if run.RetryBudgets[run.ReasonHandshakeFailed] != 3 {
+		t.Errorf("RetryBudgets[handshake_failed] = %d, want 3 (SPEC-080 CDT-962 AC1)",
 			run.RetryBudgets[run.ReasonHandshakeFailed])
 	}
 }

@@ -70,7 +70,30 @@ func cdt860RunnerChief(t *testing.T, eng *journal.Engine, runID string) (
 	if err != nil || !granted {
 		t.Fatalf("grant the run its slot: granted=%v err=%v", granted, err)
 	}
+	// A second live-runner run keeps the boot pass from reading as a host
+	// restart (SPEC-080 CDT-962 AC6): these fixtures exercise the ordinary
+	// dead-runner ladder.
+	cdt860LiveRunner(t, eng, runID+"-live")
 	return c, ag, heldSlots(t, c, runID)
+}
+
+// cdt860LiveRunner seeds one running run whose recorded runner PID is alive,
+// so the boot pass's every-recorded-PID-dead reading is false.
+func cdt860LiveRunner(t *testing.T, eng *journal.Engine, runID string) {
+	t.Helper()
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	token, err := m.Claim(ctx, takeoverOwner, runID+"-ticket", "orchestrate", takeoverModel)
+	if err != nil {
+		t.Fatalf("claim %s: %v", runID, err)
+	}
+	if err := m.Start(ctx, takeoverOwner, token, takeoverModel); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	seedStartIntent(t, eng, runID, "grok")
+	cdt860PidFile(t, runID, map[string]any{
+		"runner_pid": os.Getpid(), "supervisor_pid": os.Getpid(), "started_unix": 1,
+	})
 }
 
 // AC4: a running run whose recorded runner PID is dead halts `lease_lost` through
@@ -361,11 +384,12 @@ func TestDeadRunnerLadderSurvivesARestart(t *testing.T) {
 	}
 }
 
-// AC5 + SCOPE-Q-4: `handshake_failed` gets one automatic retry per chiefd boot,
-// the allowance is derived from the boot's start and journaled with the row that
-// spends it, a second failure in the same boot asks the operator and stops, and a
-// new boot grants a fresh allowance. The lifetime budget stays the operator's.
-func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
+// AC5 + SCOPE-Q-4 (amended by SPEC-080 CDT-962 AC1/AC3): a handshake_failed
+// run gets three automatic retries per chiefd boot with growing backoff
+// (30 s, 2 min, 5 min) and the operator question only after the third; a new
+// boot grants a fresh allowance and the machine's budget admits the three
+// resumes.
+func TestHandshakeLadderGrantsThreeRetriesPerBoot(t *testing.T) {
 	eng := newEngineWideStall(t)
 	const runID = "CDT-860-HS"
 	ag := &actionsAgent{}
@@ -373,41 +397,45 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 	c.Queue = queue.New(eng)
 	seedResumableStallReason(t, eng, runID, "grok", "sess-hs", run.ReasonHandshakeFailed)
 	ctx := context.Background()
+	if run.RetryBudgets[run.ReasonHandshakeFailed] != 3 {
+		t.Fatalf("RetryBudgets[handshake_failed] = %d, want 3",
+			run.RetryBudgets[run.ReasonHandshakeFailed])
+	}
 
-	// Boot 1, the first failure: the boot's allowance is fresh, so the ladder
-	// resumes the run through the shipped route after the CDT-957 backoff.
+	for i := 0; i < 3; i++ {
+		cdt957PastHandshakeBackoff(t, c, runID)
+		steps, err := c.ScanHandshakes(ctx)
+		if err != nil {
+			t.Fatalf("retry %d: %v", i+1, err)
+		}
+		if len(steps) != 1 || steps[0].Step != stepRetry || steps[0].Outcome != "resumed" {
+			t.Fatalf("retry %d pass = %+v, want the automatic retry", i+1, steps)
+		}
+		if len(ag.recorded()) != i+1 {
+			t.Fatalf("spawns = %d, want %d", len(ag.recorded()), i+1)
+		}
+		at := c.now().Add(time.Second)
+		m := run.New(eng, runID)
+		m.Now = func() time.Time { return at }
+		if err := m.Halt(ctx, takeoverOwner, 1, run.ReasonHandshakeFailed,
+			"the handshake failed again"); err != nil {
+			t.Fatalf("handshake halt %d: %v", i+2, err)
+		}
+	}
+	// Three retries this boot are spent: the next failure asks once.
 	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err := c.ScanHandshakes(ctx)
 	if err != nil {
-		t.Fatalf("ScanHandshakes: %v", err)
-	}
-	if len(steps) != 1 || steps[0].Step != stepRetry || steps[0].Outcome != "resumed" {
-		t.Fatalf("the first pass = %+v, want the one automatic retry", steps)
-	}
-	if len(ag.recorded()) != 1 {
-		t.Fatalf("spawns = %d, want the boot's one retry", len(ag.recorded()))
-	}
-	if n := countRows(t, eng, runID, journal.KindRunResumed, ""); n != 1 {
-		t.Fatalf("run_resumed rows = %d, want the retry's one", n)
-	}
-
-	// The handshake fails again in the same boot: the allowance is spent, so the
-	// ladder asks the operator and spawns nothing.
-	m := run.New(eng, runID)
-	if err := m.Halt(ctx, takeoverOwner, 1, run.ReasonHandshakeFailed,
-		"the handshake failed again"); err != nil {
-		t.Fatalf("the second handshake halt: %v", err)
-	}
-	cdt957PastHandshakeBackoff(t, c, runID)
-	steps, err = c.ScanHandshakes(ctx)
-	if err != nil {
-		t.Fatalf("the second-failure pass: %v", err)
+		t.Fatalf("question pass: %v", err)
 	}
 	if len(steps) != 1 || steps[0].Step != stepQuestion {
-		t.Fatalf("the second-failure pass = %+v, want the operator question", steps)
+		t.Fatalf("question pass = %+v, want the operator question", steps)
 	}
-	if len(ag.recorded()) != 1 {
-		t.Errorf("spawns = %d, want none: the boot's allowance is spent", len(ag.recorded()))
+	if len(ag.recorded()) != 3 {
+		t.Errorf("spawns = %d, want none past the third retry", len(ag.recorded()))
+	}
+	if n := countRows(t, eng, runID, journal.KindRunResumed, ""); n != 3 {
+		t.Fatalf("run_resumed rows = %d, want the three retries", n)
 	}
 	// Served, and it is the boot's last word.
 	srv := httptest.NewServer(c.Handler())
@@ -425,16 +453,13 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 		t.Errorf("the ladder spoke past its question: %+v", steps)
 	}
 
-	// A new boot resets the allowance: the fresh Chief's boot stamp has never
-	// been journaled, so a handshake failure it meets gets the automatic retry.
-	// The machine's lifetime budget of 1 is a separate reading — the third
-	// handshake_failed halt on run A is refused by the state machine, which is
-	// the operator-resume budget SCOPE-Q-4 keeps intact.
-	m = run.New(eng, runID)
+	// The machine's lifetime budget of 3 is paired with the ladder's three
+	// retries: the next halt is refused as spent.
+	m := run.New(eng, runID)
 	if err := m.Halt(ctx, takeoverOwner, 1, run.ReasonHandshakeFailed,
-		"a third handshake failure"); err == nil {
-		t.Error("the machine granted a third handshake_failed halt: its lifetime " +
-			"budget of 1 is the operator-resume budget and stays spent")
+		"a fourth handshake failure"); err == nil {
+		t.Error("the machine granted a fourth handshake_failed halt: its 3-resume " +
+			"budget is spent")
 	}
 	const runB = "CDT-860-HS-B"
 	seedResumableStallReason(t, eng, runB, "grok", "sess-hb", run.ReasonHandshakeFailed)
@@ -467,11 +492,8 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 		t.Errorf("the new boot's episode = %q, want it keyed on its own boot stamp",
 			byRun[runB].Episode)
 	}
-
-	// The lifetime budget is untouched by the ladder's per-boot allowance: the
-	// reason's budget is 1 and it stays the operator-resume budget.
-	if run.RetryBudgets[run.ReasonHandshakeFailed] != 1 {
-		t.Errorf("RetryBudgets[handshake_failed] = %d, want the operator budget of 1",
+	if run.RetryBudgets[run.ReasonHandshakeFailed] != 3 {
+		t.Errorf("RetryBudgets[handshake_failed] = %d, want 3",
 			run.RetryBudgets[run.ReasonHandshakeFailed])
 	}
 }

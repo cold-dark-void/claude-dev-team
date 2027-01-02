@@ -281,3 +281,22 @@ func TestCDT967ExitRestartFailureIsReturned(t *testing.T) {
 		t.Fatalf("a refused further restart landed a halt: %+v", got)
 	}
 }
+
+// MUST/CDT-967 AC3 + SPEC-076: the default correction-restart backoff stays
+// 60 s with no seam override, independent of the handshake ladder's 30 s.
+func TestCDT967CorrectionRestartDefaultBackoffIsSixtySeconds(t *testing.T) {
+	if DefaultCorrectionRestartBackoff != 60*time.Second {
+		t.Fatalf("DefaultCorrectionRestartBackoff = %s, want 60s",
+			DefaultCorrectionRestartBackoff)
+	}
+	at := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	stamp := journal.FormatTS(at)
+	c := &Chief{Now: func() time.Time { return at.Add(59 * time.Second) }}
+	if !c.cdt967ExitBackoffActive(stamp) {
+		t.Errorf("59s after the exit row: backoff inactive, want active until 60s")
+	}
+	c.Now = func() time.Time { return at.Add(60 * time.Second) }
+	if c.cdt967ExitBackoffActive(stamp) {
+		t.Errorf("60s after the exit row: backoff still active, want elapsed")
+	}
+}

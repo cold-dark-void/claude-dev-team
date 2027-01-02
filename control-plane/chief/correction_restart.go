@@ -18,6 +18,11 @@ const (
 	// component below this prefix.
 	cdt958CorrectionRestartTarget = "correction_restart:runner/"
 	cdt958CorrectionRestartDetail = "correction not delivered after runner restart"
+	// DefaultCorrectionRestartBackoff is the CDT-967 correction-restart
+	// ladder's backoff floor: the one further restart after an exit-at-once
+	// waits 60 s from the exit row (SPEC-076 AC4, CDT-967), independent of the
+	// handshake ladder's 30 s / 2 min / 5 min schedule (SPEC-080 CDT-962 AC1).
+	DefaultCorrectionRestartBackoff = 60 * time.Second
 )
 
 type cdt958RestartObservation struct {
@@ -123,7 +128,7 @@ func (c *Chief) cdt967ExitBackoffActive(stamp string) bool {
 	if err != nil {
 		return false
 	}
-	wait := DefaultHandshakeRetryBackoff
+	wait := DefaultCorrectionRestartBackoff
 	if c.handshakeBackoff != 0 {
 		wait = c.handshakeBackoff
 	}

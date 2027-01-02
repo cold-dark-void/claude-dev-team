@@ -287,31 +287,6 @@ func NewShimRunner(n Native) Runner {
 
 const shimStderrTailBytes = 4096
 
-type shimStderrTail struct {
-	mu  sync.Mutex
-	buf []byte
-}
-
-func (t *shimStderrTail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if len(p) >= shimStderrTailBytes {
-		t.buf = append(t.buf[:0], p[len(p)-shimStderrTailBytes:]...)
-		return len(p), nil
-	}
-	t.buf = append(t.buf, p...)
-	if len(t.buf) > shimStderrTailBytes {
-		t.buf = append(t.buf[:0], t.buf[len(t.buf)-shimStderrTailBytes:]...)
-	}
-	return len(p), nil
-}
-
-func (t *shimStderrTail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.buf)
-}
-
 // shimProcess is one runner process this agent supervises through its shim
 // (SPEC-044 CDT-829 AC1). The pid, the stdio peer, and the process all belong
 // to the shim: this agent holds no pipe the session needs.
@@ -320,11 +295,28 @@ type shimProcess struct {
 	pid  int
 	runMeta
 
-	done       chan error
-	pumps      sync.WaitGroup
-	streams    []*shim.Stream
-	closeOne   sync.Once
-	stderrTail *shimStderrTail
+	done     chan error
+	pumps    sync.WaitGroup
+	streams  []*shim.Stream
+	closeOne sync.Once
+	diag     *processDiag
+	drained  chan struct{}
+}
+
+// Readings is the bounded per-process handshake diagnostic reading (SPEC-080
+// CDT-962 AC4).
+func (p *shimProcess) Readings() ProcessReadings {
+	if p == nil || p.diag == nil {
+		return ProcessReadings{ExitCode: -1}
+	}
+	return p.diag.Readings()
+}
+
+func (p *shimProcess) settleReadings() {
+	if p == nil {
+		return
+	}
+	awaitDrained(p.drained)
 }
 
 // newShimProcess attaches the runner's two output streams and starts the pumps
@@ -337,8 +329,9 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 		_ = conn.Close()
 		return nil, err
 	}
-	tail := &shimStderrTail{}
-	p := &shimProcess{conn: conn, pid: rep.PID, done: make(chan error, 1), stderrTail: tail}
+	diag := newProcessDiag()
+	p := &shimProcess{conn: conn, pid: rep.PID, done: make(chan error, 1), diag: diag,
+		drained: make(chan struct{})}
 	for _, name := range []string{shim.OpStdout, shim.OpStderr} {
 		s, err := conn.Attach(name)
 		if err != nil {
@@ -346,12 +339,12 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 			return nil, err
 		}
 		p.streams = append(p.streams, s)
-		w := out
+		w := io.MultiWriter(&diag.stdout, out)
 		if name == shim.OpStderr {
 			if errOut == nil {
 				errOut = io.Discard
 			}
-			w = io.MultiWriter(errOut, tail)
+			w = io.MultiWriter(&diag.stderr, errOut)
 		}
 		p.pumps.Add(1)
 		go func(s *shim.Stream, w io.Writer) {
@@ -365,15 +358,19 @@ func newShimProcess(conn ShimConn, out, errOut io.Writer) (*shimProcess, error) 
 		// The exit frame lands before the streams close; drain the pumps so the
 		// capture sees every line the runner wrote before the exit is reported.
 		p.pumps.Wait()
+		close(p.drained)
 		p.closeOne.Do(func() { _ = conn.Close() })
-		switch {
-		case err != nil:
+		if err != nil {
 			p.done <- err
-		case ev.Code != 0:
-			p.done <- &shimExitError{code: ev.Code, stderr: tail.String()}
-		default:
-			p.done <- nil
+			return
 		}
+		p.diag.setExited(ev.Code)
+		if ev.Code != 0 {
+			_, tail := diag.stderr.reading()
+			p.done <- &shimExitError{code: ev.Code, stderr: tail}
+			return
+		}
+		p.done <- nil
 	}()
 	return p, nil
 }

@@ -67,7 +67,13 @@ func (m *Machine) rawRecoveryLeaseAndSlot(ctx context.Context, tx *journal.Tx,
 // only for idempotence and terminal/lease checks; neither the state row nor
 // the slot close requires a successful full replay.
 func (m *Machine) HaltWithoutReplay(ctx context.Context, owner string, token int64,
-	reason, detail string) error {
+	reason, detail string, options ...HaltOption) error {
+	var opts haltOptions
+	for _, option := range options {
+		if option != nil {
+			option(&opts)
+		}
+	}
 	budget, err := RetryBudget(reason)
 	if err != nil {
 		return err
@@ -117,6 +123,7 @@ func (m *Machine) HaltWithoutReplay(ctx context.Context, owner string, token int
 		}
 		ev, err := m.event(journal.KindRunHalted, journal.HaltPayload{
 			Reason: reason, Detail: detail, RetryBudget: budget, RetryRemaining: remaining,
+			HostRestart: opts.hostRestart,
 		})
 		if err != nil {
 			return err

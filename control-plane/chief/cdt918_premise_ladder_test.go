@@ -326,17 +326,21 @@ func TestCDT918HandshakeFreshRetryCarriesClaimPremise(t *testing.T) {
 	}
 }
 
-// AC3 negative arms: non-first attempts and spawn-without-pid runs ask for
-// retry rather than entering the session-requiring Resume path.
+// AC3 (amended by SPEC-080 CDT-962 AC3): a session-less attempt — a non-first
+// attempt or a spawn-without-pid run — takes the fresh Retry path and starts
+// the next -rN attempt; the old immediate-question arm is gone.
 func TestCDT918HandshakeUnavailableRetryAsksForRetry(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		runID  string
-		ticket string
-		pid    bool
+		name     string
+		runID    string
+		ticket   string
+		pid      bool
+		wantNext string
 	}{
-		{name: "non-first attempt", runID: "CDT-918-HS-r2", ticket: "CDT-918-HS", pid: true},
-		{name: "spawn without pid", runID: "CDT-918-HS", ticket: "CDT-918-HS", pid: false},
+		{name: "non-first attempt", runID: "CDT-918-HS-r2", ticket: "CDT-918-HS",
+			pid: true, wantNext: "CDT-918-HS-r3"},
+		{name: "spawn without pid", runID: "CDT-918-HS", ticket: "CDT-918-HS",
+			pid: false, wantNext: "CDT-918-HS-r2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng := newEngine(t)
@@ -350,12 +354,13 @@ func TestCDT918HandshakeUnavailableRetryAsksForRetry(t *testing.T) {
 			cdt918Halt(t, eng, tc.runID, run.ReasonHandshakeFailed)
 			cdt957PastHandshakeBackoff(t, c, tc.runID)
 			steps, err := c.ScanHandshakes(context.Background())
-			if err != nil || len(steps) != 1 || steps[0].Step != stepQuestion ||
-				!strings.Contains(steps[0].Reason, "retry") {
-				t.Fatalf("steps = %+v, %v; want a question naming retry", steps, err)
+			if err != nil || len(steps) != 1 || steps[0].Step != stepRetry ||
+				steps[0].Outcome != "retried" {
+				t.Fatalf("steps = %+v, %v; want one fresh retry", steps, err)
 			}
-			if len(base.recorded()) != 0 {
-				t.Errorf("spawned %d runs, want the shipped refusal path only", len(base.recorded()))
+			calls := base.recorded()
+			if len(calls) != 1 || calls[0].RunID != tc.wantNext {
+				t.Errorf("retry calls = %+v, want the fresh %s attempt", calls, tc.wantNext)
 			}
 		})
 	}
@@ -367,6 +372,7 @@ func TestCDT918HandshakeSpentFreshRetryAsksForRetry(t *testing.T) {
 	base := &actionsAgent{}
 	c := newActionsChief(t, eng, base)
 	const runID = "CDT-918-HS-SPENT"
+	c.handshakeBootAllowance = 1
 	cdt918SeedRunning(t, eng, runID, runID, cdt918Premise, "")
 	cdt918Halt(t, eng, runID, run.ReasonHandshakeFailed)
 	st := stateOfRun(t, eng, runID)

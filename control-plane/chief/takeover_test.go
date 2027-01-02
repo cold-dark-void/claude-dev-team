@@ -1114,32 +1114,40 @@ func TestTakeoverScanLeavesALiveLeaseAlone(t *testing.T) {
 // back-to-back appends.
 func seedSessionRow(t *testing.T, eng *journal.Engine, runID, id string, closed bool) {
 	t.Helper()
-	ctx := context.Background()
+	if err := seedSessionRowErr(context.Background(), eng, runID, id, closed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedSessionRowErr is seedSessionRow's error-returning core so a caller off
+// the test goroutine can surface the failure without t.Fatal.
+func seedSessionRowErr(ctx context.Context, eng *journal.Engine, runID, id string, closed bool) error {
 	raw, err := json.Marshal(map[string]any{"session_id": id, "attempt": 1})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	ev, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
 		Effect: agent.EffectSession, Intent: raw})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	ev.IdempotencyKey = fmt.Sprintf("agent:session:%s#1", runID)
 	seq, _, err := eng.AppendChecked(ctx, ev)
 	if err != nil {
-		t.Fatalf("append %s session intent: %v", runID, err)
+		return fmt.Errorf("append %s session intent: %w", runID, err)
 	}
 	if !closed {
-		return
+		return nil
 	}
 	out, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
 		Effect: agent.EffectSession, Intent: raw, Outcome: raw, IntentSeq: seq})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, _, err := eng.AppendChecked(ctx, out); err != nil {
-		t.Fatalf("append %s session outcome: %v", runID, err)
+		return fmt.Errorf("append %s session outcome: %w", runID, err)
 	}
+	return nil
 }
 
 // seedPendingPremiseRow records the crash window CDT-665 M16 names: the run's

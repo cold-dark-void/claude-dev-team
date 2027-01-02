@@ -454,7 +454,7 @@ func (m *Machine) Watchdog(ctx context.Context, owner string, token int64) (bool
 	}
 	detail := fmt.Sprintf("no heartbeat for %s, stall limit %s (last liveness %s)",
 		quiet, limit, st.HeartbeatTS)
-	_, _, err = m.halt(ctx, owner, token, ReasonStalled, detail, m.stallGate(), false)
+	_, _, err = m.halt(ctx, owner, token, ReasonStalled, detail, m.stallGate(), haltOptions{})
 	switch {
 	case errors.Is(err, errNotStalled):
 		return false, nil
@@ -504,6 +504,7 @@ type haltGate func(ctx context.Context, tx *journal.Tx, st *journal.State) error
 
 type haltOptions struct {
 	deferSlotRelease bool
+	hostRestart      bool
 }
 
 // HaltOption is one call-scoped halt setting.
@@ -512,6 +513,13 @@ type HaltOption func(*haltOptions)
 // WithDeferSlotRelease keeps a workflow halt's held slot until turn_ended.
 func WithDeferSlotRelease() HaltOption {
 	return func(options *haltOptions) { options.deferSlotRelease = true }
+}
+
+// WithHostRestart marks the halt as a host-restart halt (SPEC-080 CDT-962
+// AC6): the boot pass found every recorded runner PID dead at once, so the
+// halt spends none of the reason's retry budget.
+func WithHostRestart() HaltOption {
+	return func(options *haltOptions) { options.hostRestart = true }
 }
 
 // releaseSlot closes the run's held slot inside the caller's state transaction
@@ -549,14 +557,14 @@ func (m *Machine) Halt(ctx context.Context, owner string, token int64, reason, d
 			option(&opts)
 		}
 	}
-	_, _, err := m.halt(ctx, owner, token, reason, detail, nil, opts.deferSlotRelease)
+	_, _, err := m.halt(ctx, owner, token, reason, detail, nil, opts)
 	return err
 }
 
 // halt is the Halt primitive. gate, when non-nil, runs inside the same
 // transaction as the halt event.
 func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, detail string,
-	gate haltGate, deferSlotRelease bool) (int64, bool, error) {
+	gate haltGate, opts haltOptions) (int64, bool, error) {
 	budget, err := RetryBudget(reason)
 	if err != nil {
 		return 0, false, err
@@ -578,11 +586,12 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 				}
 			}
 			// Every halt closes the held slot or open wait in its own transaction.
-			if err := m.releaseSlot(ctx, tx, st, haltStateName(reason), deferSlotRelease); err != nil {
+			if err := m.releaseSlot(ctx, tx, st, haltStateName(reason), opts.deferSlotRelease); err != nil {
 				return transition{}, err
 			}
 			ev, err := m.event(journal.KindRunHalted, journal.HaltPayload{
 				Reason: reason, Detail: detail, RetryBudget: budget, RetryRemaining: remaining,
+				HostRestart: opts.hostRestart,
 			})
 			if err != nil {
 				return transition{}, err

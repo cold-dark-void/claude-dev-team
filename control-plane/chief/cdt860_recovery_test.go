@@ -159,8 +159,8 @@ func TestRecoveryLaddersAreClosedAndFinite(t *testing.T) {
 	if DefaultModelOutageAsk != 30*time.Minute {
 		t.Errorf("the outage question fires at %s, want the named 30m", DefaultModelOutageAsk)
 	}
-	if DefaultHandshakeRetriesPerBoot != 1 {
-		t.Errorf("the per-boot handshake allowance is %d, want the named 1",
+	if DefaultHandshakeRetriesPerBoot != 3 {
+		t.Errorf("the per-boot handshake allowance is %d, want the named 3 (SPEC-080 CDT-962 AC1)",
 			DefaultHandshakeRetriesPerBoot)
 	}
 	f := cdt860Run(t, "CDT-860-SEAMS")

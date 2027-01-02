@@ -118,12 +118,13 @@ verdict.
   halts `handshake_failed` at last-write + bound.
   Verify: bash control-plane/test.sh
 - **AC5.** The `handshake_failed` retry ladder does not retry into the same
-  overload: `ScanHandshakes` waits at least 60 s from the halt row's
-  timestamp before its one per-boot automatic retry (injected clock),
-  journaling no retry row and no operator question inside the backoff; past
-  60 s the single retry lands as shipped, and the per-boot allowance, the
-  operator question on a second failure, and
-  `RetryBudgets["handshake_failed"] = 1` are unchanged.
+  overload: `ScanHandshakes` waits out the backoff from the halt row's
+  timestamp before each automatic retry (injected clock), journaling no retry
+  row and no operator question inside the backoff. `SPEC-080 ### CDT-962` AC1
+  amends the schedule to the 3-retry 30 s / 2 min / 5 min backoff, the
+  per-boot allowance of 3 (`DefaultHandshakeRetriesPerBoot = 3`), the operator
+  question after the third failure, and `RetryBudgets["handshake_failed"] = 3`;
+  the per-boot (never lifetime) allowance stays.
   Verify: bash control-plane/test.sh
 - **AC6.** A deploy whose only failing row is a ride-window halt of a sessionless
   run does not roll back, and the ride check names it. In the ride verdict, a

@@ -1577,7 +1577,8 @@ else
   # main_test.go, which reads the served page), the CDT-959 snapshot cursor
   # files, the suite that wires the lanes, the spec, and the smoke workflow
   # that runs the fixture pixel gate. CDT-960 adds its README, autopilot
-  # ship-gate, and CI-test surfaces.
+  # ship-gate, and CI-test surfaces. CDT-962 adds the handshake diagnostics,
+  # retry-ladder, and host-restart server files and their tests (SPEC-080).
   OUTSIDE=$(git -C "$ROOT" diff --name-only "$BASE" -- . \
     | grep -v -e '^control-plane/cmd/chiefd/web/' \
       -e '^control-plane/cmd/chiefd/web_test\.go$' \
@@ -1600,6 +1601,31 @@ else
       -e '^skills/autopilot/ship-pipeline\.md$' \
       -e '^skills/autopilot/test\.sh$' \
       -e '^tools/ci-workflow-test\.sh$' \
+      -e '^control-plane/agent/agent\.go$' \
+      -e '^control-plane/agent/container\.go$' \
+      -e '^control-plane/agent/runner\.go$' \
+      -e '^control-plane/agent/shim\.go$' \
+      -e '^control-plane/agent/cdt957_session_wait_test\.go$' \
+      -e '^control-plane/agent/cdt962_handshake_diag_test\.go$' \
+      -e '^control-plane/chief/actions\.go$' \
+      -e '^control-plane/chief/actions_test\.go$' \
+      -e '^control-plane/chief/correction_restart\.go$' \
+      -e '^control-plane/chief/cdt860_recovery_test\.go$' \
+      -e '^control-plane/chief/cdt860_runner_test\.go$' \
+      -e '^control-plane/chief/cdt889_reload_test\.go$' \
+      -e '^control-plane/chief/cdt918_premise_ladder_test\.go$' \
+      -e '^control-plane/chief/cdt957_handshake_backoff_test\.go$' \
+      -e '^control-plane/chief/cdt967_restart_exit_test\.go$' \
+      -e '^control-plane/chief/cdt962_handshake_ladder_test\.go$' \
+      -e '^control-plane/chief/cdt962_boot_restart_test\.go$' \
+      -e '^control-plane/chief/takeover_test\.go$' \
+      -e '^control-plane/chief/ladders\.go$' \
+      -e '^control-plane/chief/recovery\.go$' \
+      -e '^control-plane/journal/replay\.go$' \
+      -e '^control-plane/journal/state\.go$' \
+      -e '^control-plane/run/budget\.go$' \
+      -e '^control-plane/run/machine\.go$' \
+      -e '^control-plane/run/raw\.go$' \
     | grep -v '^$' || true)
   if [ -z "$OUTSIDE" ]; then
     row AC16 "every changed path is in the Chief or pixel-gate CI scope" \
@@ -1620,7 +1646,20 @@ else
       -e '^control-plane/chief/chief\.go$' \
       -e '^control-plane/chief/output\.go$' \
       -e '^control-plane/cmd/chiefd/web\.go$' \
-      -e '^control-plane/chief/stream\.go$' || true)
+      -e '^control-plane/chief/stream\.go$' \
+      -e '^control-plane/agent/agent\.go$' \
+      -e '^control-plane/agent/container\.go$' \
+      -e '^control-plane/agent/runner\.go$' \
+      -e '^control-plane/agent/shim\.go$' \
+      -e '^control-plane/chief/actions\.go$' \
+      -e '^control-plane/chief/correction_restart\.go$' \
+      -e '^control-plane/chief/ladders\.go$' \
+      -e '^control-plane/chief/recovery\.go$' \
+      -e '^control-plane/journal/replay\.go$' \
+      -e '^control-plane/journal/state\.go$' \
+      -e '^control-plane/run/budget\.go$' \
+      -e '^control-plane/run/machine\.go$' \
+      -e '^control-plane/run/raw\.go$' || true)
   if [ -z "$SERVER" ]; then
     row AC16 "no unrelated server file changed" "only the timestamp and snapshot cursor seams" "untouched" PASS
   else

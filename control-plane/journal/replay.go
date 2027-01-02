@@ -75,6 +75,10 @@ type HaltPayload struct {
 	Detail         string `json:"detail,omitempty"`
 	RetryBudget    int    `json:"retry_budget"`
 	RetryRemaining int    `json:"retry_remaining"`
+	// HostRestart is the additive optional key of a dead-runner halt a boot
+	// landed when every recorded runner PID was dead at once (SPEC-080 CDT-962
+	// AC6): the halt spends none of the lease_lost budget.
+	HostRestart bool `json:"host_restart,omitempty"`
 }
 
 // ResumePayload is run_resumed: leaving a named halt state spends one retry.
@@ -536,12 +540,13 @@ func (s *State) applyHalted(ev Event) error {
 			ErrReplayInconsistent, p.Reason, prior+1, p.RetryRemaining, want)
 	}
 	h := Halt{
-		Reason:    p.Reason,
-		Detail:    p.Detail,
-		Budget:    p.RetryBudget,
-		Remaining: p.RetryRemaining,
-		TS:        ev.TS,
-		Seq:       ev.Seq,
+		Reason:      p.Reason,
+		Detail:      p.Detail,
+		Budget:      p.RetryBudget,
+		Remaining:   p.RetryRemaining,
+		TS:          ev.TS,
+		Seq:         ev.Seq,
+		HostRestart: p.HostRestart,
 	}
 	s.Halts = append(s.Halts, h)
 	s.Halt = &h

@@ -188,15 +188,32 @@ func (c Container) Start(spec Spec) (Process, error) {
 	// the moment the client's own process exits.
 	_ = outW.Close()
 	_ = errW.Close()
-	go drain(outR, sink(c.Stdout, os.Stdout))
-	go drain(errR, sink(c.Stderr, os.Stderr))
+	diag := newProcessDiag()
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	go func() {
+		defer pumps.Done()
+		drain(outR, io.MultiWriter(&diag.stdout, sink(c.Stdout, os.Stdout)))
+	}()
+	go func() {
+		defer pumps.Done()
+		drain(errR, io.MultiWriter(&diag.stderr, sink(c.Stderr, os.Stderr)))
+	}()
+	drained := make(chan struct{})
+	go func() {
+		pumps.Wait()
+		close(drained)
+	}()
 
 	p := &containerProcess{
 		cmd: cmd, stdin: stdin, done: make(chan error, 1),
-		bin: plan.bin, name: plan.name,
+		bin: plan.bin, name: plan.name, diag: diag, drained: drained,
 	}
 	go func() {
-		p.doneOnce.Do(func() { p.waitErr = cmd.Wait() })
+		p.doneOnce.Do(func() {
+			p.waitErr = cmd.Wait()
+			p.diag.setExited(exitCode(p.waitErr))
+		})
 		close(p.done)
 	}()
 	return p, nil
@@ -500,6 +517,24 @@ type containerProcess struct {
 	doneOnce sync.Once
 	done     chan error
 	waitErr  error
+	diag     *processDiag
+	drained  chan struct{}
+}
+
+// Readings is the bounded per-process handshake diagnostic reading (SPEC-080
+// CDT-962 AC4).
+func (p *containerProcess) Readings() ProcessReadings {
+	if p == nil || p.diag == nil {
+		return ProcessReadings{ExitCode: -1}
+	}
+	return p.diag.Readings()
+}
+
+func (p *containerProcess) settleReadings() {
+	if p == nil {
+		return
+	}
+	awaitDrained(p.drained)
 }
 
 // PID is the Docker client's OS process id. The container's own init is not

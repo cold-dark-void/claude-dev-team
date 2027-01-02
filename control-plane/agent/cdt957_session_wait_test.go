@@ -119,22 +119,22 @@ func TestCDT957HandshakeWaitUsesCaptureLiveness(t *testing.T) {
 	hs := &handshake{since: start, route: sessionNewFrameName}
 
 	now = start.Add(119 * time.Second)
-	if cause := a.handshakeHaltCause("run", hs, ""); cause != "" {
+	if cause := a.handshakeHaltCause("run", hs, "", nil); cause != "" {
 		t.Errorf("halt before the silent bound = %q", cause)
 	}
 	now = start.Add(120 * time.Second)
-	cause := a.handshakeHaltCause("run", hs, "")
+	cause := a.handshakeHaltCause("run", hs, "", nil)
 	if cause == "" || !strings.Contains(cause, "2m0s") {
 		t.Errorf("halt at the silent bound = %q, want the 2m0s bound", cause)
 	}
 
 	cap.setLast(start.Add(110 * time.Second))
 	now = start.Add(229 * time.Second)
-	if cause := a.handshakeHaltCause("run", hs, ""); cause != "" {
+	if cause := a.handshakeHaltCause("run", hs, "", nil); cause != "" {
 		t.Errorf("live host halted before last-write + bound: %q", cause)
 	}
 	now = start.Add(230 * time.Second)
-	if cause := a.handshakeHaltCause("run", hs, ""); cause == "" || !strings.Contains(cause, "2m0s") {
+	if cause := a.handshakeHaltCause("run", hs, "", nil); cause == "" || !strings.Contains(cause, "2m0s") {
 		t.Errorf("halt after last-write + bound = %q, want the 2m0s bound", cause)
 	}
 }
@@ -154,7 +154,7 @@ func TestCDT957ReloadKeepsWriteAnchor(t *testing.T) {
 	epoch := a.registerRunner("run", Native{Stdout: cap})
 	defer a.releaseRunner("run", epoch)
 	hs := &handshake{since: start, route: sessionLoadFrameName}
-	if cause := a.handshakeHaltCause("run", hs, ""); cause == "" ||
+	if cause := a.handshakeHaltCause("run", hs, "", nil); cause == "" ||
 		!strings.Contains(cause, ReloadSessionWaitFloor.String()) {
 		t.Errorf("reload halt = %q, want expiry at the unchanged %s write bound",
 			cause, ReloadSessionWaitFloor)
@@ -339,11 +339,11 @@ func TestCDT957InjectedClockHaltsAtConfiguredBounds(t *testing.T) {
 			hs := &handshake{since: start, route: sessionNewFrameName}
 
 			now = start.Add(wait - time.Nanosecond)
-			if cause := a.handshakeHaltCause("run", hs, ""); cause != "" {
+			if cause := a.handshakeHaltCause("run", hs, "", nil); cause != "" {
 				t.Fatalf("halt before %s = %q", tc.want, cause)
 			}
 			now = start.Add(wait)
-			cause := a.handshakeHaltCause("run", hs, "")
+			cause := a.handshakeHaltCause("run", hs, "", nil)
 			if cause == "" || !strings.Contains(cause, tc.want.String()) {
 				t.Errorf("halt at %s = %q, want the bound in the detail", tc.want, cause)
 			}

@@ -158,13 +158,17 @@ func StallLimitSeconds(model string, getenv func(string) string) (int64, string,
 // It is run policy, not a wall-clock number, so AC9 does not touch it.
 //
 // stalled            the owner proved it is alive again within the limit, twice
-// lease_lost         one re-acquire is allowed before the run is failed
+// lease_lost         one re-acquire is allowed before the run is failed; a
+//
+//	host-restart halt spends none of it (SPEC-080 CDT-962 AC6)
+//
 // reconcile_failed   the reconciler gets three passes (AC5 loop, wave 2 owns it)
 // budget_exhausted   no budget: the budget is the thing that ran out
 // operator_halt      no budget: only an operator resumes that run
-// handshake_failed   one re-spawn per operator resume (CDT-679): the host may
+// handshake_failed   three re-spawns (SPEC-080 CDT-962 AC1, amended from
 //
-//	answer the next handshake; the agent never loops on it
+//	CDT-679's one): the ladder's three per-boot retries, the host may answer
+//	the next handshake; the agent never loops on it
 //
 // premise_undelivered one re-spawn per operator resume (CDT-671): the premise
 //
@@ -186,7 +190,7 @@ var RetryBudgets = map[string]int{
 	"reconcile_failed":     3,
 	"budget_exhausted":     0,
 	"operator_halt":        0,
-	"handshake_failed":     1,
+	"handshake_failed":     3,
 	"premise_undelivered":  1,
 	"workflow_halt":        0,
 	"operator_ask":         0,

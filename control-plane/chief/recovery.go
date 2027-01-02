@@ -94,17 +94,29 @@ const (
 	// DefaultModelOutageAsk is AC6's question bound: after 30 minutes
 	// continuously down the outage is the operator's, not chiefd's.
 	DefaultModelOutageAsk = 30 * time.Minute
-	// DefaultHandshakeRetriesPerBoot is AC5's per-boot allowance: one automatic
-	// retry of a handshake_failed run per chiefd boot.
-	DefaultHandshakeRetriesPerBoot = 1
-	// DefaultHandshakeRetryBackoff is the minimum age of the halt row before
-	// either the automatic retry or its operator question may be journaled.
-	DefaultHandshakeRetryBackoff = 60 * time.Second
+	// DefaultHandshakeRetriesPerBoot is the per-boot handshake allowance
+	// (SPEC-080 CDT-962 AC1): three automatic retries of a handshake_failed run
+	// per chiefd boot before the operator question.
+	DefaultHandshakeRetriesPerBoot = 3
+	// DefaultHandshakeRetryBackoff is the first backoff of the schedule: the
+	// minimum age of the halt row before the first automatic handshake retry
+	// may be journaled. The CDT-967 correction-restart ladder keeps its own
+	// DefaultCorrectionRestartBackoff (60 s).
+	DefaultHandshakeRetryBackoff = 30 * time.Second
+
 	// DefaultModelProbeWait bounds one probe request. The probe is a health
 	// read: a server that answers nothing inside the bound is an outage, and a
 	// probe that hangs never holds the watch.
 	DefaultModelProbeWait = 10 * time.Second
 )
+
+// DefaultHandshakeRetryBackoffs is the growing schedule measured from the halt
+// row for the automatic handshake retries (SPEC-080 CDT-962 AC1): retry 1
+// waits 30 s, retry 2 waits 2 min, retry 3 waits 5 min; the operator question
+// waits the last bound.
+var DefaultHandshakeRetryBackoffs = []time.Duration{
+	30 * time.Second, 2 * time.Minute, 5 * time.Minute,
+}
 
 // The exact correction texts of the ladders (SPEC-044 ### CDT-860 AC2, AC7).
 // The words are the acceptance criterion, so they are constants and no ladder
@@ -184,7 +196,7 @@ var recoveryQuestions = map[string]string{
 	LadderLeaseLost: "the run's recorded host runner process died and its lease_lost retry " +
 		"budget is spent: resume the run or retry the ticket",
 	LadderHandshakeFailed: "the run's host handshake failed again in this chiefd boot, so the " +
-		"boot's one automatic retry is spent: resume it or retry it",
+		"boot's three automatic retries are spent: resume it or retry it",
 	LadderModelOutage: "the run's model server has refused for over the outage bound; chiefd " +
 		"never unlocks or restarts a model server, so the server is the operator's to fix",
 	LadderTurnError: "the run's session ended a second turn in the same error with no progress " +
@@ -201,12 +213,17 @@ func RecoveryQuestionText(ladder string) string {
 
 // bootStamp names this chiefd boot for a per-boot episode key (SPEC-044
 // ### CDT-860 AC5, SCOPE-Q-4): the moment the Chief was built, in the record's
-// canonical form. A new process answers a new stamp, so a per-boot episode key
-// it writes has never been written before and the allowance is fresh — the
+// canonical second form plus the sub-second component when it has one. Two
+// chiefd boots inside the same second carry different nanosecond starts, so
+// their episode keys differ and the allowance is fresh for each boot — the
 // allowance is derived from the boot start and journaled with the row that
 // spends it, never a lifetime counter.
 func (c *Chief) bootStamp() string {
-	return journal.FormatTS(c.started)
+	stamp := journal.FormatTS(c.started)
+	if ns := c.started.Nanosecond(); ns != 0 {
+		return fmt.Sprintf("%s.%09d", stamp, ns)
+	}
+	return stamp
 }
 
 // ladderCeiling is one ladder's step ceiling: the named default, overridable
@@ -247,6 +264,27 @@ func (c *Chief) handshakeRetriesPerBoot() int {
 		return c.handshakeBootAllowance
 	}
 	return DefaultHandshakeRetriesPerBoot
+}
+
+// handshakeRetryBackoff is the halt-row floor for one handshake step: the
+// growing 30 s / 2 min / 5 min schedule indexed by the step's 1-based position
+// (SPEC-080 CDT-962 AC1), saturating at the last bound for the operator
+// question. A positive Chief.handshakeBackoff override replaces the schedule.
+func (c *Chief) handshakeRetryBackoff(stepIndex int) time.Duration {
+	if c.handshakeBackoff != 0 {
+		return c.handshakeBackoff
+	}
+	sched := DefaultHandshakeRetryBackoffs
+	if len(sched) == 0 {
+		return DefaultHandshakeRetryBackoff
+	}
+	if stepIndex < 1 {
+		stepIndex = 1
+	}
+	if stepIndex > len(sched) {
+		stepIndex = len(sched)
+	}
+	return sched[stepIndex-1]
 }
 
 // premiseResendBound reads the same premise_turn_begin_wait_s setting as the
